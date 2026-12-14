@@ -14,18 +14,18 @@
 
 ## 已实现与实机验证的功能
 
-| 模块 | 能力 | 1917 实机状态 |
+| 模块 | 能力 | 1917 & 1679 实机状态 |
 | :--- | :--- | :--- |
-| **概览与遥测** | 实时读取主机名、内核、基带、内存、存储、CPU 频率、USB/Wi-Fi/WWAN IP、吞吐曲线；支持「演示模式」在无卡时预览满格 LTE 界面 | ✅ 已验证 |
+| **概览与遥测** | 实时读取主机名、内核、基带、内存、存储、CPU 频率、USB/Wi-Fi/WWAN IP、吞吐曲线；支持「演示模式」在无卡时预览满格 LTE 界面 | ✅ 双棒已验证 |
 | **USB 免驱上网** | 免插拔软切 `CDC NCM + ADB`（保留调试口 + 失败自动回退 + 自动写入防抢默认网关保护） | ✅ macOS 26.7.3 原生生成 `en2`（1.47 ms RTT） |
-| **回家分流（Option 121）** | 纯棒内双模式切换：`仅回家走 4G（不抢 Mac Wi-Fi）` ⇄ `全量走 4G（外网 + 回家）` | ✅ macOS `netstat -rn` 自动生效 |
-| **Wi-Fi 双模** | 2.4 GHz 热点 AP 开关/SSID/改密/客户端列表 ⇄ STA 客户端扫描周边 Wi-Fi 并连接（支持中文 SSID） | ✅ 已验证 |
-| **SIM 通路软切** | 基于板载 `sim:{en,sel,en2,sel2}` GPIO 在外置实体卡槽与板载贴片卡间切换 | ✅ 已验证 |
+| **回家分流（Option 121）** | 纯棒内双模式切换：`仅回家走 4G（不抢 Mac Wi-Fi）` ⇄ `全量走 4G（外网 + 回家）` + Split-DNS + TCP MSS 防黑洞 | ✅ macOS `netstat -rn` 自动生效 |
+| **Wi-Fi 双模** | 2.4 GHz 热点 AP 开关/SSID/改密/客户端列表 ⇄ STA 客户端扫描周边 Wi-Fi 并连接（支持中文 SSID） | ✅ 双棒已验证 |
+| **SIM 通路软切** | 基于板载 `sim:{en,sel,en2,sel2}` GPIO 在外置实体卡槽与板载贴片卡间切换 | ✅ 双棒 12 组组合全测 |
 | **本地 SOCKS5 分流** | 通过 `stickd` 内建 Go SOCKS5 + `adb forward` 暴露 `127.0.0.1:10808` | ✅ RFC 1928 握手通过 |
-| **短信与通话** | 仿原生「信息」气泡界面 + 验证码自动提取一键复制；拨号盘与语音能力提示 | ⏳ 待插 SIM 卡实测 |
-| **Agent 生命周期** | 三校验同步（`bundle_sha256` + 磁盘哈希 + 内存 `/healthz`）、自动静默升级、故障自动回滚、干净卸载 | ✅ 含异常回滚实测通过 |
-| **防变砖与安全护盾** | 无电池 RTC 自动对时、一键冷备份 `fsg/fsc/modemst1/modemst2` 至本机 Application Support、eMMC 闪存延寿（`journald` 内存模式）、热点 Web PIN 保护 | ✅ 1917 全部实机验收 |
-| **自动化与隧道闭环** | 优先 `stickd` HTTP 毫秒直连、Mac 休眠唤醒自恢复、随 Mac Wi-Fi 断网自动切换 4G 接管（`NWPathMonitor`，零改 Mac 设置）、TCP MSS 防黑洞、Split-DNS、WireGuard 管理、短信归档与 Bark/Webhook 推送、原生通知复制验证码、eUICC `lpac` 接口 | ✅ 已完成并验证 |
+| **短信与通话** | 仿原生「信息」气泡界面 + 验证码自动提取一键复制 + macOS 原生通知；拨号盘与语音能力提示 | ⏳ 待插正规 SIM 卡实测 |
+| **Agent 生命周期** | 三校验同步（`bundle_sha256` + 磁盘哈希 + 内存 `/healthz`）、双棒无人值守自动升级、故障自动回滚、干净卸载 | ✅ 含异常回滚实测通过 |
+| **防变砖与安全护盾** | 无电池 RTC 自动对时（误差 ≤1s）、一键冷备份 `fsg/fsc/modemst1/modemst2` 至本机 Application Support、eMMC 闪存延寿（`journald` 内存模式）、热点 Web PIN 保护 | ✅ 1917 & 1679 全部实机验收 |
+| **自动化与隧道闭环** | 优先 `stickd` HTTP 毫秒直连、Mac 休眠唤醒自恢复、随 Mac Wi-Fi 断网自动切换 4G 接管（`NWPathMonitor`，零改 Mac 设置）、WireGuard 管理、短信归档与 Bark/Webhook 推送、eUICC `lpac` 接口 | ✅ 已完成并验证 |
 
 ## 构建与运行
 
