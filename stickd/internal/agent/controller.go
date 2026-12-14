@@ -291,6 +291,76 @@ func (c *Controller) SetAirplane(ctx context.Context, enabled bool) error {
 	return nil
 }
 
+// SetRadioPolicy locks cellular access mode (e.g. "4g" vs "2g|3g|4g") and/or LTE bands (e.g. ["eutran-1","eutran-3"]).
+func (c *Controller) SetRadioPolicy(ctx context.Context, allowedMode string, bands []string) error {
+	mode := strings.TrimSpace(allowedMode)
+	if mode != "" {
+		args := []string{"-m", "any", "--set-allowed-modes=" + mode}
+		if strings.Contains(mode, "|") && strings.Contains(mode, "4g") {
+			args = append(args, "--set-preferred-mode=4g")
+		}
+		if out, err := c.Runner.Run(ctx, "mmcli", args...); err != nil {
+			return fmt.Errorf("设置网络制式失败: %s", strings.TrimSpace(out))
+		}
+	}
+	if len(bands) > 0 {
+		var cleaned []string
+		for _, b := range bands {
+			b = strings.TrimSpace(strings.ToLower(b))
+			if strings.HasPrefix(b, "b") && len(b) >= 2 {
+				b = "eutran-" + strings.TrimPrefix(b, "b")
+			}
+			if b != "" {
+				cleaned = append(cleaned, b)
+			}
+		}
+		if len(cleaned) > 0 {
+			if out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--set-current-bands="+strings.Join(cleaned, "|")); err != nil {
+				return fmt.Errorf("锁频段失败: %s", strings.TrimSpace(out))
+			}
+		}
+	}
+	return nil
+}
+
+// SetLEDsMuted turns off all onboard status LEDs for distraction-free night use, or restores them.
+func (c *Controller) SetLEDsMuted(muted bool) error {
+	leds := []string{"blue:wan", "green:wlan", "red:power"}
+	for _, name := range leds {
+		base := "/sys/class/leds/" + name
+		if _, err := os.Stat(base + "/brightness"); err != nil {
+			continue
+		}
+		if muted {
+			_ = os.WriteFile(base+"/trigger", []byte("none\n"), 0o644)
+			_ = os.WriteFile(base+"/brightness", []byte("0\n"), 0o644)
+		} else {
+			_ = os.WriteFile(base+"/trigger", []byte("default-on\n"), 0o644)
+			_ = os.WriteFile(base+"/brightness", []byte("1\n"), 0o644)
+		}
+	}
+	return nil
+}
+
+// SoftResetModem wakes a stuck baseband/SIM session via QMI and restarts ModemManager.
+func (c *Controller) SoftResetModem(ctx context.Context) error {
+	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-set-operating-mode=online")
+	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-sim-power-off=1")
+	time.Sleep(500 * time.Millisecond)
+	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-sim-power-on=1")
+	time.Sleep(2500 * time.Millisecond)
+	if out, err := c.Runner.Run(ctx, "systemctl", "restart", "ModemManager"); err != nil {
+		return fmt.Errorf("重启 ModemManager 失败: %s", strings.TrimSpace(out))
+	}
+	return nil
+}
+
+// RebootStick schedules a clean reboot 1 second later so HTTP response returns cleanly first.
+func (c *Controller) RebootStick(ctx context.Context) error {
+	_, err := c.Runner.Run(ctx, "systemd-run", "--unit=mysticks-reboot", "--collect", "/bin/sh", "-c", "sleep 1 && systemctl reboot")
+	return err
+}
+
 func (c *Controller) SendSMS(ctx context.Context, number, text string) (string, error) {
 	cleanNum := strings.TrimSpace(strings.ReplaceAll(number, "'", ""))
 	cleanText := strings.TrimSpace(strings.ReplaceAll(text, "'", "’"))

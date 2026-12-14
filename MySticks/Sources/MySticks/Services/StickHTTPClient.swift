@@ -37,11 +37,28 @@ struct StickHTTPStatus: Codable, Sendable {
     let modemState: String
     let modemFailedReason: String
     let modemRevision: String
+    let imei: String?
+    let ownNumber: String?
+    let iccid: String?
+    let imsi: String?
+    let simOperatorName: String?
     let operatorName: String
     let registrationState: String
     let accessTech: String
     let signalPercent: Int
+    let rsrp: Double?
+    let rsrq: Double?
+    let sinr: Double?
+    let rssi: Double?
+    let activeBand: String?
+    let earfcn: Int?
+    let pci: String?
+    let cellID: String?
+    let tac: String?
     let supportedBands: [String]
+    let currentBands: [String]?
+    let allowedMode: String?
+    let ledsMuted: Bool?
     let voiceEmergencyOnly: Bool
     let hasSoundCard: Bool
     let smsItems: [HTTPLiveSMSItem]
@@ -61,6 +78,11 @@ struct StickHTTPStatus: Codable, Sendable {
     let homeDNSSuffixes: [String]
     let monthlyRxBytes: UInt64
     let monthlyTxBytes: UInt64
+    let todayRxBytes: UInt64?
+    let todayTxBytes: UInt64?
+    let sessionRxBytes: UInt64?
+    let sessionTxBytes: UInt64?
+    let dailyTraffic: [HTTPDailyTrafficEntry]?
     let smsArchiveCount: Int
     let webhookConfigured: Bool
     let lpacInstalled: Bool
@@ -99,11 +121,23 @@ struct StickHTTPStatus: Codable, Sendable {
         case modemState = "modem_state"
         case modemFailedReason = "modem_failed_reason"
         case modemRevision = "modem_revision"
+        case imei
+        case ownNumber = "own_number"
+        case iccid, imsi
+        case simOperatorName = "sim_operator_name"
         case operatorName = "operator_name"
         case registrationState = "registration_state"
         case accessTech = "access_tech"
         case signalPercent = "signal_percent"
+        case rsrp, rsrq, sinr, rssi
+        case activeBand = "active_band"
+        case earfcn, pci
+        case cellID = "cell_id"
+        case tac
         case supportedBands = "supported_bands"
+        case currentBands = "current_bands"
+        case allowedMode = "allowed_mode"
+        case ledsMuted = "leds_muted"
         case voiceEmergencyOnly = "voice_emergency_only"
         case hasSoundCard = "has_sound_card"
         case smsItems = "sms_items"
@@ -123,6 +157,11 @@ struct StickHTTPStatus: Codable, Sendable {
         case homeDNSSuffixes = "home_dns_suffixes"
         case monthlyRxBytes = "monthly_rx_bytes"
         case monthlyTxBytes = "monthly_tx_bytes"
+        case todayRxBytes = "today_rx_bytes"
+        case todayTxBytes = "today_tx_bytes"
+        case sessionRxBytes = "session_rx_bytes"
+        case sessionTxBytes = "session_tx_bytes"
+        case dailyTraffic = "daily_traffic"
         case smsArchiveCount = "sms_archive_count"
         case webhookConfigured = "webhook_configured"
         case lpacInstalled = "lpac_installed"
@@ -177,6 +216,18 @@ struct HTTPLiveCallItem: Codable, Sendable {
         case id, number, direction, state
         case stateReason = "state_reason"
         case audioPort = "audio_port"
+    }
+}
+
+struct HTTPDailyTrafficEntry: Codable, Sendable {
+    let date: String
+    let rxBytes: UInt64
+    let txBytes: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case date
+        case rxBytes = "rx_bytes"
+        case txBytes = "tx_bytes"
     }
 }
 
@@ -349,6 +400,29 @@ actor StickHTTPClient {
 
     func clearTerminatedCalls(for stickID: String) async throws {
         _ = try await postJSON("/api/v1/voice/clear", object: [:], for: stickID)
+    }
+
+    func setRadioPolicy(allowedMode: String, bands: [String], for stickID: String) async throws {
+        var obj: [String: Any] = [:]
+        if !allowedMode.isEmpty { obj["allowed_mode"] = allowedMode }
+        if !bands.isEmpty { obj["bands"] = bands }
+        _ = try await postJSON("/api/v1/modem/radio", object: obj, for: stickID)
+    }
+
+    func setLEDsMuted(_ muted: Bool, for stickID: String) async throws {
+        _ = try await post("/api/v1/system/leds", body: ["muted": muted], for: stickID)
+    }
+
+    func softResetModem(for stickID: String) async throws {
+        _ = try await postJSON("/api/v1/modem/reset", object: [:], for: stickID)
+    }
+
+    func rebootStick(for stickID: String) async throws {
+        _ = try await postJSON("/api/v1/system/reboot", object: [:], for: stickID)
+    }
+
+    func resetMonthlyTraffic(for stickID: String) async throws {
+        _ = try await postJSON("/api/v1/traffic/reset", object: [:], for: stickID)
     }
 
     func fetchWebhookConfig(for stickID: String) async throws -> HTTPWebhookConfig {

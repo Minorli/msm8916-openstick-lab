@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 struct LabDiagnosticsView: View {
@@ -10,13 +11,20 @@ struct LabDiagnosticsView: View {
     @State private var autoCleanDraft: Bool = false
     @State private var lpaCodeDraft: String = ""
     @State private var showAdvancedTools: Bool = false
+    @State private var revealSensitiveIdentity: Bool = false
+    @State private var selectedBands: Set<String> = ["eutran-1", "eutran-3", "eutran-5"]
+    @State private var lock4GOnly: Bool = true
+    @State private var confirmReboot: Bool = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 agentSyncCard
-                safetyShieldCard
+                simIdentityCard
                 rfDetailCard
+                dailyTrafficHistoryCard
+                radioAndHardwareCard
+                safetyShieldCard
                 smsWebhookCard
                 euiccCard
                 liveProbeCard
@@ -266,10 +274,243 @@ struct LabDiagnosticsView: View {
         .background(NativeCardBackground())
     }
 
+    private var simIdentityCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("设备身份、本机号码与 SIM 卡片信息")
+                        .font(.headline)
+                    Text("实时采集自基带与 SIM（默认脱敏遮罩，仅本地显示，严禁写入 Git）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    revealSensitiveIdentity.toggle()
+                } label: {
+                    Label(revealSensitiveIdentity ? "隐藏明文" : "显示明文", systemImage: revealSensitiveIdentity ? "eye.slash" : "eye")
+                }
+                .controlSize(.small)
+            }
+
+            LazyVGrid(
+                columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
+                spacing: 10
+            ) {
+                identityCell("本机号码", raw: stick.ownNumber, subtitle: stick.simOperatorName.isEmpty ? stick.carrier : stick.simOperatorName, keepPrefix: 5, keepSuffix: 3)
+                identityCell("设备 IMEI", raw: stick.imei, subtitle: "基带 \(stick.modemRevision)", keepPrefix: 6, keepSuffix: 3)
+                identityCell("SIM ICCID", raw: stick.iccid, subtitle: stick.activeSIMSlot == 1 ? "外置实体卡槽" : "板载 MFF2 贴片卡", keepPrefix: 6, keepSuffix: 4)
+                identityCell("SIM IMSI", raw: stick.imsi, subtitle: "运营商标识", keepPrefix: 5, keepSuffix: 3)
+                identityCell("蜂窝 IP (wwan0)", raw: stick.ipAddress, subtitle: "APN: \(stick.apn)", keepPrefix: 7, keepSuffix: 3)
+                identityCell("板卡指纹 (eMMC)", raw: stick.boardID, subtitle: "USB SN: \(stick.adbSerial ?? "—")", keepPrefix: 4, keepSuffix: 4)
+            }
+        }
+        .padding(18)
+        .background(NativeCardBackground())
+    }
+
+    private func identityCell(_ title: String, raw: String, subtitle: String, keepPrefix: Int, keepSuffix: Int) -> some View {
+        let hasValue = !raw.isEmpty && raw != "—" && raw != "--"
+        let display = hasValue ? (revealSensitiveIdentity ? raw : StickDevice.maskSensitive(raw, keepPrefix: keepPrefix, keepSuffix: keepSuffix)) : "—"
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if hasValue {
+                    Button {
+                        store.copyToClipboard(raw, label: "已复制 \(title)")
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("复制 \(title)")
+                }
+            }
+            Text(display)
+                .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                .lineLimit(1)
+                .textSelection(.enabled)
+            Text(subtitle)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.035)))
+    }
+
+    private var dailyTrafficHistoryCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("历史流量统计（QMI 基带按日持久化）")
+                        .font(.headline)
+                    Text("本月累计 \(StickDevice.formatDataAmount(gb: stick.monthlyUsedGB)) · 今日 \(StickDevice.formatDataAmount(mb: stick.todayUsedMB)) · 本次开机 \(StickDevice.formatDataAmount(mb: stick.sessionUsedMB))（优雅关机自动落盘至 /opt/mysticks/data/traffic.json）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(role: .destructive) {
+                    store.resetMonthlyTraffic(for: stick.id)
+                } label: {
+                    Label("清零本月", systemImage: "arrow.counterclockwise")
+                }
+                .controlSize(.small)
+                .disabled(!stick.isLiveHardware || store.isBusyAction)
+            }
+
+            if stick.dailyTraffic.isEmpty {
+                Text("暂无按日历史记录，联网产生流量后将自动记录近 30 天每日用量。")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .padding(.vertical, 12)
+            } else {
+                Chart(stick.dailyTraffic.suffix(14)) { pt in
+                    BarMark(
+                        x: .value("日期", pt.shortDate),
+                        y: .value("流量 (MB)", pt.totalMB)
+                    )
+                    .foregroundStyle(Color.blue.gradient)
+                    .cornerRadius(4)
+                }
+                .chartYAxisLabel("MB")
+                .frame(height: 130)
+            }
+        }
+        .padding(18)
+        .background(NativeCardBackground())
+    }
+
+    private var radioAndHardwareCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("射频锁频段、夜间熄灯与硬件维护")
+                        .font(.headline)
+                    Text("高阶实用控制（收纳于实验室，不打扰主界面）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(stick.allowedMode.isEmpty ? "当前：自动" : stick.allowedMode)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+
+            // 1. LTE Mode & Band Lock
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Toggle("锁定纯 4G LTE（防止信号波动回落 3G/2G）", isOn: $lock4GOnly)
+                        .toggleStyle(.switch)
+                        .font(.subheadline)
+                    Spacer()
+                }
+
+                HStack(spacing: 8) {
+                    Text("LTE 频段锁：")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(["eutran-1", "eutran-3", "eutran-5"], id: \.self) { band in
+                        let label = band.replacingOccurrences(of: "eutran-", with: "Band ")
+                        let isOn = selectedBands.contains(band)
+                        Button {
+                            if isOn && selectedBands.count > 1 {
+                                selectedBands.remove(band)
+                            } else {
+                                selectedBands.insert(band)
+                            }
+                        } label: {
+                            Text(label)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(isOn ? Color.blue.opacity(0.18) : Color.primary.opacity(0.06)))
+                                .foregroundStyle(isOn ? .blue : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                    Button("恢复全频段") {
+                        selectedBands = ["eutran-1", "eutran-3", "eutran-5"]
+                        lock4GOnly = false
+                        store.applyRadioPolicy(allowedMode: "2g|3g|4g", bands: ["eutran-1", "eutran-3", "eutran-5"], for: stick.id)
+                    }
+                    .controlSize(.small)
+                    .disabled(!stick.isLiveHardware || store.isBusyAction)
+
+                    Button("应用锁频") {
+                        let mode = lock4GOnly ? "4g" : "2g|3g|4g"
+                        store.applyRadioPolicy(allowedMode: mode, bands: Array(selectedBands).sorted(), for: stick.id)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(!stick.isLiveHardware || selectedBands.isEmpty || store.isBusyAction)
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.035)))
+
+            // 2. Night LED Mute
+            Toggle(isOn: Binding(
+                get: { stick.ledsMuted },
+                set: { _ in store.toggleLEDsMuted(for: stick.id) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("夜间熄灯模式（熄灭棒身全部物理 LED 指示灯）")
+                        .font(.subheadline)
+                    Text("关闭 blue:wan / green:wlan / red:power 三颗物理灯，夜间插床头或充电宝不刺眼。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.switch)
+            .disabled(!stick.isLiveHardware)
+
+            Divider()
+
+            // 3. Baseband Soft Reset & Safe Reboot
+            HStack(spacing: 10) {
+                Button {
+                    store.softResetModem(for: stick.id)
+                } label: {
+                    Label("软重置基带与 SIM", systemImage: "antenna.radiowaves.left.and.right.circle")
+                }
+                .controlSize(.small)
+                .disabled(!stick.isLiveHardware || store.isBusyAction)
+
+                Button(role: .destructive) {
+                    confirmReboot = true
+                } label: {
+                    Label("安全重启棒子", systemImage: "restart.circle")
+                }
+                .controlSize(.small)
+                .disabled(!stick.isLiveHardware || store.isBusyAction)
+                .confirmationDialog("确认重启 \(stick.label)？", isPresented: $confirmReboot) {
+                    Button("立即安全重启（先落盘流量）", role: .destructive) {
+                        store.rebootStick(for: stick.id)
+                    }
+                    Button("取消", role: .cancel) {}
+                }
+
+                Spacer()
+                Text("重启前自动落盘流量统计，冷启动自动恢复 CDC NCM 与 WireGuard。")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(18)
+        .background(NativeCardBackground())
+    }
+
     private var rfDetailCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("硬件与射频遥测")
+                Text("实时蜂窝射频与基站小区遥测")
                     .font(.headline)
                 Spacer()
                 Button("复制脱敏摘要") {
@@ -277,7 +518,8 @@ struct LabDiagnosticsView: View {
                     Stick \(stick.label) (\(stick.nickname))
                     OS: \(stick.firmwareVersion) | Kernel: \(stick.kernelVersion)
                     Modem: \(stick.modemRevision) | State: \(stick.modemState) (\(stick.modemFailedReason.isEmpty ? "ok" : stick.modemFailedReason))
-                    Bands: \(stick.supportedBands.joined(separator: ", "))
+                    Band: \(stick.rf.band) (EARFCN \(stick.earfcn)) | RSRP \(stick.rf.rsrp) dBm / RSRQ \(stick.rf.rsrq) dB / SINR \(String(format: "%.1f", stick.rf.sinr)) dB
+                    Cell: PCI \(stick.rf.pci) | CID \(stick.rf.cellID) | TAC \(stick.tac)
                     USB Functions: \(stick.activeUSBFunctions.joined(separator: ", "))
                     USB IP: \(stick.managementIP) | Wi-Fi IP: \(stick.wifiIP)
                     """
@@ -290,11 +532,11 @@ struct LabDiagnosticsView: View {
                 columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
                 spacing: 12
             ) {
-                metricCell("基带版本", stick.modemRevision, "ModemManager 上报")
-                metricCell("Modem 状态", stick.isSIMMissing ? "sim-missing" : stick.modemState, "支持频段 \(stick.supportedBands.joined(separator: "/"))")
+                metricCell("驻留频段 / 频点", stick.isSIMMissing ? "无卡" : stick.rf.band, stick.earfcn > 0 ? "EARFCN \(stick.earfcn) · 支持 \(stick.supportedBands.joined(separator: "/"))" : "支持 \(stick.supportedBands.joined(separator: "/"))")
+                metricCell("RSRP / RSRQ", stick.isSIMMissing ? "无卡" : "\(stick.rf.rsrp) dBm / \(stick.rf.rsrq) dB", "SINR \(String(format: "%.1f", stick.rf.sinr)) dB · \(stick.rf.qualityLabel)")
+                metricCell("基站小区 (PCI / CID)", stick.isSIMMissing ? "—" : "PCI \(stick.rf.pci) · \(stick.rf.cellID)", stick.tac.isEmpty ? "Modem: \(stick.modemState)" : "TAC \(stick.tac) · \(stick.modemState)")
                 metricCell("USB 功能", stick.activeUSBFunctions.isEmpty ? stick.usbProtocol.rawValue : stick.activeUSBFunctions.joined(separator: " + "), "供电模式：\(stick.powerSource)")
-                metricCell("RSRP / SINR", stick.isSIMMissing ? "无卡" : "\(stick.rf.rsrp) dBm / \(String(format: "%.1f", stick.rf.sinr)) dB", "蜂窝射频质量")
-                metricCell("音频通路", stick.hasSoundCard ? "检测到 ALSA 声卡" : "无 ALSA 声卡", stick.voiceEmergencyOnly ? "Voice: 仅紧急呼叫" : "Voice: 就绪")
+                metricCell("音频与语音通路", stick.hasSoundCard ? "检测到 ALSA 声卡" : "无 ALSA 声卡", stick.voiceEmergencyOnly ? "Voice: 仅紧急呼叫" : "Voice 信令就绪")
                 metricCell("存储 / 内存", stick.diskSummary, "内存 \(stick.memoryUsedMB)/\(stick.memoryTotalMB) MB")
             }
         }
@@ -491,5 +733,12 @@ struct LabDiagnosticsView: View {
         webhookURLDraft = stick.webhookURL
         webhookKindDraft = stick.webhookKind.isEmpty ? "bark" : stick.webhookKind
         autoCleanDraft = stick.autoCleanSIMSlots
+        if !stick.currentBands.isEmpty {
+            let lte = stick.currentBands.filter { $0.hasPrefix("eutran-") }
+            if !lte.isEmpty { selectedBands = Set(lte) }
+        }
+        if !stick.allowedMode.isEmpty {
+            lock4GOnly = (stick.allowedMode.contains("allowed: 4g;") && !stick.allowedMode.contains("3g"))
+        }
     }
 }

@@ -234,22 +234,24 @@ func ForwardWebhook(ctx context.Context, cfg AgentConfig, msg ArchivedSMS) error
 	}
 }
 
-// TrafficTracker persists cumulative monthly wwan0 rx/tx bytes across reboots.
+// TrafficTracker persists cumulative monthly and daily (30-day) cellular rx/tx bytes across reboots.
 type TrafficRecord struct {
-	Month       string `json:"month"` // YYYY-MM
-	RxBytes     uint64 `json:"rx_bytes"`
-	TxBytes     uint64 `json:"tx_bytes"`
-	UpdatedAt   string `json:"updated_at"`
+	Month     string              `json:"month"` // YYYY-MM
+	RxBytes   uint64              `json:"rx_bytes"`
+	TxBytes   uint64              `json:"tx_bytes"`
+	Daily     []DailyTrafficEntry `json:"daily,omitempty"`
+	UpdatedAt string              `json:"updated_at"`
 }
 
 type TrafficTracker struct {
-	mu          sync.Mutex
-	path        string
-	rec         TrafficRecord
-	lastWWANRx  uint64
-	lastWWANTx  uint64
-	initialized bool
-	lastFlush   time.Time
+	mu           sync.Mutex
+	path         string
+	rec          TrafficRecord
+	lastWWANRx   uint64
+	lastWWANTx   uint64
+	dirtyBytes   uint64
+	initialized  bool
+	lastFlush    time.Time
 }
 
 func NewTrafficTracker(path string) *TrafficTracker {
@@ -267,47 +269,147 @@ func (t *TrafficTracker) load() {
 	curMonth := time.Now().Format("2006-01")
 	if data, err := os.ReadFile(t.path); err == nil {
 		var r TrafficRecord
-		if err := json.Unmarshal(data, &r); err == nil && r.Month == curMonth {
-			t.rec = r
+		if err := json.Unmarshal(data, &r); err == nil {
+			if r.Month == curMonth {
+				t.rec = r
+				return
+			}
+			// New month: keep recent daily history, reset monthly counters
+			t.rec = TrafficRecord{Month: curMonth, Daily: r.Daily}
 			return
 		}
 	}
 	t.rec = TrafficRecord{Month: curMonth}
 }
 
-func (t *TrafficTracker) Update(wwanRx, wwanTx uint64, forceFlush bool) TrafficRecord {
+func (t *TrafficTracker) addDailyLocked(date string, drx, dtx uint64) {
+	if drx == 0 && dtx == 0 {
+		return
+	}
+	for i := range t.rec.Daily {
+		if t.rec.Daily[i].Date == date {
+			t.rec.Daily[i].RxBytes += drx
+			t.rec.Daily[i].TxBytes += dtx
+			return
+		}
+	}
+	t.rec.Daily = append(t.rec.Daily, DailyTrafficEntry{Date: date, RxBytes: drx, TxBytes: dtx})
+	if len(t.rec.Daily) > 30 {
+		t.rec.Daily = t.rec.Daily[len(t.rec.Daily)-30:]
+	}
+}
+
+func (t *TrafficTracker) TodayBytes() (uint64, uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	today := time.Now().Format("2006-01-02")
+	for _, d := range t.rec.Daily {
+		if d.Date == today {
+			return d.RxBytes, d.TxBytes
+		}
+	}
+	return 0, 0
+}
+
+func (t *TrafficTracker) Flush() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.rec.Month == "" {
+		t.rec.Month = time.Now().Format("2006-01")
+	}
+	t.rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	_ = t.saveLocked()
+	t.dirtyBytes = 0
+	t.lastFlush = time.Now()
+}
+
+func (t *TrafficTracker) ResetMonthly() TrafficRecord {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	curMonth := time.Now().Format("2006-01")
-	if t.rec.Month != curMonth {
-		t.rec = TrafficRecord{Month: curMonth}
+	today := time.Now().Format("2006-01-02")
+	t.rec.Month = curMonth
+	t.rec.RxBytes = 0
+	t.rec.TxBytes = 0
+	// Also reset today's entry cleanly
+	for i := range t.rec.Daily {
+		if t.rec.Daily[i].Date == today {
+			t.rec.Daily[i].RxBytes = 0
+			t.rec.Daily[i].TxBytes = 0
+		}
 	}
+	t.rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	_ = t.saveLocked()
+	t.dirtyBytes = 0
+	t.lastFlush = time.Now()
+	return t.copyLocked()
+}
+
+func (t *TrafficTracker) copyLocked() TrafficRecord {
+	cp := t.rec
+	if len(t.rec.Daily) > 0 {
+		cp.Daily = make([]DailyTrafficEntry, len(t.rec.Daily))
+		copy(cp.Daily, t.rec.Daily)
+	} else {
+		cp.Daily = []DailyTrafficEntry{}
+	}
+	return cp
+}
+
+func (t *TrafficTracker) Update(wwanRx, wwanTx uint64, forceFlush bool) TrafficRecord {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	curMonth := now.Format("2006-01")
+	today := now.Format("2006-01-02")
+	if t.rec.Month != curMonth {
+		t.rec.Month = curMonth
+		t.rec.RxBytes = 0
+		t.rec.TxBytes = 0
+	}
+	var drx, dtx uint64
 	if !t.initialized {
 		t.lastWWANRx = wwanRx
 		t.lastWWANTx = wwanTx
 		t.initialized = true
+		// If this is a fresh record with zero saved bytes but modem already transferred traffic in this boot session,
+		// seed it so the user immediately sees accurate session/monthly traffic instead of 0.00 GB.
+		if t.rec.RxBytes == 0 && t.rec.TxBytes == 0 && (wwanRx > 0 || wwanTx > 0) {
+			drx = wwanRx
+			dtx = wwanTx
+		}
 	} else {
 		if wwanRx >= t.lastWWANRx {
-			t.rec.RxBytes += wwanRx - t.lastWWANRx
+			drx = wwanRx - t.lastWWANRx
 		} else {
-			t.rec.RxBytes += wwanRx // interface counter reset
+			drx = wwanRx // interface/bearer counter reset
 		}
 		if wwanTx >= t.lastWWANTx {
-			t.rec.TxBytes += wwanTx - t.lastWWANTx
+			dtx = wwanTx - t.lastWWANTx
 		} else {
-			t.rec.TxBytes += wwanTx
+			dtx = wwanTx
 		}
 		t.lastWWANRx = wwanRx
 		t.lastWWANTx = wwanTx
 	}
-	t.rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-
-	// Flush at most once every 5 minutes to protect eMMC flash
-	if forceFlush || time.Since(t.lastFlush) >= 5*time.Minute {
-		_ = t.saveLocked()
-		t.lastFlush = time.Now()
+	if drx > 0 || dtx > 0 {
+		t.rec.RxBytes += drx
+		t.rec.TxBytes += dtx
+		t.addDailyLocked(today, drx, dtx)
+		t.dirtyBytes += drx + dtx
 	}
-	return t.rec
+	t.rec.UpdatedAt = now.UTC().Format(time.RFC3339)
+
+	// Flush on force, or >=1 MiB accumulated (at most once per 30s), or every 2 minutes if dirty
+	shouldFlush := forceFlush ||
+		(t.dirtyBytes >= 1<<20 && time.Since(t.lastFlush) >= 30*time.Second) ||
+		(t.dirtyBytes > 0 && time.Since(t.lastFlush) >= 2*time.Minute)
+	if shouldFlush {
+		_ = t.saveLocked()
+		t.dirtyBytes = 0
+		t.lastFlush = now
+	}
+	return t.copyLocked()
 }
 
 func (t *TrafficTracker) saveLocked() error {

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,10 +31,12 @@ func (OSRunner) Run(ctx context.Context, name string, args ...string) (string, e
 }
 
 type Collector struct {
-	Runner  CommandRunner
-	Config  *ConfigStore
-	SMS     *SMSStore
-	Traffic *TrafficTracker
+	Runner          CommandRunner
+	Config          *ConfigStore
+	SMS             *SMSStore
+	Traffic         *TrafficTracker
+	sigMu           sync.Mutex
+	signalSetupDone bool
 }
 
 func NewCollector(r CommandRunner) *Collector {
@@ -70,6 +73,7 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		ModemState:          "unknown",
 		ModemRevision:       "待查",
 		SupportedBands:      []string{},
+		CurrentBands:        []string{},
 		VoiceEmergencyOnly:  true,
 		SMSItems:            []LiveSMSItem{},
 		ActiveCalls:         []LiveCallItem{},
@@ -78,6 +82,7 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		SystemTimeUnix:      time.Now().Unix(),
 		HomeDNSSuffixes:     []string{},
 		WGEgressMode:        "off",
+		DailyTraffic:        []DailyTrafficEntry{},
 	}
 
 	if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
@@ -172,11 +177,23 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 			}
 		}
 	}
-	for _, iface := range []string{"usb0", "wlan0", "wwan0"} {
-		rx := readUint64File("/sys/class/net/" + iface + "/statistics/rx_bytes")
-		tx := readUint64File("/sys/class/net/" + iface + "/statistics/tx_bytes")
-		snap.RxBytesTotal += rx
-		snap.TxBytesTotal += tx
+	// Cellular hardware byte counters (MSM8916 bam_dmux wwan0 sysfs is always 0, so read QMI WDS first)
+	cellRx, cellTx, okQMI := c.collectCellularBytes(ctx)
+	if okQMI {
+		snap.RxBytesTotal = cellRx
+		snap.TxBytesTotal = cellTx
+		snap.SessionRxBytes = cellRx
+		snap.SessionTxBytes = cellTx
+	} else {
+		// Fallback when QMI WDS is unavailable: sum host-facing interfaces (usb0/wlan0 tx = download)
+		usbRx := readUint64File("/sys/class/net/usb0/statistics/rx_bytes")
+		usbTx := readUint64File("/sys/class/net/usb0/statistics/tx_bytes")
+		wlanRx := readUint64File("/sys/class/net/wlan0/statistics/rx_bytes")
+		wlanTx := readUint64File("/sys/class/net/wlan0/statistics/tx_bytes")
+		snap.RxBytesTotal = usbTx + wlanTx
+		snap.TxBytesTotal = usbRx + wlanRx
+		snap.SessionRxBytes = snap.RxBytesTotal
+		snap.SessionTxBytes = snap.TxBytesTotal
 	}
 
 	// Wi-Fi AP/STA state & config
@@ -257,12 +274,13 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		snap.WebhookConfigured = strings.TrimSpace(cfg.WebhookURL) != ""
 	}
 	if c.Traffic != nil {
-		wwanRx := readUint64File("/sys/class/net/wwan0/statistics/rx_bytes")
-		wwanTx := readUint64File("/sys/class/net/wwan0/statistics/tx_bytes")
-		rec := c.Traffic.Update(wwanRx, wwanTx, false)
+		rec := c.Traffic.Update(snap.SessionRxBytes, snap.SessionTxBytes, false)
 		snap.MonthlyRxBytes = rec.RxBytes
 		snap.MonthlyTxBytes = rec.TxBytes
+		snap.TodayRxBytes, snap.TodayTxBytes = c.Traffic.TodayBytes()
+		snap.DailyTraffic = rec.Daily
 	}
+	snap.LEDsMuted = ReadLEDsMuted()
 	if c.SMS != nil {
 		snap.SMSArchiveCount = len(c.SMS.List())
 	}
@@ -284,9 +302,57 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		}
 	}
 
-	// ModemManager status
+	// ModemManager status + SIM identity + real RF/Cell telemetry
+	simPath := ""
 	if out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "-K"); err == nil {
-		parseModemKV(out, &snap)
+		simPath = parseModemKV(out, &snap)
+	}
+	if simPath != "" && simPath != "--" {
+		if simOut, err := c.Runner.Run(ctx, "mmcli", "-i", simPath, "-K"); err == nil {
+			ParseMMCLISIMKV(simOut, &snap)
+		}
+	}
+	if snap.ModemState != "failed" && snap.ModemState != "unknown" {
+		c.sigMu.Lock()
+		needSetup := !c.signalSetupDone
+		c.sigMu.Unlock()
+		if needSetup {
+			if _, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--signal-setup=5"); err == nil {
+				c.sigMu.Lock()
+				c.signalSetupDone = true
+				c.sigMu.Unlock()
+			}
+		}
+		if sigOut, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--signal-get", "-K"); err == nil {
+			ParseMMCLISignalKV(sigOut, &snap)
+		}
+		if cellOut, err := c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--nas-get-cell-location-info"); err == nil {
+			band, earfcn, pci, cid, tac, rsrp, rsrq, rssi := ParseQMICellInfo(cellOut)
+			if band != "" {
+				snap.ActiveBand = band
+			}
+			if earfcn > 0 {
+				snap.EARFCN = earfcn
+			}
+			if pci != "" {
+				snap.PCI = pci
+			}
+			if cid != "" {
+				snap.CellID = cid
+			}
+			if tac != "" {
+				snap.TAC = tac
+			}
+			if snap.RSRP == 0 && rsrp != 0 {
+				snap.RSRP = rsrp
+			}
+			if snap.RSRQ == 0 && rsrq != 0 {
+				snap.RSRQ = rsrq
+			}
+			if snap.RSSI == 0 && rssi != 0 {
+				snap.RSSI = rssi
+			}
+		}
 	}
 	if out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--voice-status", "-K"); err == nil {
 		for _, line := range nonEmptyLines(out) {
@@ -674,8 +740,10 @@ func ParseSplitDNSConfig(conf string) (string, []string) {
 	return dnsSrv, domains
 }
 
-func parseModemKV(raw string, snap *StatusSnapshot) {
+func parseModemKV(raw string, snap *StatusSnapshot) string {
 	seenBands := map[string]bool{}
+	seenCurBands := map[string]bool{}
+	simPath := ""
 	for _, line := range nonEmptyLines(raw) {
 		idx := strings.IndexByte(line, ':')
 		if idx < 0 {
@@ -693,6 +761,14 @@ func parseModemKV(raw string, snap *StatusSnapshot) {
 			snap.ModemFailedReason = v
 		case k == "modem.generic.revision":
 			snap.ModemRevision = strings.SplitN(v, "  ", 2)[0]
+		case k == "modem.generic.equipment-identifier":
+			snap.IMEI = v
+		case k == "modem.generic.own-numbers.value[1]":
+			snap.OwnNumber = v
+		case k == "modem.generic.sim":
+			simPath = v
+		case k == "modem.generic.current-modes":
+			snap.AllowedMode = v
 		case k == "modem.3gpp.operator-name":
 			snap.OperatorName = v
 		case k == "modem.3gpp.registration-state":
@@ -707,8 +783,166 @@ func parseModemKV(raw string, snap *StatusSnapshot) {
 				seenBands[b] = true
 				snap.SupportedBands = append(snap.SupportedBands, b)
 			}
+		case strings.HasPrefix(k, "modem.generic.current-bands.value") && strings.HasPrefix(v, "eutran-"):
+			if !seenCurBands[v] {
+				seenCurBands[v] = true
+				snap.CurrentBands = append(snap.CurrentBands, v)
+			}
 		}
 	}
+	return simPath
+}
+
+func ParseMMCLISIMKV(raw string, snap *StatusSnapshot) {
+	for _, line := range nonEmptyLines(raw) {
+		idx := strings.IndexByte(line, ':')
+		if idx < 0 {
+			continue
+		}
+		k := strings.TrimSpace(line[:idx])
+		v := strings.TrimSpace(line[idx+1:])
+		if v == "" || v == "--" {
+			continue
+		}
+		switch k {
+		case "sim.properties.iccid":
+			snap.ICCID = v
+		case "sim.properties.imsi":
+			snap.IMSI = v
+		case "sim.properties.operator-name":
+			snap.SIMOperatorName = v
+		}
+	}
+}
+
+func ParseMMCLISignalKV(raw string, snap *StatusSnapshot) {
+	for _, line := range nonEmptyLines(raw) {
+		idx := strings.IndexByte(line, ':')
+		if idx < 0 {
+			continue
+		}
+		k := strings.TrimSpace(line[:idx])
+		v := strings.TrimSpace(line[idx+1:])
+		if v == "" || v == "--" {
+			continue
+		}
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			continue
+		}
+		switch k {
+		case "modem.signal.lte.rsrp":
+			snap.RSRP = f
+		case "modem.signal.lte.rsrq":
+			snap.RSRQ = f
+		case "modem.signal.lte.snr":
+			snap.SINR = f
+		case "modem.signal.lte.rssi":
+			snap.RSSI = f
+		}
+	}
+}
+
+var (
+	qmiRxBytesRe = regexp.MustCompile(`RX bytes OK:\s*(\d+)`)
+	qmiTxBytesRe = regexp.MustCompile(`TX bytes OK:\s*(\d+)`)
+	qmiEARFCNRe  = regexp.MustCompile(`EUTRA Absolute RF Channel Number:\s*'(\d+)'(?:\s*\(([^)]+)\))?`)
+	qmiBandNumRe = regexp.MustCompile(`band\s+(\d+)(?::\s*([0-9]+))?`)
+	qmiSingleQRe = regexp.MustCompile(`'([^']+)'`)
+)
+
+func ParseQMIWDSPacketStats(raw string) (rxBytes, txBytes uint64, ok bool) {
+	mr := qmiRxBytesRe.FindStringSubmatch(raw)
+	mt := qmiTxBytesRe.FindStringSubmatch(raw)
+	if len(mr) < 2 || len(mt) < 2 {
+		return 0, 0, false
+	}
+	rx, err1 := strconv.ParseUint(mr[1], 10, 64)
+	tx, err2 := strconv.ParseUint(mt[1], 10, 64)
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return rx, tx, true
+}
+
+func ParseQMICellInfo(raw string) (activeBand string, earfcn int, pci, cellID, tac string, rsrp, rsrq, rssi float64) {
+	inCell0 := false
+	for _, line := range nonEmptyLines(raw) {
+		if strings.HasPrefix(line, "Cell [0]:") {
+			inCell0 = true
+			continue
+		}
+		if strings.HasPrefix(line, "Cell [1]:") || strings.HasPrefix(line, "Interfrequency") || strings.HasPrefix(line, "LTE Info Neighboring") {
+			inCell0 = false
+		}
+		switch {
+		case strings.HasPrefix(line, "Tracking Area Code:"):
+			if m := qmiSingleQRe.FindStringSubmatch(line); len(m) >= 2 {
+				tac = m[1]
+			}
+		case strings.HasPrefix(line, "Global Cell ID:"):
+			if m := qmiSingleQRe.FindStringSubmatch(line); len(m) >= 2 {
+				cellID = m[1]
+			}
+		case strings.HasPrefix(line, "Serving Cell ID:"):
+			if m := qmiSingleQRe.FindStringSubmatch(line); len(m) >= 2 {
+				pci = m[1]
+			}
+		case strings.HasPrefix(line, "EUTRA Absolute RF Channel Number:"):
+			if m := qmiEARFCNRe.FindStringSubmatch(line); len(m) >= 2 {
+				earfcn, _ = strconv.Atoi(m[1])
+				if len(m) >= 3 && m[2] != "" {
+					if bm := qmiBandNumRe.FindStringSubmatch(strings.ToLower(m[2])); len(bm) >= 2 {
+						if len(bm) >= 3 && bm[2] != "" {
+							activeBand = "Band " + bm[1] + " (" + bm[2] + " MHz)"
+						} else {
+							activeBand = "Band " + bm[1]
+						}
+					} else {
+						activeBand = m[2]
+					}
+				}
+			}
+		case inCell0 && strings.HasPrefix(line, "RSRP:"):
+			if m := qmiSingleQRe.FindStringSubmatch(line); len(m) >= 2 {
+				rsrp, _ = strconv.ParseFloat(m[1], 64)
+			}
+		case inCell0 && strings.HasPrefix(line, "RSRQ:"):
+			if m := qmiSingleQRe.FindStringSubmatch(line); len(m) >= 2 {
+				rsrq, _ = strconv.ParseFloat(m[1], 64)
+			}
+		case inCell0 && strings.HasPrefix(line, "RSSI:"):
+			if m := qmiSingleQRe.FindStringSubmatch(line); len(m) >= 2 {
+				rssi, _ = strconv.ParseFloat(m[1], 64)
+			}
+		}
+	}
+	return
+}
+
+func (c *Collector) collectCellularBytes(ctx context.Context) (uint64, uint64, bool) {
+	if out, err := c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--wds-get-packet-statistics"); err == nil {
+		if rx, tx, ok := ParseQMIWDSPacketStats(out); ok {
+			return rx, tx, true
+		}
+	}
+	return 0, 0, false
+}
+
+func ReadLEDsMuted() bool {
+	leds := []string{"blue:wan", "green:wlan", "red:power"}
+	found := 0
+	for _, name := range leds {
+		b, err := os.ReadFile("/sys/class/leds/" + name + "/brightness")
+		if err != nil {
+			continue
+		}
+		found++
+		if strings.TrimSpace(string(b)) != "0" {
+			return false
+		}
+	}
+	return found > 0
 }
 
 func readUint64File(path string) uint64 {

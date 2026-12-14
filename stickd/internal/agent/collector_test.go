@@ -251,18 +251,24 @@ func TestSplitDNSOption121AndSMSAndTrafficPersistence(t *testing.T) {
 		t.Fatalf("expected 1 persisted SMS after reload, got %d", len(st2.List()))
 	}
 
-	// Traffic tracker persists across counter resets & reloads
+	// Traffic tracker seeds active session bytes on fresh boot and persists across counter resets & reloads
 	trPath := t.TempDir() + "/traffic.json"
 	tr := NewTrafficTracker(trPath)
 	_ = tr.Update(1000, 500, false)
 	rec := tr.Update(2500, 900, true)
-	if rec.RxBytes != 1500 || rec.TxBytes != 400 {
-		t.Fatalf("traffic delta wrong: %+v", rec)
+	if rec.RxBytes != 2500 || rec.TxBytes != 900 || len(rec.Daily) != 1 {
+		t.Fatalf("traffic session+delta wrong: %+v", rec)
 	}
-	// Simulate interface counter reset (wwan0 restarted -> smaller raw counter)
+	// Simulate interface counter reset (bearer restarted -> smaller raw counter)
 	rec2 := tr.Update(300, 100, true)
-	if rec2.RxBytes != 1800 || rec2.TxBytes != 500 {
+	if rec2.RxBytes != 2800 || rec2.TxBytes != 1000 {
 		t.Fatalf("traffic after counter reset wrong: %+v", rec2)
+	}
+	// Reload from disk must retain monthly + daily totals without double-counting
+	tr2 := NewTrafficTracker(trPath)
+	rec3 := tr2.Update(300, 100, false)
+	if rec3.RxBytes != 2800 || rec3.TxBytes != 1000 {
+		t.Fatalf("traffic after reload wrong: %+v", rec3)
 	}
 }
 
@@ -331,5 +337,25 @@ func TestParseMMCLISMSAndCallJSON(t *testing.T) {
 	}
 	if !st.Delete("", "9") || len(st.List()) != 0 {
 		t.Fatalf("Delete failed: %+v", st.List())
+	}
+}
+
+func TestQMIStatsCellAndSignalParsers(t *testing.T) {
+	wds := "Connection statistics:\n\tTX bytes OK: 106729621\n\tRX bytes OK: 132675438\n"
+	rx, tx, ok := ParseQMIWDSPacketStats(wds)
+	if !ok || rx != 132675438 || tx != 106729621 {
+		t.Fatalf("ParseQMIWDSPacketStats=(%d,%d,%v)", rx, tx, ok)
+	}
+
+	cell := "Intrafrequency LTE Info\n\tTracking Area Code: '4177'\n\tGlobal Cell ID: '2650519'\n\tEUTRA Absolute RF Channel Number: '1650' (E-UTRA band 3: 1800+)\n\tServing Cell ID: '218'\n\tCell [0]:\n\t\tRSRQ: '-10.4' dB\n\t\tRSRP: '-89.8' dBm\n\t\tRSSI: '-57.5' dBm\n"
+	band, earfcn, pci, cid, tac, rsrp, rsrq, rssi := ParseQMICellInfo(cell)
+	if band != "Band 3 (1800 MHz)" || earfcn != 1650 || pci != "218" || cid != "2650519" || tac != "4177" || rsrp != -89.8 || rsrq != -10.4 || rssi != -57.5 {
+		t.Fatalf("ParseQMICellInfo mismatch: band=%q earfcn=%d pci=%q cid=%q tac=%q rsrp=%v rsrq=%v rssi=%v", band, earfcn, pci, cid, tac, rsrp, rsrq, rssi)
+	}
+
+	var snap StatusSnapshot
+	ParseMMCLISignalKV("modem.signal.lte.rsrp : -91.00\nmodem.signal.lte.rsrq : -10.00\nmodem.signal.lte.snr : 10.60\n", &snap)
+	if snap.RSRP != -91 || snap.RSRQ != -10 || snap.SINR != 10.6 {
+		t.Fatalf("ParseMMCLISignalKV mismatch: %+v", snap)
 	}
 }

@@ -17,6 +17,7 @@ type Server struct {
 	Controller *Controller
 	Config     *ConfigStore
 	SMS        *SMSStore
+	Traffic    *TrafficTracker
 	StartedAt  time.Time
 	SOCKS5Port int
 }
@@ -31,6 +32,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/status", s.handleStatus)
 	mux.HandleFunc("/api/v1/system/time", s.handleSystemTime)
 	mux.HandleFunc("/api/v1/system/flash-guard", s.handleFlashGuard)
+	mux.HandleFunc("/api/v1/system/leds", s.handleLEDs)
+	mux.HandleFunc("/api/v1/system/reboot", s.handleReboot)
+	mux.HandleFunc("/api/v1/traffic/reset", s.handleTrafficReset)
 	mux.HandleFunc("/api/v1/wifi/hotspot", s.handleHotspot)
 	mux.HandleFunc("/api/v1/wifi/scan", s.handleWiFiScan)
 	mux.HandleFunc("/api/v1/wifi/connect", s.handleWiFiConnect)
@@ -40,6 +44,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/usb/protocol", s.handleUSBProtocol)
 	mux.HandleFunc("/api/v1/modem/apn", s.handleAPN)
 	mux.HandleFunc("/api/v1/modem/airplane", s.handleAirplane)
+	mux.HandleFunc("/api/v1/modem/radio", s.handleRadioPolicy)
+	mux.HandleFunc("/api/v1/modem/reset", s.handleModemReset)
 	mux.HandleFunc("/api/v1/sms/send", s.handleSendSMS)
 	mux.HandleFunc("/api/v1/sms/delete", s.handleDeleteSMS)
 	mux.HandleFunc("/api/v1/sms/archive", s.handleSMSArchive)
@@ -172,6 +178,85 @@ func (s *Server) handleFlashGuard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": IsFlashGuardEnabled()})
+}
+
+func (s *Server) handleLEDs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		Muted bool `json:"muted"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Controller.SetLEDsMuted(req.Muted); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "leds_muted": ReadLEDsMuted()})
+}
+
+func (s *Server) handleReboot(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.Traffic != nil {
+		s.Traffic.Flush()
+	}
+	if err := s.Controller.RebootStick(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleTrafficReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.Traffic == nil {
+		writeError(w, http.StatusInternalServerError, "流量统计未初始化")
+		return
+	}
+	rec := s.Traffic.ResetMonthly()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "record": rec})
+}
+
+func (s *Server) handleRadioPolicy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		AllowedMode string   `json:"allowed_mode"`
+		Bands       []string `json:"bands"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Controller.SetRadioPolicy(r.Context(), req.AllowedMode, req.Bands); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleModemReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if err := s.Controller.SoftResetModem(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleHotspot(w http.ResponseWriter, r *http.Request) {

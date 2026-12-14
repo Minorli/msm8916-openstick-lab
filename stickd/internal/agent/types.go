@@ -86,6 +86,12 @@ type LiveCallItem struct {
 	AudioPort   string `json:"audio_port"`
 }
 
+type DailyTrafficEntry struct {
+	Date    string `json:"date"` // YYYY-MM-DD
+	RxBytes uint64 `json:"rx_bytes"`
+	TxBytes uint64 `json:"tx_bytes"`
+}
+
 type StatusSnapshot struct {
 	CollectedAt         time.Time         `json:"collected_at"`
 	AgentVersion        string            `json:"agent_version"`
@@ -123,32 +129,54 @@ type StatusSnapshot struct {
 	VPNStatusSummary    string            `json:"vpn_status_summary"`
 	ModemState          string            `json:"modem_state"`
 	ModemFailedReason   string            `json:"modem_failed_reason"`
-	ModemRevision       string            `json:"modem_revision"`
-	OperatorName        string            `json:"operator_name"`
-	RegistrationState   string            `json:"registration_state"`
-	AccessTech          string            `json:"access_tech"`
-	SignalPercent       int               `json:"signal_percent"`
-	SupportedBands      []string          `json:"supported_bands"`
-	VoiceEmergencyOnly  bool              `json:"voice_emergency_only"`
-	HasSoundCard        bool              `json:"has_sound_card"`
-	SMSItems            []LiveSMSItem     `json:"sms_items"`
-	ActiveCalls         []LiveCallItem    `json:"active_calls"`
-	SOCKS5Running       bool              `json:"socks5_running"`
-	SOCKS5Port          int               `json:"socks5_port"`
-	SystemTimeUnix      int64             `json:"system_time_unix"`
-	FlashGuardEnabled   bool              `json:"flash_guard_enabled"`
-	MSSClampingActive   bool              `json:"mss_clamping_active"`
-	WebPINConfigured    bool              `json:"web_pin_configured"`
-	SSHWeakPasswordWarn bool              `json:"ssh_weak_password_warning"`
-	WGInstalled         bool              `json:"wg_installed"`
-	WGConfigured        bool              `json:"wg_configured"`
-	WGActive            bool              `json:"wg_active"`
-	WGEgressMode        string            `json:"wg_egress_mode"` // "off" | "home" | "global"
-	HomeDNSServer       string            `json:"home_dns_server"`
-	HomeDNSSuffixes     []string          `json:"home_dns_suffixes"`
-	MonthlyRxBytes      uint64            `json:"monthly_rx_bytes"`
-	MonthlyTxBytes      uint64            `json:"monthly_tx_bytes"`
-	SMSArchiveCount     int               `json:"sms_archive_count"`
-	WebhookConfigured   bool              `json:"webhook_configured"`
-	LPACInstalled       bool              `json:"lpac_installed"`
+	ModemRevision       string              `json:"modem_revision"`
+	IMEI                string              `json:"imei"`
+	OwnNumber           string              `json:"own_number"`
+	ICCID               string              `json:"iccid"`
+	IMSI                string              `json:"imsi"`
+	SIMOperatorName     string              `json:"sim_operator_name"`
+	OperatorName        string              `json:"operator_name"`
+	RegistrationState   string              `json:"registration_state"`
+	AccessTech          string              `json:"access_tech"`
+	SignalPercent       int                 `json:"signal_percent"`
+	RSRP                float64             `json:"rsrp"`
+	RSRQ                float64             `json:"rsrq"`
+	SINR                float64             `json:"sinr"`
+	RSSI                float64             `json:"rssi"`
+	ActiveBand          string              `json:"active_band"`
+	EARFCN              int                 `json:"earfcn"`
+	PCI                 string              `json:"pci"`
+	CellID              string              `json:"cell_id"`
+	TAC                 string              `json:"tac"`
+	SupportedBands      []string            `json:"supported_bands"`
+	CurrentBands        []string            `json:"current_bands"`
+	AllowedMode         string              `json:"allowed_mode"`
+	LEDsMuted           bool                `json:"leds_muted"`
+	VoiceEmergencyOnly  bool                `json:"voice_emergency_only"`
+	HasSoundCard        bool                `json:"has_sound_card"`
+	SMSItems            []LiveSMSItem       `json:"sms_items"`
+	ActiveCalls         []LiveCallItem      `json:"active_calls"`
+	SOCKS5Running       bool                `json:"socks5_running"`
+	SOCKS5Port          int                 `json:"socks5_port"`
+	SystemTimeUnix      int64               `json:"system_time_unix"`
+	FlashGuardEnabled   bool                `json:"flash_guard_enabled"`
+	MSSClampingActive   bool                `json:"mss_clamping_active"`
+	WebPINConfigured    bool                `json:"web_pin_configured"`
+	SSHWeakPasswordWarn bool                `json:"ssh_weak_password_warning"`
+	WGInstalled         bool                `json:"wg_installed"`
+	WGConfigured        bool                `json:"wg_configured"`
+	WGActive            bool                `json:"wg_active"`
+	WGEgressMode        string              `json:"wg_egress_mode"` // "off" | "home" | "global"
+	HomeDNSServer       string              `json:"home_dns_server"`
+	HomeDNSSuffixes     []string            `json:"home_dns_suffixes"`
+	MonthlyRxBytes      uint64              `json:"monthly_rx_bytes"`
+	MonthlyTxBytes      uint64              `json:"monthly_tx_bytes"`
+	TodayRxBytes        uint64              `json:"today_rx_bytes"`
+	TodayTxBytes        uint64              `json:"today_tx_bytes"`
+	SessionRxBytes      uint64              `json:"session_rx_bytes"`
+	SessionTxBytes      uint64              `json:"session_tx_bytes"`
+	DailyTraffic        []DailyTrafficEntry `json:"daily_traffic"`
+	SMSArchiveCount     int                 `json:"sms_archive_count"`
+	WebhookConfigured   bool                `json:"webhook_configured"`
+	LPACInstalled       bool                `json:"lpac_installed"`
 }

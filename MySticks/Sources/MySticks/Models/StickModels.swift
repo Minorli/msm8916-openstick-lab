@@ -179,6 +179,25 @@ struct TrafficSample: Identifiable, Hashable {
     let uploadMbps: Double
 }
 
+struct DailyTrafficPoint: Identifiable, Hashable, Sendable {
+    var id: String { date }
+    let date: String // YYYY-MM-DD
+    let rxBytes: UInt64
+    let txBytes: UInt64
+
+    var totalMB: Double {
+        Double(rxBytes + txBytes) / 1_048_576.0
+    }
+
+    var shortDate: String {
+        let parts = date.split(separator: "-")
+        if parts.count == 3 {
+            return "\(parts[1])/\(parts[2])"
+        }
+        return date
+    }
+}
+
 struct RFMetrics: Hashable {
     var rsrp: Int        // dBm, e.g. -86
     var rsrq: Int        // dB, e.g. -9
@@ -361,6 +380,19 @@ struct StickDevice: Identifiable, Hashable {
     var wgEgressMode: WireGuardEgressMode
     var wgConfigPreview: String
     var liveCalls: [LiveCallRecord]
+    var imei: String
+    var ownNumber: String
+    var iccid: String
+    var imsi: String
+    var simOperatorName: String
+    var earfcn: Int
+    var tac: String
+    var currentBands: [String]
+    var allowedMode: String
+    var ledsMuted: Bool
+    var todayUsedMB: Double
+    var sessionUsedMB: Double
+    var dailyTraffic: [DailyTrafficPoint]
     var mssClampingActive: Bool
     var flashGuardEnabled: Bool
     var sshWeakPasswordWarn: Bool
@@ -401,6 +433,34 @@ struct StickDevice: Identifiable, Hashable {
 
     var totalUnreadSMS: Int {
         smsThreads.reduce(0) { $0 + $1.unreadCount }
+    }
+
+    static func maskSensitive(_ value: String, keepPrefix: Int = 4, keepSuffix: Int = 3) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "—", trimmed != "--" else { return "—" }
+        guard trimmed.count > keepPrefix + keepSuffix + 2 else { return trimmed }
+        let start = trimmed.prefix(keepPrefix)
+        let end = trimmed.suffix(keepSuffix)
+        let stars = String(repeating: "•", count: min(8, trimmed.count - keepPrefix - keepSuffix))
+        return "\(start)\(stars)\(end)"
+    }
+
+    static func formatDataAmount(gb: Double) -> String {
+        if gb < 0.001 {
+            return "0 MB"
+        }
+        if gb < 1.0 {
+            return String(format: "%.1f MB", gb * 1024.0)
+        }
+        return String(format: "%.2f GB", gb)
+    }
+
+    static func formatDataAmount(mb: Double) -> String {
+        if mb < 0.1 { return "0 MB" }
+        if mb >= 1024.0 {
+            return String(format: "%.2f GB", mb / 1024.0)
+        }
+        return String(format: "%.1f MB", mb)
     }
 
     var isSIMMissing: Bool {

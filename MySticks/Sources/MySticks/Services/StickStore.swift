@@ -41,6 +41,7 @@ final class StickStore {
     private var pollTask: Task<Void, Never>?
     private var callTimerTask: Task<Void, Never>?
     private var lastByteSample: [String: (rx: UInt64, tx: UInt64, date: Date)] = [:]
+    private var lastHTTPByteSample: [String: (rx: UInt64, tx: UInt64, date: Date)] = [:]
 
     init() {
         let initial = StickStore.makeInitialSticks()
@@ -328,8 +329,10 @@ final class StickStore {
         } else {
             sticks[idx].carrier = snap.operatorName.isEmpty ? "蜂窝网络 (\(snap.modemState))" : snap.operatorName
             sticks[idx].rf.networkType = snap.accessTech.isEmpty ? snap.modemState.uppercased() : snap.accessTech
-            sticks[idx].rf.band = snap.supportedBands.isEmpty ? "LTE" : snap.supportedBands.joined(separator: " / ")
-            if snap.signalPercent > 0 {
+            if sticks[idx].rf.band.isEmpty || sticks[idx].rf.band.hasPrefix("LTE B") || sticks[idx].rf.band.hasPrefix("支持 ") {
+                sticks[idx].rf.band = snap.supportedBands.isEmpty ? "LTE" : snap.supportedBands.joined(separator: " / ")
+            }
+            if snap.signalPercent > 0 && sticks[idx].rf.rsrp <= -135 {
                 sticks[idx].rf.rsrp = -120 + Int(Double(snap.signalPercent) * 0.5)
             }
         }
@@ -346,11 +349,13 @@ final class StickStore {
 
         sticks[idx].currentDownloadMbps = (dlMbps * 100).rounded() / 100
         sticks[idx].currentUploadMbps = (ulMbps * 100).rounded() / 100
-        sticks[idx].trafficHistory.append(
-            TrafficSample(timestamp: now, downloadMbps: dlMbps, uploadMbps: ulMbps)
-        )
-        if sticks[idx].trafficHistory.count > 36 {
-            sticks[idx].trafficHistory.removeFirst(sticks[idx].trafficHistory.count - 36)
+        if !snap.agentServiceActive {
+            sticks[idx].trafficHistory.append(
+                TrafficSample(timestamp: now, downloadMbps: dlMbps, uploadMbps: ulMbps)
+            )
+            if sticks[idx].trafficHistory.count > 36 {
+                sticks[idx].trafficHistory.removeFirst(sticks[idx].trafficHistory.count - 36)
+            }
         }
 
         if !snap.smsItems.isEmpty && !snap.agentServiceActive {
@@ -706,6 +711,21 @@ final class StickStore {
             }
             let mergedThreads = mergeSMSThreads(stickID: stickID, live: liveSMSConverted, archived: fetchedArchive)
 
+            let dailyPoints: [DailyTrafficPoint] = (st.dailyTraffic ?? []).map {
+                DailyTrafficPoint(date: $0.date, rxBytes: $0.rxBytes, txBytes: $0.txBytes)
+            }
+            let nowDate = Date()
+            var httpDlMbps: Double?
+            var httpUlMbps: Double?
+            if let prev = lastHTTPByteSample[stickID] {
+                let dt = max(0.5, nowDate.timeIntervalSince(prev.date))
+                if st.rxBytesTotal >= prev.rx && st.txBytesTotal >= prev.tx {
+                    httpDlMbps = Double(st.rxBytesTotal - prev.rx) * 8.0 / dt / 1_000_000.0
+                    httpUlMbps = Double(st.txBytesTotal - prev.tx) * 8.0 / dt / 1_000_000.0
+                }
+            }
+            lastHTTPByteSample[stickID] = (st.rxBytesTotal, st.txBytesTotal, nowDate)
+
             updateStick(stickID) { s in
                 s.transport = baseURL.contains("192.168.68.1") ? .usbEthernet : .stickdHTTP
                 s.systemTimeDriftSec = abs(drift) > 5 ? 0 : drift
@@ -729,6 +749,37 @@ final class StickStore {
                 s.smsArchiveCount = max(st.smsArchiveCount, fetchedArchive.count)
                 s.lpacInstalled = st.lpacInstalled
                 s.monthlyUsedGB = Double(st.monthlyRxBytes + st.monthlyTxBytes) / 1_073_741_824.0
+                if let trx = st.todayRxBytes, let ttx = st.todayTxBytes {
+                    s.todayUsedMB = Double(trx + ttx) / 1_048_576.0
+                }
+                if let srx = st.sessionRxBytes, let stx = st.sessionTxBytes {
+                    s.sessionUsedMB = Double(srx + stx) / 1_048_576.0
+                }
+                s.dailyTraffic = dailyPoints
+                if let dl = httpDlMbps, let ul = httpUlMbps {
+                    s.currentDownloadMbps = (dl * 100).rounded() / 100
+                    s.currentUploadMbps = (ul * 100).rounded() / 100
+                    s.trafficHistory.append(TrafficSample(timestamp: nowDate, downloadMbps: dl, uploadMbps: ul))
+                    if s.trafficHistory.count > 48 {
+                        s.trafficHistory.removeFirst(s.trafficHistory.count - 48)
+                    }
+                }
+                if let imei = st.imei, !imei.isEmpty { s.imei = imei }
+                if let own = st.ownNumber, !own.isEmpty { s.ownNumber = own }
+                if let iccid = st.iccid, !iccid.isEmpty { s.iccid = iccid }
+                if let imsi = st.imsi, !imsi.isEmpty { s.imsi = imsi }
+                if let simOp = st.simOperatorName, !simOp.isEmpty { s.simOperatorName = simOp }
+                if let rsrp = st.rsrp, rsrp != 0 { s.rf.rsrp = Int(rsrp.rounded()) }
+                if let rsrq = st.rsrq, rsrq != 0 { s.rf.rsrq = Int(rsrq.rounded()) }
+                if let sinr = st.sinr, sinr != 0 { s.rf.sinr = (sinr * 10).rounded() / 10 }
+                if let band = st.activeBand, !band.isEmpty { s.rf.band = band }
+                if let earfcn = st.earfcn, earfcn > 0 { s.earfcn = earfcn }
+                if let pciStr = st.pci, let pciInt = Int(pciStr) { s.rf.pci = pciInt }
+                if let cid = st.cellID, !cid.isEmpty { s.rf.cellID = cid }
+                if let tac = st.tac, !tac.isEmpty { s.tac = tac }
+                if let cb = st.currentBands, !cb.isEmpty { s.currentBands = cb }
+                if let am = st.allowedMode, !am.isEmpty { s.allowedMode = am }
+                if let lm = st.ledsMuted { s.ledsMuted = lm }
                 s.liveCalls = resolvedLiveCalls
                 if s.isSIMMissing {
                     s.voiceCapability = .unavailable
@@ -923,6 +974,55 @@ final class StickStore {
         runHardwareAction(stickID: id, label: "通过 QMI lpac 下载 eSIM Profile") {
             await self.ensureHTTPChannel(for: id)
             _ = try await self.httpClient.downloadEUICC(activationCode: activationCode, for: id)
+        }
+    }
+
+    func setMonthlyQuota(_ gb: Double, for id: String) {
+        let clamped = max(1, min(1000, gb))
+        UserDefaults.standard.set(clamped, forKey: "mysticks.quota.\(id)")
+        updateStick(id) { s in s.monthlyLimitGB = clamped }
+        showToast("已设置 \(id) 月流量套餐为 \(Int(clamped)) GB")
+    }
+
+    func resetMonthlyTraffic(for id: String) {
+        runHardwareAction(stickID: id, label: "清零本月流量统计") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.resetMonthlyTraffic(for: id)
+        }
+    }
+
+    func applyRadioPolicy(allowedMode: String, bands: [String], for id: String) {
+        let desc = bands.isEmpty ? "切换网络制式 (\(allowedMode))" : "锁定制式与频段 (\(bands.joined(separator: "/")))"
+        runHardwareAction(stickID: id, label: desc) {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.setRadioPolicy(allowedMode: allowedMode, bands: bands, for: id)
+        }
+    }
+
+    func toggleLEDsMuted(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.ledsMuted
+        if stick.isLiveHardware, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: target ? "开启夜间熄灯模式（关闭棒身 LED）" : "恢复棒身状态 LED") {
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.setLEDsMuted(target, for: id)
+            }
+        } else {
+            updateStick(id) { s in s.ledsMuted = target }
+        }
+    }
+
+    func softResetModem(for id: String) {
+        runHardwareAction(stickID: id, label: "软重置基带与 SIM 供电") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.softResetModem(for: id)
+        }
+    }
+
+    func rebootStick(for id: String) {
+        runHardwareAction(stickID: id, label: "安全重启棒子（先落盘流量）") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.rebootStick(for: id)
         }
     }
 
@@ -1317,6 +1417,19 @@ final class StickStore {
             wgEgressMode: .off,
             wgConfigPreview: "",
             liveCalls: [],
+            imei: "",
+            ownNumber: "",
+            iccid: "",
+            imsi: "",
+            simOperatorName: "",
+            earfcn: 0,
+            tac: "",
+            currentBands: [],
+            allowedMode: "",
+            ledsMuted: false,
+            todayUsedMB: 0,
+            sessionUsedMB: 0,
+            dailyTraffic: [],
             mssClampingActive: false,
             flashGuardEnabled: false,
             sshWeakPasswordWarn: false,
@@ -1345,7 +1458,7 @@ final class StickStore {
             memoryUsedMB: 0,
             memoryTotalMB: 372,
             monthlyUsedGB: 0,
-            monthlyLimitGB: 60,
+            monthlyLimitGB: UserDefaults.standard.double(forKey: "mysticks.quota.\(id)") > 0 ? UserDefaults.standard.double(forKey: "mysticks.quota.\(id)") : 60,
             currentDownloadMbps: 0,
             currentUploadMbps: 0,
             rf: RFMetrics(rsrp: -140, rsrq: 0, sinr: 0, band: "LTE B1/B3/B5", cellID: "—", pci: 0, networkType: "无卡"),

@@ -35,14 +35,14 @@ struct OverviewView: View {
                         tint: .blue
                     )
                     kpiCard(
-                        title: "蜂窝状态",
+                        title: "蜂窝信号",
                         value: stick.isConnected
                             ? (stick.isSIMMissing ? "无卡" : "\(stick.rf.rsrp)")
                             : "—",
                         unit: stick.isSIMMissing ? "" : "dBm",
                         footnote: stick.isSIMMissing
                             ? "支持 \(stick.supportedBands.joined(separator: "/"))"
-                            : "\(stick.rf.qualityLabel) · SINR \(String(format: "%.1f", stick.rf.sinr)) dB",
+                            : "\(stick.rf.band) · SINR \(String(format: "%.1f", stick.rf.sinr)) dB",
                         symbol: "cellularbars",
                         tint: stick.isSIMMissing ? .orange : .green
                     )
@@ -225,35 +225,50 @@ struct OverviewView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("本月流量估算")
+                Text("蜂窝流量统计（QMI 硬件计数）")
                     .font(.headline)
                 Spacer()
-                Text(String(format: "%.0f%%", ratio * 100))
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                Menu {
+                    ForEach([20.0, 40.0, 60.0, 100.0, 200.0], id: \.self) { gb in
+                        Button("月套餐 \(Int(gb)) GB") {
+                            store.setMonthlyQuota(gb, for: stick.id)
+                        }
+                    }
+                    Divider()
+                    Button("清零本月统计", role: .destructive) {
+                        store.resetMonthlyTraffic(for: stick.id)
+                    }
+                } label: {
+                    Text(String(format: "%.1f%%", ratio * 100))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("设置月套餐配额或清零统计")
             }
 
             ProgressView(value: ratio)
                 .tint(ratio > 0.85 ? .orange : .blue)
 
             HStack {
-                Text(String(format: "已用 %.2f GB", stick.monthlyUsedGB))
+                Text("本月 \(StickDevice.formatDataAmount(gb: stick.monthlyUsedGB))")
                     .font(.subheadline.weight(.medium).monospacedDigit())
                 Spacer()
-                Text(String(format: "套餐 %.0f GB", stick.monthlyLimitGB))
-                    .font(.caption)
+                Text("今日 \(StickDevice.formatDataAmount(mb: stick.todayUsedMB)) · 套餐 \(Int(stick.monthlyLimitGB)) GB")
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
 
             Divider()
 
             HStack(spacing: 12) {
-                Label("SIM \(stick.activeSIMSlot == 1 ? "外置卡槽" : "内置贴片")", systemImage: "simcard.fill")
-                    .font(.caption)
+                Label("本次开机 \(StickDevice.formatDataAmount(mb: stick.sessionUsedMB))", systemImage: "arrow.up.arrow.down")
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer()
-                Label(stick.kernelVersion, systemImage: "cpu")
-                    .font(.caption)
+                Label(stick.ownNumber.isEmpty ? "SIM \(stick.activeSIMSlot == 1 ? "外置槽" : "贴片卡")" : StickDevice.maskSensitive(stick.ownNumber, keepPrefix: 5, keepSuffix: 3), systemImage: "simcard.fill")
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }

@@ -94,6 +94,7 @@ func main() {
 		Controller: ctrl,
 		Config:     cfgStore,
 		SMS:        smsStore,
+		Traffic:    traffic,
 		StartedAt:  time.Now(),
 		SOCKS5Port: 10808,
 	}
@@ -109,6 +110,7 @@ func main() {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sigCh
+		traffic.Flush()
 		cancel()
 		_ = httpServer.Close()
 	}()
