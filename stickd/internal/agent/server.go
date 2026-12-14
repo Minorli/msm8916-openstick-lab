@@ -1,11 +1,15 @@
 package agent
 
 import (
+	_ "embed"
 	"encoding/json"
 	"net/http"
 	"os"
 	"time"
 )
+
+//go:embed web/index.html
+var embeddedWebUI []byte
 
 type Server struct {
 	Collector  *Collector
@@ -16,6 +20,7 @@ type Server struct {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleWebUI)
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/api/v1/version", s.handleHealth)
 	mux.HandleFunc("/api/v1/status", s.handleStatus)
@@ -30,7 +35,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/sms/send", s.handleSendSMS)
 	mux.HandleFunc("/api/v1/socks5", s.handleSOCKS5)
 	mux.HandleFunc("/api/v1/diagnostics", s.handleDiagnostics)
-	return mux
+	return localOnlyMiddleware(mux)
+}
+
+func (s *Server) handleWebUI(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(embeddedWebUI)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

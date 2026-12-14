@@ -12,6 +12,8 @@
 - **板载 Wi-Fi 双模控制（`/api/v1/wifi/*`）**：支持 2.4 GHz AP 热点开关/改密，以及 STA 客户端模式扫描与连接（`LC_ALL=C.UTF-8` + `nmcli -c no -t` 正确处理中文及特殊字符 SSID）。
 - **硬件 SIM MUX 软切（`/api/v1/sim/switch`）**：基于 `/sys/class/leds/sim:{en,sel,en2,sel2}` GPIO，在「外置实体 SIM 卡槽」与「板载贴片卡」间断电切换并自动重载 ModemManager。
 - **内建 RFC 1928 SOCKS5 代理（`/api/v1/socks5`）**：默认仅监听回环 `127.0.0.1:10808`，配合 `adb forward` 为 Mac 提供按应用/域名分流的 4G 出口。
+- **充电宝自适应热点看门狗（`powerbank.watchdog`）**：监测 `/sys/class/udc/*/state`，当插在充电宝或电源适配器（非 `configured`）超过 15 秒时，自动拉起 2.4 GHz Wi-Fi 热点（`WIFI`），避免在电脑上关过热点或切过 STA 后出门失联。
+- **零依赖内嵌移动端 Web 管理台（`web.ui`，`http://10.42.0.1:17917/`）**：通过 Go `//go:embed` 内嵌单页原生 HTML/JS（约 10 KB，无需 Nginx/Node），仅放行回环、`wlan0`（`10.42.0.0/24`）与 `usb0`（`192.168.68.0/24`）私网访问，严禁 `wwan0` 公网侧访问；出门插充电宝时手机连 Wi-Fi 浏览器即可切 SIM、搜 Wi-Fi、改分流、看短信与诊断。
 - **只读诊断（`/api/v1/diagnostics`）**：按预设安全查询 `configfs`、`mmcli`、`qmicli` 与路由表。
 
 ## 原子部署、版本握手与自动回滚

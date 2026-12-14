@@ -127,7 +127,9 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		}
 	}
 
-	// USB Gadget functions
+	// USB Gadget functions & UDC power-source state
+	snap.UDCState = ReadUDCState()
+	snap.PowerSource = ClassifyPowerSource(snap.UDCState)
 	if matches, err := filepath.Glob("/sys/kernel/config/usb_gadget/*/configs/*/*"); err == nil {
 		for _, m := range matches {
 			if target, err := os.Readlink(m); err == nil {

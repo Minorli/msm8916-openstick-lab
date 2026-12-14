@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -34,7 +35,7 @@ func computeSelfSHA256() string {
 }
 
 func main() {
-	listenAddr := flag.String("listen", "127.0.0.1:17917", "HTTP API listen address")
+	listenAddr := flag.String("listen", ":17917", "HTTP API & Web UI listen address (enforced local subnets only)")
 	socksAddr := flag.String("socks-addr", "127.0.0.1:10808", "Built-in SOCKS5 proxy address")
 	showVersion := flag.Bool("version", false, "Print agent version JSON and exit")
 	selfCheck := flag.Bool("self-check", false, "Verify runtime integrity and exit 0")
@@ -64,9 +65,12 @@ func main() {
 
 	runner := agent.OSRunner{}
 	socksServer := socks5.New(*socksAddr)
+	ctrl := agent.NewController(runner, socksServer)
+	agent.StartPowerBankWatchdog(context.Background(), ctrl)
+
 	srv := &agent.Server{
 		Collector:  agent.NewCollector(runner),
-		Controller: agent.NewController(runner, socksServer),
+		Controller: ctrl,
 		StartedAt:  time.Now(),
 		SOCKS5Port: 10808,
 	}

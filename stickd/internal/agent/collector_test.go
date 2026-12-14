@@ -113,14 +113,17 @@ func TestSIMGPIOAndUSBProtocolHelpers(t *testing.T) {
 	}
 }
 
-func TestHTTPHealthEndpoint(t *testing.T) {
+func TestHTTPHealthEndpointAndAccessControl(t *testing.T) {
 	srv := &Server{
 		Collector:  NewCollector(nil),
 		Controller: NewController(nil, nil),
 		StartedAt:  time.Now().Add(-5 * time.Second),
 		SOCKS5Port: 10808,
 	}
+
+	// Local loopback request must succeed
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 
@@ -133,5 +136,44 @@ func TestHTTPHealthEndpoint(t *testing.T) {
 	}
 	if resp.Status != "ok" || resp.AgentVersion != AgentVersion || len(resp.Capabilities) == 0 {
 		t.Fatalf("unexpected health response: %+v", resp)
+	}
+
+	// Wi-Fi hotspot client must be allowed to load embedded Web UI
+	webReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	webReq.RemoteAddr = "10.42.0.23:55112"
+	webRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(webRec, webReq)
+	if webRec.Code != http.StatusOK || !strings.Contains(webRec.Body.String(), "MySticks") {
+		t.Fatalf("expected embedded web UI for 10.42.0.23, got status=%d", webRec.Code)
+	}
+
+	// Cellular / external IP must be blocked with 403 Forbidden
+	extReq := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	extReq.RemoteAddr = "100.64.18.42:44321"
+	extRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(extRec, extReq)
+	if extRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cellular IP, got %d", extRec.Code)
+	}
+}
+
+func TestPowerSourceAndClientIPRules(t *testing.T) {
+	if got := ClassifyPowerSource("configured"); got != "usb_host" {
+		t.Errorf("expected usb_host, got %q", got)
+	}
+	for _, st := range []string{"not attached", "powered", "suspended"} {
+		if got := ClassifyPowerSource(st); got != "power_bank" {
+			t.Errorf("state %q: expected power_bank, got %q", st, got)
+		}
+	}
+	for _, addr := range []string{"127.0.0.1:1234", "[::1]:1234", "10.42.0.15:9999", "192.168.68.21:8080"} {
+		if !IsAllowedLocalClient(addr) {
+			t.Errorf("expected allowed for %q", addr)
+		}
+	}
+	for _, addr := range []string{"100.64.1.2:1234", "8.8.8.8:80", "192.168.1.10:1234"} {
+		if IsAllowedLocalClient(addr) {
+			t.Errorf("expected denied for %q", addr)
+		}
 	}
 }

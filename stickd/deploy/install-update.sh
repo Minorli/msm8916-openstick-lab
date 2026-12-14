@@ -92,7 +92,7 @@ After=network.target NetworkManager.service ModemManager.service
 
 [Service]
 Type=simple
-ExecStart=/opt/mysticks/bin/stickd --listen 127.0.0.1:17917 --socks-addr 127.0.0.1:10808
+ExecStart=/opt/mysticks/bin/stickd --listen :17917 --socks-addr 127.0.0.1:10808
 Restart=on-failure
 RestartSec=2
 MemoryMax=64M

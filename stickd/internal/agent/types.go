@@ -4,7 +4,7 @@ import "time"
 
 // AgentVersion and ProtocolVersion are injected or bumped on release.
 var (
-	AgentVersion    = "0.3.0"
+	AgentVersion    = "0.4.0"
 	ProtocolVersion = 1
 	BinarySHA256    = "dev"
 )
@@ -31,6 +31,8 @@ func DefaultCapabilities() []string {
 		"voice.mmcli",
 		"socks5.builtin",
 		"diagnostics.readonly",
+		"powerbank.watchdog",
+		"web.ui",
 	}
 }
 
@@ -82,6 +84,8 @@ type StatusSnapshot struct {
 	DiskSummary         string            `json:"disk_summary"`
 	ActiveUSBFunctions  []string          `json:"active_usb_functions"`
 	DetectedUSBProtocol string            `json:"detected_usb_protocol"`
+	UDCState            string            `json:"udc_state"`
+	PowerSource         string            `json:"power_source"` // "usb_host" | "power_bank" | "unknown"
 	USBIP               string            `json:"usb_ip"`
 	WiFiIP              string            `json:"wifi_ip"`
 	WWANIP              string            `json:"wwan_ip"`

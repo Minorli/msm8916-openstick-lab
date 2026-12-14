@@ -56,7 +56,9 @@ cat > "$OUT_DIR/manifest.json" <<EOF
     "sms.mmcli",
     "voice.mmcli",
     "socks5.builtin",
-    "diagnostics.readonly"
+    "diagnostics.readonly",
+    "powerbank.watchdog",
+    "web.ui"
   ],
   "built_at": "$BUILT_AT"
 }

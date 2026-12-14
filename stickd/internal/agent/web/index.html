@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MySticks · 棒内控制台</title>
+<style>
+:root{--bg:#f2f2f7;--card:#ffffff;--fg:#1c1c1e;--sub:#6c6c70;--line:rgba(0,0,0,.08);--blue:#007aff;--green:#34c759;--orange:#ff9500;--red:#ff3b30}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--fg:#f2f2f7;--sub:#98989d;--line:rgba(255,255,255,.1)}}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased}
+.wrap{max-width:680px;margin:0 auto;padding:16px 14px 40px}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+h1{font-size:22px;margin:0;letter-spacing:-.3px}
+.sub{font-size:12px;color:var(--sub);margin-top:2px}
+.badge{display:inline-block;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:600;background:rgba(0,122,255,.14);color:var(--blue)}
+.badge.ok{background:rgba(52,199,89,.16);color:var(--green)}
+.badge.warn{background:rgba(255,149,0,.16);color:var(--orange)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:12px}
+.card h2{font-size:14px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.kpi{background:rgba(128,128,128,.07);border-radius:10px;padding:10px 12px}
+.kpi .k{font-size:11px;color:var(--sub)}
+.kpi .v{font-size:17px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{appearance:none;border:none;border-radius:10px;padding:9px 13px;font-size:13px;font-weight:600;cursor:pointer;background:rgba(128,128,128,.14);color:var(--fg)}
+button.primary{background:var(--blue);color:#fff}
+button.ok{background:var(--green);color:#fff}
+button:active{opacity:.75}
+input{width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:14px}
+.sms-item{padding:10px;border-radius:10px;background:rgba(128,128,128,.07);margin-bottom:8px;font-size:13px}
+.sms-meta{font-size:11px;color:var(--sub);margin-bottom:4px}
+pre{background:rgba(128,128,128,.08);padding:10px;border-radius:10px;font-size:11px;overflow:auto;max-height:220px;margin:8px 0 0;white-space:pre-wrap;word-break:break-all}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:rgba(28,28,30,.92);color:#fff;padding:8px 14px;border-radius:99px;font-size:12px;display:none;z-index:99}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="title">MySticks</h1>
+      <div class="sub" id="subtitle">正在读取棒内状态…</div>
+    </div>
+    <div style="text-align:right">
+      <span class="badge" id="powerBadge">—</span>
+      <div class="sub" id="agentVer" style="margin-top:4px">stickd</div>
+    </div>
+  </header>
+
+  <div class="card">
+    <h2>核心状态 <button onclick="refresh()">刷新</button></h2>
+    <div class="grid">
+      <div class="kpi"><div class="k">蜂窝状态 / 运营商</div><div class="v" id="kModem">—</div></div>
+      <div class="kpi"><div class="k">Wi-Fi / 热点</div><div class="v" id="kWifi">—</div></div>
+      <div class="kpi"><div class="k">内存 / 存储</div><div class="v" id="kMem">—</div></div>
+      <div class="kpi"><div class="k">USB 协议 / 网关</div><div class="v" id="kUsb">—</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>SIM 通路切换 <span class="badge" id="simBadge">—</span></h2>
+    <div class="row">
+      <button id="btnSim1" onclick="switchSim(1)">外置实体卡槽</button>
+      <button id="btnSim2" onclick="switchSim(2)">板载贴片卡 (电信 MFF2)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Wi-Fi 热点 / 搜网客户端</h2>
+    <div class="row" style="margin-bottom:10px">
+      <button class="ok" onclick="setHotspot(true)">开启热点 AP</button>
+      <button onclick="setHotspot(false)">关闭热点</button>
+      <button class="primary" onclick="scanWifi()">扫描附近 Wi-Fi</button>
+    </div>
+    <div id="wifiList"></div>
+  </div>
+
+  <div class="card">
+    <h2>回家分流模式 (DHCP Option 121)</h2>
+    <div class="sub" id="routeInfo" style="margin-bottom:8px">—</div>
+    <div class="row">
+      <button onclick="setRouteMode('split')">仅回家走 4G（不抢 Wi-Fi）</button>
+      <button onclick="setRouteMode('full')">全量走 4G（外网 + 回家）</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>短信（本地只读查看 / 发送）</h2>
+    <div id="smsList" class="sub">暂无短信（插卡并驻网后自动同步）</div>
+    <div class="row" style="margin-top:10px">
+      <input id="smsNum" placeholder="收件人号码" style="flex:1;min-width:120px">
+      <input id="smsTxt" placeholder="短信内容" style="flex:2;min-width:160px">
+      <button class="primary" onclick="sendSms()">发送</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>快速只读诊断</h2>
+    <div class="row">
+      <button onclick="runDiag('modem')">Modem</button>
+      <button onclick="runDiag('routes')">路由 / Option 121</button>
+      <button onclick="runDiag('gadget')">USB Gadget</button>
+      <button onclick="runDiag('qmi_services')">QMI</button>
+    </div>
+    <pre id="diagOut">点击上方按钮查询实机信息。</pre>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+let lastStatus = null;
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.style.display='block';clearTimeout(window._tt);window._tt=setTimeout(()=>t.style.display='none',2400);}
+async function api(path, body){
+  const opt = body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  const d = await r.json();
+  if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+  return d;
+}
+async function refresh(){
+  try{
+    const s = await api('/api/v1/status');
+    lastStatus = s;
+    document.getElementById('title').textContent = 'MySticks · ' + s.label;
+    document.getElementById('subtitle').textContent = `${s.hostname} · ${s.kernel} · 运行 ${Math.floor(s.uptime_seconds/60)} 分钟`;
+    document.getElementById('agentVer').textContent = `stickd v${s.agent_version}`;
+    const pb = document.getElementById('powerBadge');
+    if(s.power_source === 'power_bank'){pb.textContent='充电宝独立模式';pb.className='badge ok';}
+    else if(s.power_source === 'usb_host'){pb.textContent='电脑 USB 直连';pb.className='badge';}
+    else {pb.textContent='UDC: '+(s.udc_state||'unknown');pb.className='badge warn';}
+    document.getElementById('kModem').textContent = s.modem_failed_reason ? s.modem_failed_reason : `${s.operator_name||s.modem_state} (${s.signal_percent}%)`;
+    document.getElementById('kWifi').textContent = s.wifi_enabled ? `${s.wifi_ssid} (${s.wifi_ip})` : (s.wifi_role==='sta' ? 'STA: '+s.connected_sta_ssid : '已关闭');
+    document.getElementById('kMem').textContent = `${s.mem_used_mb}/${s.mem_total_mb} MB · ${s.disk_summary}`;
+    document.getElementById('kUsb').textContent = `${s.detected_usb_protocol} · ${s.usb_ip}`;
+    const sb = document.getElementById('simBadge');
+    sb.textContent = s.active_sim_slot === 2 ? '板载贴片卡' : '外置实体卡槽';
+    document.getElementById('btnSim1').className = s.active_sim_slot === 1 ? 'primary' : '';
+    document.getElementById('btnSim2').className = s.active_sim_slot === 2 ? 'primary' : '';
+    document.getElementById('routeInfo').textContent = `当前模式：${s.home_routing_mode==='split'?'仅回家走 4G':'全量走 4G'} | 回家网段：${(s.home_subnets||[]).join(', ')||'未配置'}`;
+    const smsBox = document.getElementById('smsList');
+    if(s.sms_items && s.sms_items.length){
+      smsBox.innerHTML = s.sms_items.map(m=>`<div class="sms-item"><div class="sms-meta">${m.number} · ${m.timestamp||m.state}</div><div>${m.text.replace(/</g,'&lt;')}</div></div>`).join('');
+    } else {
+      smsBox.textContent = s.modem_failed_reason ? `当前无 SIM 卡 (${s.modem_failed_reason})` : '暂无短信';
+    }
+  }catch(e){toast('刷新失败: '+e.message);}
+}
+async function switchSim(slot){try{toast('正在切换 SIM 并重载基带…');await api('/api/v1/sim/switch',{slot});toast('SIM 切换完成');setTimeout(refresh,1500);}catch(e){toast(e.message);}}
+async function setHotspot(enabled){try{await api('/api/v1/wifi/hotspot',{enabled});toast(enabled?'热点已开启':'热点已关闭');setTimeout(refresh,800);}catch(e){toast(e.message);}}
+async function scanWifi(){
+  const box=document.getElementById('wifiList');
+  box.innerHTML='<div class="sub">正在扫描周边 2.4GHz Wi-Fi（会短暂中断热点）…</div>';
+  try{
+    const d=await api('/api/v1/wifi/scan');
+    const nets=d.networks||[];
+    if(!nets.length){box.innerHTML='<div class="sub">未扫描到附近网络</div>';return;}
+    box.innerHTML=nets.map(n=>`<div class="sms-item" style="display:flex;justify-content:space-between;align-items:center"><div><b>${n.ssid.replace(/</g,'&lt;')}</b><div class="sub">信号 ${n.signal}% · 信道 ${n.channel} · ${n.security}</div></div><button onclick="connectWifi('${n.ssid.replace(/'/g,"\\'")}')">连接</button></div>`).join('');
+  }catch(e){box.innerHTML='<div class="sub">扫描失败: '+e.message+'</div>';}
+}
+async function connectWifi(ssid){
+  const pwd=prompt('输入 Wi-Fi「'+ssid+'」密码（开放网络留空）：','');
+  if(pwd===null)return;
+  try{await api('/api/v1/wifi/connect',{ssid,password:pwd});toast('已连接 '+ssid);setTimeout(refresh,1200);}catch(e){toast(e.message);}
+}
+async function setRouteMode(mode){
+  const subnets=(lastStatus&&lastStatus.home_subnets)||[];
+  try{await api('/api/v1/routes/home',{subnets,mode});toast('已应用分流模式');setTimeout(refresh,1000);}catch(e){toast(e.message);}
+}
+async function sendSms(){
+  const number=document.getElementById('smsNum').value.trim();
+  const text=document.getElementById('smsTxt').value.trim();
+  if(!number||!text){toast('请填写号码和内容');return;}
+  try{await api('/api/v1/sms/send',{number,text});document.getElementById('smsTxt').value='';toast('短信已发送');}catch(e){toast(e.message);}
+}
+async function runDiag(preset){
+  document.getElementById('diagOut').textContent='执行中…';
+  try{const d=await api('/api/v1/diagnostics?preset='+encodeURIComponent(preset));document.getElementById('diagOut').textContent=d.output||'(无输出)';}
+  catch(e){document.getElementById('diagOut').textContent='错误: '+e.message;}
+}
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
