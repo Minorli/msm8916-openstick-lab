@@ -23,12 +23,12 @@ final class StickStore {
     var scannedWiFiNetworks: [ScannedWiFiNetwork] = []
     var isScanningWiFi: Bool = false
     var macServiceOrder: [MacServiceOrderItem] = []
-    var autoSyncAgentOnPlug: Bool = false
+    var autoSyncAgentOnPlug: Bool = true
     var bundledAgentManifest: AgentManifest?
 
     private let bridge = ADBStickBridge()
     private var bundledPayload: BundledAgentPayload?
-    private var autoSyncedSerials: Set<String> = []
+    private var autoSyncedBoardKeys: Set<String> = []
     private var pollTask: Task<Void, Never>?
     private var callTimerTask: Task<Void, Never>?
     private var lastByteSample: [String: (rx: UInt64, tx: UInt64, date: Date)] = [:]
@@ -203,8 +203,9 @@ final class StickStore {
         sticks[idx].hasSoundCard = snap.hasSoundCard
         sticks[idx].voiceEmergencyOnly = snap.voiceEmergencyOnly
 
-        // Evaluate embedded stickd Agent sync status (SHA-256 handshake)
+        // Evaluate embedded stickd Agent sync status (SHA-256 handshake keyed per board eMMC ID)
         if let bundled = bundledPayload?.manifest {
+            let syncKey = "\(snap.boardID)-\(bundled.sha256)"
             if let installed = snap.installedAgentManifest, snap.agentServiceActive {
                 sticks[idx].installedAgentSHA = installed.sha256
                 sticks[idx].agentCapabilities = installed.capabilities
@@ -215,8 +216,8 @@ final class StickStore {
                     }
                 } else {
                     sticks[idx].agentSyncState = .updateAvailable(installedVersion: installed.agentVersion, bundledVersion: bundled.agentVersion)
-                    if autoSyncAgentOnPlug && !autoSyncedSerials.contains(snap.serial) {
-                        autoSyncedSerials.insert(snap.serial)
+                    if autoSyncAgentOnPlug && !autoSyncedBoardKeys.contains(syncKey) {
+                        autoSyncedBoardKeys.insert(syncKey)
                         deployOrUpgradeAgent(for: snap.label)
                     }
                 }
@@ -228,8 +229,8 @@ final class StickStore {
                 } else {
                     sticks[idx].agentSyncState = .notInstalled(bundledVersion: bundled.agentVersion)
                 }
-                if autoSyncAgentOnPlug && !autoSyncedSerials.contains(snap.serial) {
-                    autoSyncedSerials.insert(snap.serial)
+                if autoSyncAgentOnPlug && !autoSyncedBoardKeys.contains(syncKey) {
+                    autoSyncedBoardKeys.insert(syncKey)
                     deployOrUpgradeAgent(for: snap.label)
                 }
             }

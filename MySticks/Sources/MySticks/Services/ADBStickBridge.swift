@@ -8,6 +8,7 @@ struct ADBDeviceSummary: Sendable, Hashable {
 
 struct LiveStickSnapshot: Sendable {
     let serial: String
+    let boardID: String
     let hostname: String
     let label: String
     let kernel: String
@@ -171,6 +172,8 @@ actor ADBStickBridge {
 export LC_ALL=C.UTF-8
 echo "@@HOST@@"
 hostname 2>/dev/null || echo unknown
+echo "@@BOARDID@@"
+cat /sys/block/mmcblk0/device/serial 2>/dev/null || cat /sys/class/net/wlan0/address 2>/dev/null || echo unknown
 echo "@@KERNEL@@"
 uname -srm 2>/dev/null || echo unknown
 echo "@@OS@@"
@@ -244,6 +247,7 @@ echo "@@END@@"
         let sections = parseSections(raw)
 
         let hostname = firstLine(sections["HOST"]) ?? "openstick"
+        let boardID = firstLine(sections["BOARDID"]) ?? serial
         let label = extractLabel(from: hostname, fallback: serial)
         let kernel = firstLine(sections["KERNEL"]) ?? "Linux"
         let osName = firstLine(sections["OS"]) ?? "Debian Linux"
@@ -347,10 +351,10 @@ echo "@@END@@"
             if !val.isEmpty { apn = val }
         }
 
-        // Parse SIM MUX GPIO state (en=0 sel=1 -> External physical slot 1; en=0 sel=0 sel2=1 -> Onboard MFF2 slot 2)
+        // Parse SIM MUX GPIO state (en=0 sel2=0 -> External physical slot 1; en=0 sel2=1 -> Onboard MFF2 slot 2)
         let simGpioLine = firstLine(sections["SIMGPIO"]) ?? ""
         let supportsSIMSwitch = !simGpioLine.isEmpty
-        let activeSIMSlot: Int = (simGpioLine.contains("sel=0") && simGpioLine.contains("sel2=1")) ? 2 : 1
+        let activeSIMSlot: Int = simGpioLine.contains("sel2=1") ? 2 : 1
 
         // Parse Option 121 home subnets & mode from mysticks-home-routes.conf
         var homeSubnets: [String] = []
@@ -421,6 +425,7 @@ echo "@@END@@"
 
         return LiveStickSnapshot(
             serial: serial,
+            boardID: boardID,
             hostname: hostname,
             label: label,
             kernel: kernel,
@@ -1045,7 +1050,7 @@ asyncio.run(main())
 
     private func extractLabel(from hostname: String, fallback: String) -> String {
         if hostname.contains("1917") { return "1917" }
-        if hostname.contains("1679") { return "1679" }
+        if hostname.contains("1679") || hostname == "4G-wifi" { return "1679" }
         return hostname.isEmpty ? fallback : hostname
     }
 

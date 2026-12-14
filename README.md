@@ -17,9 +17,9 @@
 | USB | RNDIS + ADB，ADB 可用 | RNDIS + ADB，ADB 可用 |
 | 无线 | 2.4 GHz AP 已启动，hci0 可见 | 2.4 GHz AP 已启动，hci0 可见 |
 | ModemManager | `failed / sim-missing`，上报 LTE B1/B3/B5 | `failed / sim-missing`，上报 LTE B1/B3/B5 |
-| 基带版本 | `UFI103_CT 20220801` | 待补采 |
-| 短信 / 通话 | QMI WMS 1.10、VOICE 2.1，当前仅紧急呼叫，ALSA 无声卡 | 待补采 |
-| SIM / eSIM | 外置卡槽 + 板载中国电信 MFF2 贴片卡（GPIO `sim:en/sel/en2/sel2` 可软切；QMI UIM 1.36，板载非可写 eUICC） | 待补采 |
+| 基带版本 | `UFI103_CT 20220801` | `UFI103_CT 20220801` |
+| 短信 / 通话 | QMI WMS 1.10、VOICE 2.1，当前仅紧急呼叫，ALSA 无声卡 | QMI WMS 1.10、VOICE 2.1，当前仅紧急呼叫，ALSA 无声卡 |
+| SIM / eSIM | 外置卡槽 + 板载中国电信 MFF2 贴片卡（GPIO `sim:en=0, sim:sel2=1` 可软切；QMI UIM 1.36，板载非可写 eUICC） | 外置卡槽 + 板载中国电信 MFF2 贴片卡（GPIO `sim:en=0, sim:sel2=1` 可软切；QMI UIM 1.36，板载非可写 eUICC） |
 | PCB 丝印与版本 | 待核对 | 待核对 |
 
 两只的 `soc_id` 都是 206，revision 1.0，CPU part 为 `0xd03`。设备树的内存区为 512 MiB，内核报告 `MemTotal: 381596 kB`。eMMC 精确容量为 7,566,524,416 字节，根分区约 6.7 GiB，采集时可用约 5.5 GiB。

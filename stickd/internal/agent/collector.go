@@ -351,7 +351,7 @@ func ExtractLabel(hostname string) string {
 	if strings.Contains(hostname, "1917") {
 		return "1917"
 	}
-	if strings.Contains(hostname, "1679") {
+	if strings.Contains(hostname, "1679") || hostname == "4G-wifi" {
 		return "1679"
 	}
 	h := strings.TrimSpace(hostname)
@@ -381,7 +381,7 @@ func DetectUSBProtocol(funcs []string) string {
 }
 
 func ParseSIMGPIOState(sel, sel2 string) int {
-	if sel == "0" && sel2 == "1" {
+	if sel2 == "1" {
 		return 2
 	}
 	return 1
