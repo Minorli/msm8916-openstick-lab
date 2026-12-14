@@ -43,7 +43,10 @@ struct StickHTTPStatus: Codable, Sendable {
     let imsi: String?
     let simOperatorName: String?
     let operatorName: String
+    let operatorCode: String?
     let registrationState: String
+    let dataEnabled: Bool?
+    let dataRoaming: Bool?
     let accessTech: String
     let signalPercent: Int
     let rsrp: Double?
@@ -126,7 +129,10 @@ struct StickHTTPStatus: Codable, Sendable {
         case iccid, imsi
         case simOperatorName = "sim_operator_name"
         case operatorName = "operator_name"
+        case operatorCode = "operator_code"
         case registrationState = "registration_state"
+        case dataEnabled = "data_enabled"
+        case dataRoaming = "data_roaming"
         case accessTech = "access_tech"
         case signalPercent = "signal_percent"
         case rsrp, rsrq, sinr, rssi
@@ -269,6 +275,26 @@ struct HTTPWireGuardInfo: Codable, Sendable {
     }
 }
 
+struct HTTPSpeedTestResult: Codable, Sendable, Equatable {
+    let region: String
+    let target: String
+    let latencyMs: Int
+    let downloadMbps: Double
+    let bytes: Int64
+    let durationMs: Int64
+    let egressMode: String
+    let testedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case region, target, bytes
+        case latencyMs = "latency_ms"
+        case downloadMbps = "download_mbps"
+        case durationMs = "duration_ms"
+        case egressMode = "egress_mode"
+        case testedAt = "tested_at"
+    }
+}
+
 /// Fast per-stick HTTP transport to stickd (uses dedicated per-stick ADB forward 127.0.0.1:<port>, with verified USB NCM fallback).
 actor StickHTTPClient {
     private let session: URLSession
@@ -402,6 +428,28 @@ actor StickHTTPClient {
         _ = try await postJSON("/api/v1/voice/clear", object: [:], for: stickID)
     }
 
+    func setWorkMode(_ mode: String, for stickID: String) async throws {
+        _ = try await postJSON("/api/v1/work-mode", object: ["mode": mode], for: stickID)
+    }
+
+    func setCellularData(_ enabled: Bool, for stickID: String) async throws {
+        _ = try await post("/api/v1/modem/data", body: ["enabled": enabled], for: stickID)
+    }
+
+    func setDataRoaming(_ enabled: Bool, for stickID: String) async throws {
+        _ = try await post("/api/v1/modem/roaming", body: ["enabled": enabled], for: stickID)
+    }
+
+    func setAPN(_ apn: String, for stickID: String) async throws {
+        _ = try await postJSON("/api/v1/modem/apn", object: ["apn": apn], for: stickID)
+    }
+
+    func runSpeedTest(region: String, for stickID: String) async throws -> HTTPSpeedTestResult {
+        let payload = try JSONSerialization.data(withJSONObject: ["region": region])
+        let data = try await postRaw("/api/v1/network/speedtest", data: payload, for: stickID, timeout: 16.0)
+        return try JSONDecoder().decode(HTTPSpeedTestResult.self, from: data)
+    }
+
     func setRadioPolicy(allowedMode: String, bands: [String], for stickID: String) async throws {
         var obj: [String: Any] = [:]
         if !allowedMode.isEmpty { obj["allowed_mode"] = allowedMode }
@@ -473,9 +521,9 @@ actor StickHTTPClient {
         return try await postRaw(path, data: payload, for: stickID)
     }
 
-    private func postRaw(_ path: String, data payload: Data, for stickID: String) async throws -> Data {
+    private func postRaw(_ path: String, data payload: Data, for stickID: String, timeout: TimeInterval = 10.0) async throws -> Data {
         guard let url = URL(string: baseURL(for: stickID) + path) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 10.0)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = payload

@@ -16,6 +16,11 @@ struct MySticksApp: App {
         .defaultSize(width: 1060, height: 700)
         .commands {
             CommandGroup(after: .appInfo) {
+                Button(store.demoModeEnabled ? "退出演示模式" : "进入演示模式") {
+                    store.toggleDemoMode()
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+
                 Button("模拟收到验证码短信") {
                     store.simulateIncomingOTP(for: store.selectedStickID)
                 }

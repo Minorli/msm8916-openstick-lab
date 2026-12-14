@@ -65,9 +65,9 @@ func QuerySNTP(serverAddr string, timeout time.Duration) (time.Time, error) {
 	return time.Unix(int64(secs)-ntpEpochOffset, 0).UTC(), nil
 }
 
-// BootstrapSNTP tries well-known public NTP IPs (no DNS needed) when local clock is clearly unsynced.
+// BootstrapSNTP tries well-known public NTP IPs (China + Global, no DNS needed) when local clock is unsynced.
 func (c *Controller) BootstrapSNTP(ctx context.Context) bool {
-	servers := []string{"203.107.6.88:123", "119.28.183.184:123", "162.159.200.1:123"}
+	servers := []string{"203.107.6.88:123", "162.159.200.1:123", "119.28.183.184:123", "216.239.35.0:123"}
 	for _, srv := range servers {
 		t, err := QuerySNTP(srv, 2*time.Second)
 		if err == nil {

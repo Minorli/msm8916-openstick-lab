@@ -18,7 +18,7 @@ final class StickStore {
     var activeCallNumber: String?
     var activeCallDuration: Int = 0
     var selectedDiagnosticPreset: DiagnosticPreset = .modemSummary
-    var diagnosticOutput: String = "点击上方「运行诊断」即可实时从当前棒子或 macOS 采集只读状态。"
+    var diagnosticOutput: String = "选择诊断项后点击「运行」以获取设备信息。"
     var isRunningDiagnostic: Bool = false
     var scannedWiFiNetworks: [ScannedWiFiNetwork] = []
     var isScanningWiFi: Bool = false
@@ -27,6 +27,9 @@ final class StickStore {
     var autoSwitch4GOnWiFiLoss: Bool = false
     var macWiFiOnline: Bool = true
     var bundledAgentManifest: AgentManifest?
+    var speedTestCN: HTTPSpeedTestResult?
+    var speedTestGlobal: HTTPSpeedTestResult?
+    var runningSpeedTestRegion: String?
 
     private let bridge = ADBStickBridge()
     private let httpClient = StickHTTPClient()
@@ -64,7 +67,7 @@ final class StickStore {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.appendLog(to: self.selectedStickID, level: .info, message: "检测到 Mac 从休眠唤醒，1.5 秒后自动重建 USB / ADB 控制通道…")
+                self.appendLog(to: self.selectedStickID, level: .info, message: "Mac 已唤醒，正在重连设备…")
                 try? await Task.sleep(for: .milliseconds(1500))
                 for stick in self.sticks where stick.isConnected {
                     if let serial = stick.adbSerial {
@@ -90,8 +93,8 @@ final class StickStore {
                         to: stick.id,
                         level: .info,
                         message: wifiOnline
-                            ? "Mac Wi-Fi 已恢复，自动切换棒内分流为「仅回家走 4G」"
-                            : "Mac Wi-Fi 已断开，自动切换棒内分流为「全量走 4G」"
+                            ? "Wi-Fi 已恢复，切换为仅内网分流"
+                            : "Wi-Fi 已断开，切换为全部流量"
                     )
                     self.applyHomeSubnets(
                         stick.homeSubnets,
@@ -137,9 +140,9 @@ final class StickStore {
         demoModeEnabled.toggle()
         if demoModeEnabled {
             applyDemoData()
-            showToast("已切换至演示模拟模式（可预览满格 LTE 与短信）")
+            showToast("已开启演示模式")
         } else {
-            showToast("已切换至实机 ADB 监测模式")
+            showToast("已退出演示模式")
             Task { [weak self] in
                 await self?.pollOnce(showSuccessToast: false)
             }
@@ -199,7 +202,7 @@ final class StickStore {
                 selectedStickID = only
             }
             if showSuccessToast {
-                showToast(seenIDs.isEmpty ? "未检测到已连接的 ADB 棒子" : "已同步实机状态：\(seenIDs.sorted().joined(separator: ", "))")
+                showToast(seenIDs.isEmpty ? "未检测到设备" : "已刷新（\(seenIDs.sorted().joined(separator: ", "))）")
             }
         } catch {
             adbAvailable = bridge.findADBPath() != nil
@@ -312,7 +315,8 @@ final class StickStore {
         sticks[idx].hotspot.channel = snap.wifiChannel
         sticks[idx].hotspot.connectedClients = snap.wifiClients
 
-        if snap.wifiEnabled && snap.detectedUSBProtocol != .adbOnly {
+        let usbActive = (snap.usbIP != "—" && !snap.usbIP.isEmpty && snap.detectedUSBProtocol != .adbOnly)
+        if snap.wifiEnabled && usbActive {
             sticks[idx].workMode = .hybrid
         } else if snap.wifiEnabled {
             sticks[idx].workMode = .wifiHotspot
@@ -322,14 +326,16 @@ final class StickStore {
 
         if snap.modemFailedReason == "sim-missing" {
             sticks[idx].carrier = "未插 SIM 卡"
-            sticks[idx].rf.band = snap.supportedBands.isEmpty ? "LTE B1/B3/B5" : "支持 \(snap.supportedBands.joined(separator: "/"))"
+            sticks[idx].dataEnabled = false
+            sticks[idx].rf.band = snap.supportedBands.isEmpty ? "LTE" : snap.supportedBands.joined(separator: "/")
             sticks[idx].rf.networkType = "无卡"
             sticks[idx].rf.rsrp = -140
             sticks[idx].rf.sinr = 0
         } else {
-            sticks[idx].carrier = snap.operatorName.isEmpty ? "蜂窝网络 (\(snap.modemState))" : snap.operatorName
+            sticks[idx].carrier = snap.operatorName.isEmpty ? snap.modemState : snap.operatorName
+            sticks[idx].dataEnabled = (snap.modemState == "connected" && snap.wwanIP != "—" && !snap.wwanIP.isEmpty)
             sticks[idx].rf.networkType = snap.accessTech.isEmpty ? snap.modemState.uppercased() : snap.accessTech
-            if sticks[idx].rf.band.isEmpty || sticks[idx].rf.band.hasPrefix("LTE B") || sticks[idx].rf.band.hasPrefix("支持 ") {
+            if sticks[idx].rf.band.isEmpty || sticks[idx].rf.band.hasPrefix("LTE") || sticks[idx].rf.band.hasPrefix("支持 ") {
                 sticks[idx].rf.band = snap.supportedBands.isEmpty ? "LTE" : snap.supportedBands.joined(separator: " / ")
             }
             if snap.signalPercent > 0 && sticks[idx].rf.rsrp <= -135 {
@@ -384,27 +390,104 @@ final class StickStore {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
         if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
             let needHotspot = (mode == .wifiHotspot || mode == .hybrid)
-            runHardwareAction(stickID: id, label: "切换工作模式为「\(mode.rawValue)」") {
-                try await self.bridge.setHotspotEnabled(serial: serial, enabled: needHotspot)
+            runHardwareAction(stickID: id, label: "切换为\(mode.rawValue)") {
+                await self.ensureHTTPChannel(for: id)
+                if (try? await self.httpClient.setWorkMode(mode.apiValue, for: id)) == nil {
+                    try await self.bridge.setHotspotEnabled(serial: serial, enabled: needHotspot)
+                }
             }
         } else {
             updateStick(id) { s in
                 s.workMode = mode
                 s.hotspot.enabled = (mode == .wifiHotspot || mode == .hybrid)
+                if mode == .wifiHotspot { s.usbProtocol = .adbOnly } else if s.usbProtocol == .adbOnly { s.usbProtocol = .cdcNCM }
             }
-            showToast("已切换至 \(mode.rawValue)（演示）")
+            showToast("已切换为\(mode.rawValue)")
+        }
+    }
+
+    func toggleCellularData(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.dataEnabled
+        if stick.isLiveHardware, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: target ? "开启蜂窝数据" : "关闭蜂窝数据") {
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.setCellularData(target, for: id)
+            }
+            updateStick(id) { s in s.dataEnabled = target }
+        } else {
+            updateStick(id) { s in s.dataEnabled = target }
+            showToast(target ? "蜂窝数据已开启" : "蜂窝数据已关闭")
+        }
+    }
+
+    func toggleDataRoaming(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.dataRoaming
+        if stick.isLiveHardware, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: target ? "允许数据漫游" : "关闭数据漫游") {
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.setDataRoaming(target, for: id)
+            }
+            updateStick(id) { s in s.dataRoaming = target }
+        } else {
+            updateStick(id) { s in s.dataRoaming = target }
+            showToast(target ? "已允许数据漫游" : "已关闭数据漫游")
+        }
+    }
+
+    func runSpeedTest(region: String, for id: String) {
+        guard runningSpeedTestRegion == nil else { return }
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let isGlobal = (region == "global")
+        runningSpeedTestRegion = region
+
+        if !stick.isLiveHardware || demoModeEnabled {
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(900))
+                await MainActor.run {
+                    guard let self else { return }
+                    let mock = HTTPSpeedTestResult(
+                        region: region,
+                        target: isGlobal ? "Cloudflare Global" : "阿里云镜像",
+                        latencyMs: isGlobal ? 168 : 42,
+                        downloadMbps: isGlobal ? 18.4 : 29.6,
+                        bytes: 2_097_152,
+                        durationMs: 700,
+                        egressMode: stick.wgEgressMode.apiValue,
+                        testedAt: ""
+                    )
+                    if isGlobal { self.speedTestGlobal = mock } else { self.speedTestCN = mock }
+                    self.runningSpeedTestRegion = nil
+                }
+            }
+            return
+        }
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                let res = try await self.httpClient.runSpeedTest(region: region, for: id)
+                if isGlobal { self.speedTestGlobal = res } else { self.speedTestCN = res }
+                self.appendLog(to: id, level: .ok, message: "\(isGlobal ? "国际" : "国内")测速：\(res.target) · \(res.latencyMs) ms · \(res.downloadMbps) Mbps")
+            } catch {
+                self.appendLog(to: id, level: .warn, message: "测速失败：\(error.localizedDescription)")
+                self.showToast("测速失败：\(error.localizedDescription)")
+            }
+            self.runningSpeedTestRegion = nil
         }
     }
 
     func setUSBProtocol(_ proto: USBProtocolMode, for id: String) {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
         if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
-            runHardwareAction(stickID: id, label: "切换 USB Gadget 为 \(proto.rawValue)（重枚举需 3 秒，拔插可还原）") {
+            runHardwareAction(stickID: id, label: "切换 USB 为 \(proto.displayName)") {
                 try await self.bridge.switchUSBProtocol(serial: serial, mode: proto)
             }
         } else {
             updateStick(id) { s in s.usbProtocol = proto }
-            showToast("USB 协议已设为 \(proto.rawValue)（演示）")
+            showToast("USB 协议已设为 \(proto.displayName)")
         }
     }
 
@@ -453,14 +536,17 @@ final class StickStore {
     func applyAPN(for id: String, apn: String) {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
         let trimmed = apn.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let label = trimmed.isEmpty ? "自动 APN" : "APN：\(trimmed)"
         if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
-            runHardwareAction(stickID: id, label: "保存 APN：\(trimmed)") {
-                try await self.bridge.setAPN(serial: serial, apn: trimmed)
+            runHardwareAction(stickID: id, label: "设置 \(label)") {
+                await self.ensureHTTPChannel(for: id)
+                if (try? await self.httpClient.setAPN(trimmed, for: id)) == nil, !trimmed.isEmpty {
+                    try await self.bridge.setAPN(serial: serial, apn: trimmed)
+                }
             }
         } else {
-            updateStick(id) { s in s.apn = trimmed }
-            showToast("APN 已更新：\(trimmed)（演示）")
+            updateStick(id) { s in s.apn = trimmed.isEmpty ? "自动" : trimmed }
+            showToast("已设置 \(label)")
         }
     }
 
@@ -534,24 +620,24 @@ final class StickStore {
             return
         }
         updateStick(id) { s in
-            s.agentSyncState = .deploying(stage: "正在推送并原子部署 v\(payload.manifest.agentVersion)…")
+            s.agentSyncState = .deploying(stage: "正在安装 v\(payload.manifest.agentVersion)…")
         }
         isBusyAction = true
-        appendLog(to: id, level: .info, message: "开始原子部署 stickd v\(payload.manifest.agentVersion) (sha256=\(payload.manifest.sha256.prefix(12)))…")
+        appendLog(to: id, level: .info, message: "安装 stickd v\(payload.manifest.agentVersion)…")
 
         Task { [weak self] in
             guard let self else { return }
             do {
                 let localPort = self.bridge.localAgentPort(for: id, serial: serial)
                 let output = try await self.bridge.deployOrUpgradeAgent(serial: serial, payload: payload, localPort: localPort)
-                self.appendLog(to: id, level: .ok, message: "stickd 部署并健康检查通过")
+                self.appendLog(to: id, level: .ok, message: "stickd 已更新至 v\(payload.manifest.agentVersion)")
                 self.diagnosticOutput = output
-                self.showToast("stickd v\(payload.manifest.agentVersion) 部署成功并通过 /healthz 校验")
+                self.showToast("服务已更新至 v\(payload.manifest.agentVersion)")
                 await self.pollOnce(showSuccessToast: false)
             } catch {
                 self.updateStick(id) { s in s.agentSyncState = .failed(error.localizedDescription) }
-                self.appendLog(to: id, level: .warn, message: "stickd 部署失败（已触发自动回滚）：\(error.localizedDescription)")
-                self.showToast("Agent 部署失败：\(error.localizedDescription)")
+                self.appendLog(to: id, level: .warn, message: "stickd 更新失败：\(error.localizedDescription)")
+                self.showToast("服务更新失败：\(error.localizedDescription)")
             }
             self.isBusyAction = false
         }
@@ -629,7 +715,7 @@ final class StickStore {
     ) {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
         if !demoModeEnabled && !macWiFiOnline && mode == .splitHomeOnly {
-            showToast("当前 Mac 未连接 Wi-Fi，无法切为「仅回家走 4G」（否则会断网）")
+            showToast("Mac 未连接 Wi-Fi，当前仅可使用全部流量模式")
             return
         }
         let cleaned = subnets
@@ -729,6 +815,18 @@ final class StickStore {
             updateStick(stickID) { s in
                 s.transport = baseURL.contains("192.168.68.1") ? .usbEthernet : .stickdHTTP
                 s.systemTimeDriftSec = abs(drift) > 5 ? 0 : drift
+                s.registrationState = st.registrationState
+                if let opCode = st.operatorCode, !opCode.isEmpty { s.operatorCode = opCode }
+                if let de = st.dataEnabled { s.dataEnabled = de }
+                if let dr = st.dataRoaming { s.dataRoaming = dr }
+                let httpUSBActive = (st.usbIP != "—" && !st.usbIP.isEmpty && st.detectedUSBProtocol != "仅 ADB 调试")
+                if st.wifiEnabled && httpUSBActive {
+                    s.workMode = .hybrid
+                } else if st.wifiEnabled {
+                    s.workMode = .wifiHotspot
+                } else {
+                    s.workMode = .usbDirect
+                }
                 s.flashGuardEnabled = st.flashGuardEnabled
                 s.mssClampingActive = st.mssClampingActive
                 s.sshWeakPasswordWarn = st.sshWeakPasswordWarn
@@ -880,7 +978,7 @@ final class StickStore {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
         let target = !stick.flashGuardEnabled
         if stick.isLiveHardware, !demoModeEnabled {
-            runHardwareAction(stickID: id, label: target ? "开启 eMMC 闪存延寿（journald 仅写内存）" : "关闭 eMMC 闪存延寿") {
+            runHardwareAction(stickID: id, label: target ? "开启内存日志" : "关闭内存日志") {
                 await self.ensureHTTPChannel(for: id)
                 try await self.httpClient.setFlashGuard(enabled: target, for: id)
             }
@@ -924,7 +1022,7 @@ final class StickStore {
         }
         let subnets = stick.homeSubnets
         let homeDNS = stick.homeDNSServer
-        runHardwareAction(stickID: id, label: "切换棒子出口为「\(mode.rawValue)」") {
+        runHardwareAction(stickID: id, label: "切换出口为\(mode.rawValue)") {
             await self.ensureHTTPChannel(for: id)
             let info = try await self.httpClient.setWireGuardEgressMode(
                 mode.apiValue,
@@ -1003,7 +1101,7 @@ final class StickStore {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
         let target = !stick.ledsMuted
         if stick.isLiveHardware, !demoModeEnabled {
-            runHardwareAction(stickID: id, label: target ? "开启夜间熄灯模式（关闭棒身 LED）" : "恢复棒身状态 LED") {
+            runHardwareAction(stickID: id, label: target ? "关闭指示灯" : "恢复指示灯") {
                 await self.ensureHTTPChannel(for: id)
                 try await self.httpClient.setLEDsMuted(target, for: id)
             }
@@ -1013,14 +1111,14 @@ final class StickStore {
     }
 
     func softResetModem(for id: String) {
-        runHardwareAction(stickID: id, label: "软重置基带与 SIM 供电") {
+        runHardwareAction(stickID: id, label: "重置基带") {
             await self.ensureHTTPChannel(for: id)
             try await self.httpClient.softResetModem(for: id)
         }
     }
 
     func rebootStick(for id: String) {
-        runHardwareAction(stickID: id, label: "安全重启棒子（先落盘流量）") {
+        runHardwareAction(stickID: id, label: "重启设备") {
             await self.ensureHTTPChannel(for: id)
             try await self.httpClient.rebootStick(for: id)
         }
@@ -1368,8 +1466,8 @@ final class StickStore {
 
     private static func makeInitialSticks() -> [StickDevice] {
         [
-            makePlaceholderStick(id: "1917", nickname: "随身主力棒", accent: "blue"),
-            makePlaceholderStick(id: "1679", nickname: "Homelab 备线棒", accent: "teal")
+            makePlaceholderStick(id: "1917", nickname: "主力", accent: "blue"),
+            makePlaceholderStick(id: "1679", nickname: "备用", accent: "teal")
         ]
     }
 
@@ -1383,21 +1481,25 @@ final class StickStore {
             adbSerial: nil,
             boardID: "",
             isLiveHardware: false,
-            boardHint: "MSM8916 OpenStick（UFI103X / 512M RAM / 7.05G eMMC）",
+            boardHint: "MSM8916 OpenStick",
             firmwareVersion: "Debian 12 arm64",
-            modemRevision: id == "1917" ? "UFI103_CT 20220801" : "待补采",
-            kernelVersion: "Linux 6.4.0-rc4-jsbsbxjxh66-compile+",
+            modemRevision: "—",
+            kernelVersion: "Linux 6.4",
             uptimeSeconds: 0,
             cpuMHz: 0,
-            diskSummary: "888M / 6.7G (14%)",
+            diskSummary: "—",
             isConnected: false,
             transport: .disconnected,
-            modemState: "failed",
-            modemFailedReason: "sim-missing",
+            modemState: "unknown",
+            modemFailedReason: "",
+            registrationState: "",
+            operatorCode: "",
+            dataEnabled: false,
+            dataRoaming: true,
             supportedBands: ["B1", "B3", "B5"],
             activeUSBFunctions: [],
-            carrier: "等待检测",
-            apn: "未配置",
+            carrier: "等待连接",
+            apn: "自动",
             ipAddress: "—",
             managementIP: "192.168.68.1",
             wifiIP: "10.42.0.1",
@@ -1410,7 +1512,7 @@ final class StickStore {
             homeRoutingMode: .splitHomeOnly,
             homeDNSServer: "",
             homeDNSSuffixes: [],
-            vpnStatusSummary: "内核支持 WireGuard/TUN",
+            vpnStatusSummary: "未启用",
             wgInstalled: false,
             wgConfigured: false,
             wgActive: false,
@@ -1441,11 +1543,11 @@ final class StickStore {
             webhookKind: "bark",
             autoCleanSIMSlots: false,
             lpacInstalled: false,
-            euiccMessage: "基带 QMI UIM 1.36 已就绪，插外置 eUICC 卡（9eSIM/ESTKme）配合 lpac 即可写卡。",
+            euiccMessage: "需安装 lpac 并插入兼容 eUICC 卡。",
             backupStatus: ModemBackupStatus(isBackedUp: false, partitionCount: 0, directoryURL: nil, updatedAt: nil),
             wifiRole: .off,
             connectedSTASSID: "",
-            usbProtocol: .rndis,
+            usbProtocol: .cdcNCM,
             workMode: .hybrid,
             activeSIMSlot: 1,
             supportsDualSIMSwitch: false,
@@ -1461,27 +1563,13 @@ final class StickStore {
             monthlyLimitGB: UserDefaults.standard.double(forKey: "mysticks.quota.\(id)") > 0 ? UserDefaults.standard.double(forKey: "mysticks.quota.\(id)") : 60,
             currentDownloadMbps: 0,
             currentUploadMbps: 0,
-            rf: RFMetrics(rsrp: -140, rsrq: 0, sinr: 0, band: "LTE B1/B3/B5", cellID: "—", pci: 0, networkType: "无卡"),
-            hotspot: HotspotConfig(enabled: false, ssid: "4G-WIFI", password: "", channel: 4, connectedClients: []),
+            rf: RFMetrics(rsrp: -140, rsrq: 0, sinr: 0, band: "—", cellID: "—", pci: 0, networkType: "—"),
+            hotspot: HotspotConfig(enabled: false, ssid: "4G-WIFI", password: "", channel: 6, connectedClients: []),
             voiceCapability: .untested,
-            smsThreads: [
-                SMSThread(
-                    contact: "10690999",
-                    displayName: "本地测试通道",
-                    messages: [
-                        SMSMessage(
-                            sender: "10690999",
-                            body: "【MySticks 提示】插上 SIM 卡后此处将自动同步 ModemManager 短信；也可点右上角「测试验证码到达」体验验证码提取。",
-                            date: now,
-                            isIncoming: true,
-                            isRead: true
-                        )
-                    ]
-                )
-            ],
+            smsThreads: [],
             trafficHistory: [TrafficSample(timestamp: now, downloadMbps: 0, uploadMbps: 0)],
             logs: [
-                DiagnosticLogEntry(date: now, level: .info, message: "初始化完成，正在扫描本机 ADB USB 设备…")
+                DiagnosticLogEntry(date: now, level: .info, message: "正在等待设备连接…")
             ]
         )
     }

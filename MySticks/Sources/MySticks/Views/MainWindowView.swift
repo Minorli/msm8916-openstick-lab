@@ -7,7 +7,7 @@ struct MainWindowView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebarContent
-                .navigationSplitViewColumnWidth(min: 225, ideal: 245, max: 280)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 238, max: 270)
         } detail: {
             detailContent
                 .overlay(alignment: .bottom) {
@@ -22,6 +22,13 @@ struct MainWindowView: View {
         .navigationSubtitle("\(store.selectedStick.label) · \(store.selectedStick.nickname)")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if store.demoModeEnabled {
+                    Button("退出演示") {
+                        store.toggleDemoMode()
+                    }
+                    .controlSize(.small)
+                }
+
                 if store.isBusyAction || store.isRefreshingLive {
                     ProgressView()
                         .controlSize(.small)
@@ -30,26 +37,16 @@ struct MainWindowView: View {
                 Button {
                     store.refreshNow()
                 } label: {
-                    Label("刷新实机", systemImage: "arrow.clockwise")
+                    Label("刷新", systemImage: "arrow.clockwise")
                 }
-                .help("立即通过 ADB 同步当前插入棒子的实时状态")
-
-                Button {
-                    store.toggleDemoMode()
-                } label: {
-                    Label(
-                        store.demoModeEnabled ? "退出模拟" : "演示模式",
-                        systemImage: store.demoModeEnabled ? "cpu.fill" : "sparkles"
-                    )
-                }
-                .help("在无 SIM 卡时切换演示模拟数据，预览满格 LTE 曲线和短信体验")
+                .help("刷新设备状态")
             }
         }
     }
 
     private var sidebarContent: some View {
         List(selection: $store.selectedSection) {
-            Section("我的棒子") {
+            Section("设备") {
                 ForEach(store.sticks) { stick in
                     Button {
                         store.selectStick(stick.id)
@@ -60,11 +57,11 @@ struct MainWindowView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
+                    .listRowInsets(EdgeInsets(top: 3, leading: 6, bottom: 3, trailing: 6))
                 }
             }
 
-            Section("控制面板") {
+            Section("功能") {
                 ForEach(SidebarSection.allCases) { section in
                     NavigationLink(value: section) {
                         HStack {
@@ -90,24 +87,28 @@ struct MainWindowView: View {
     }
 
     private var sidebarFooter: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             Divider()
             HStack(spacing: 8) {
                 Circle()
                     .fill(store.selectedStick.transport.color)
-                    .frame(width: 8, height: 8)
+                    .frame(width: 7, height: 7)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(store.selectedStick.transport.rawValue)
                         .font(.caption.weight(.medium))
-                    Text("OpenStick · \(store.selectedStick.usbProtocol.rawValue)")
+                    Text(store.selectedStick.usbProtocol.displayName)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                if store.selectedStick.isConnected && store.selectedStick.wgActive {
+                    Text(store.selectedStick.wgEgressMode.shortLabel)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(store.selectedStick.wgEgressMode == .globalHome ? .purple : .blue)
+                }
             }
             .padding(.horizontal, 14)
-            .padding(.bottom, 10)
-            .padding(.top, 4)
+            .padding(.vertical, 10)
         }
         .background(.bar)
     }
@@ -129,17 +130,17 @@ struct MainWindowView: View {
     }
 
     private func toastView(_ text: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.green)
             Text(text)
                 .font(.callout.weight(.medium))
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
         .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.primary.opacity(0.1), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.14), radius: 12, y: 6)
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
     }
 }
 
@@ -151,10 +152,10 @@ private struct StickSidebarRow: View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(stick.isConnected ? stick.accentColor.opacity(0.16) : Color.secondary.opacity(0.1))
-                    .frame(width: 32, height: 32)
+                    .fill(stick.isConnected ? stick.accentColor.opacity(0.15) : Color.secondary.opacity(0.09))
+                    .frame(width: 30, height: 30)
                 Image(systemName: "dot.radiowaves.up.forward")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(stick.isConnected ? stick.accentColor : .secondary)
             }
 
@@ -167,9 +168,9 @@ private struct StickSidebarRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Circle()
-                        .fill(stick.isConnected ? (stick.airplaneMode ? .orange : .green) : .secondary.opacity(0.5))
+                        .fill(dotColor)
                         .frame(width: 6, height: 6)
                     Text(statusSubtitle)
                         .font(.caption2)
@@ -182,19 +183,27 @@ private struct StickSidebarRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.clear)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isSelected ? Color.accentColor.opacity(0.13) : Color.clear)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(isSelected ? Color.accentColor.opacity(0.28) : Color.clear, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(isSelected ? Color.accentColor.opacity(0.24) : Color.clear, lineWidth: 0.75)
         )
+    }
+
+    private var dotColor: Color {
+        if !stick.isConnected { return .secondary.opacity(0.45) }
+        if stick.airplaneMode || stick.isSIMMissing || !stick.dataEnabled { return .orange }
+        return .green
     }
 
     private var statusSubtitle: String {
         if !stick.isConnected { return "离线" }
         if stick.airplaneMode { return "飞行模式" }
-        if stick.isSIMMissing { return "已连 ADB · 未插卡" }
+        if stick.isSIMMissing { return "无 SIM 卡" }
+        if !stick.dataEnabled { return "\(stick.carrier) · 数据关" }
+        if stick.isRoaming { return "\(stick.carrier) · 漫游" }
         return "\(stick.carrier) · \(stick.rf.rsrp) dBm"
     }
 }

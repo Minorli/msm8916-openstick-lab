@@ -3,35 +3,45 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>MySticks · 棒内控制台</title>
+<title>MySticks</title>
 <style>
-:root{--bg:#f2f2f7;--card:#ffffff;--fg:#1c1c1e;--sub:#6c6c70;--line:rgba(0,0,0,.08);--blue:#007aff;--green:#34c759;--orange:#ff9500;--red:#ff3b30}
-@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--fg:#f2f2f7;--sub:#98989d;--line:rgba(255,255,255,.1)}}
-*{box-sizing:border-box}
+:root{--bg:#f2f2f7;--card:#ffffff;--fg:#1c1c1e;--sub:#6c6c70;--line:rgba(0,0,0,.07);--fill:rgba(120,120,128,.1);--blue:#007aff;--green:#34c759;--orange:#ff9500;--red:#ff3b30}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--fg:#f2f2f7;--sub:#98989d;--line:rgba(255,255,255,.09);--fill:rgba(120,120,128,.2)}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased}
-.wrap{max-width:680px;margin:0 auto;padding:16px 14px 40px}
-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
-h1{font-size:22px;margin:0;letter-spacing:-.3px}
-.sub{font-size:12px;color:var(--sub);margin-top:2px}
-.badge{display:inline-block;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:600;background:rgba(0,122,255,.14);color:var(--blue)}
-.badge.ok{background:rgba(52,199,89,.16);color:var(--green)}
-.badge.warn{background:rgba(255,149,0,.16);color:var(--orange)}
+.wrap{max-width:640px;margin:0 auto;padding:18px 14px 44px}
+header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+h1{font-size:24px;font-weight:700;margin:0;letter-spacing:-.4px}
+.sub{font-size:12px;color:var(--sub);margin-top:3px;line-height:1.4}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:600;background:rgba(0,122,255,.12);color:var(--blue)}
+.badge.ok{background:rgba(52,199,89,.15);color:var(--green)}
+.badge.warn{background:rgba(255,149,0,.15);color:var(--orange)}
+.badge.muted{background:var(--fill);color:var(--sub)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:12px}
-.card h2{font-size:14px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center}
-.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-.kpi{background:rgba(128,128,128,.07);border-radius:10px;padding:10px 12px}
+.card-hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:11px}
+.card-hd h2{font-size:14px;font-weight:600;margin:0}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+.kpi{background:var(--fill);border-radius:10px;padding:10px 12px}
 .kpi .k{font-size:11px;color:var(--sub)}
-.kpi .v{font-size:17px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+.kpi .v{font-size:16px;font-weight:600;margin-top:3px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi .s{font-size:11px;color:var(--sub);margin-top:2px;font-variant-numeric:tabular-nums}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--fill);padding:3px;border-radius:10px}
+.seg button{padding:7px 8px;border-radius:8px;font-size:12px;font-weight:600;background:transparent;color:var(--sub)}
+.seg button.active{background:var(--card);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-button{appearance:none;border:none;border-radius:10px;padding:9px 13px;font-size:13px;font-weight:600;cursor:pointer;background:rgba(128,128,128,.14);color:var(--fg)}
+button{appearance:none;border:none;border-radius:9px;padding:8px 12px;font-size:13px;font-weight:500;cursor:pointer;background:var(--fill);color:var(--fg);transition:opacity .12s}
 button.primary{background:var(--blue);color:#fff}
 button.ok{background:var(--green);color:#fff}
-button:active{opacity:.75}
-input{width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:14px}
-.sms-item{padding:10px;border-radius:10px;background:rgba(128,128,128,.07);margin-bottom:8px;font-size:13px}
-.sms-meta{font-size:11px;color:var(--sub);margin-bottom:4px}
-pre{background:rgba(128,128,128,.08);padding:10px;border-radius:10px;font-size:11px;overflow:auto;max-height:220px;margin:8px 0 0;white-space:pre-wrap;word-break:break-all}
-.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:rgba(28,28,30,.92);color:#fff;padding:8px 14px;border-radius:99px;font-size:12px;display:none;z-index:99}
+button.danger{background:rgba(255,59,48,.13);color:var(--red)}
+button.sm{padding:5px 10px;font-size:12px}
+button:active{opacity:.7}
+input{width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:14px}
+.sms-item{padding:10px 12px;border-radius:10px;background:var(--fill);margin-bottom:8px;font-size:13px;line-height:1.45}
+.sms-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
+.sms-meta{font-size:11px;color:var(--sub);font-variant-numeric:tabular-nums}
+.otp{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:600;background:rgba(0,122,255,.14);color:var(--blue);cursor:pointer}
+pre{background:var(--fill);padding:10px 12px;border-radius:10px;font-size:11px;overflow:auto;max-height:220px;margin:10px 0 0;white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:rgba(28,28,30,.92);color:#fff;padding:8px 15px;border-radius:99px;font-size:12px;display:none;z-index:99;backdrop-filter:blur(10px)}
 </style>
 </head>
 <body>
@@ -39,85 +49,142 @@ pre{background:rgba(128,128,128,.08);padding:10px;border-radius:10px;font-size:1
   <header>
     <div>
       <h1 id="title">MySticks</h1>
-      <div class="sub" id="subtitle">正在读取棒内状态…</div>
+      <div class="sub" id="subtitle">正在连接设备…</div>
     </div>
     <div style="text-align:right">
-      <span class="badge" id="powerBadge">—</span>
+      <span class="badge muted" id="powerBadge">—</span>
       <div class="sub" id="agentVer" style="margin-top:4px">stickd</div>
     </div>
   </header>
 
   <div class="card">
-    <h2>核心状态 <button onclick="refresh()">刷新</button></h2>
+    <div class="card-hd">
+      <h2>状态</h2>
+      <button class="sm" onclick="refresh()">刷新</button>
+    </div>
     <div class="grid">
-      <div class="kpi"><div class="k">蜂窝状态 / 运营商</div><div class="v" id="kModem">—</div></div>
-      <div class="kpi"><div class="k">Wi-Fi / 热点</div><div class="v" id="kWifi">—</div></div>
-      <div class="kpi"><div class="k">内存 / 存储</div><div class="v" id="kMem">—</div></div>
-      <div class="kpi"><div class="k">USB 协议 / 网关</div><div class="v" id="kUsb">—</div></div>
+      <div class="kpi">
+        <div class="k">蜂窝网络</div>
+        <div class="v" id="kModem">—</div>
+        <div class="s" id="kRF">—</div>
+      </div>
+      <div class="kpi">
+        <div class="k">流量（今日 / 本月）</div>
+        <div class="v" id="kTraffic">—</div>
+        <div class="s" id="kWWAN">—</div>
+      </div>
+      <div class="kpi">
+        <div class="k">Wi-Fi</div>
+        <div class="v" id="kWifi">—</div>
+        <div class="s" id="kUsb">—</div>
+      </div>
+      <div class="kpi">
+        <div class="k">系统</div>
+        <div class="v" id="kMem">—</div>
+        <div class="s" id="kDisk">—</div>
+      </div>
     </div>
   </div>
 
   <div class="card">
-    <h2>SIM 通路切换 <span class="badge" id="simBadge">—</span></h2>
+    <div class="card-hd">
+      <h2>WireGuard 出口</h2>
+      <span class="badge muted" id="wgBadge">—</span>
+    </div>
+    <div class="seg" style="margin-bottom:10px">
+      <button id="wgOff" onclick="setWG('off')">关闭</button>
+      <button id="wgHome" onclick="setWG('home')">仅内网</button>
+      <button id="wgGlobal" onclick="setWG('global')">全局出口</button>
+    </div>
     <div class="row">
-      <button id="btnSim1" onclick="switchSim(1)">外置实体卡槽</button>
-      <button id="btnSim2" onclick="switchSim(2)">板载贴片卡 (电信 MFF2)</button>
+      <button id="btnData" class="sm" onclick="toggleData()">蜂窝数据</button>
+      <button id="btnRoam" class="sm" onclick="toggleRoaming()">数据漫游</button>
+      <button id="btnHotspot" class="sm" onclick="toggleHotspot()">Wi-Fi 热点</button>
+      <button id="btnLED" class="sm" onclick="toggleLED()">夜间熄灯</button>
     </div>
   </div>
 
   <div class="card">
-    <h2>Wi-Fi 热点 / 搜网客户端</h2>
-    <div class="row" style="margin-bottom:10px">
-      <button class="ok" onclick="setHotspot(true)">开启热点 AP</button>
-      <button onclick="setHotspot(false)">关闭热点</button>
-      <button class="primary" onclick="scanWifi()">扫描附近 Wi-Fi</button>
+    <div class="card-hd">
+      <h2>网络测速</h2>
+      <span class="sub" id="stMeta" style="margin:0">测试当前出口延迟与速率</span>
     </div>
-    <div id="wifiList"></div>
+    <div class="row" style="margin-bottom:8px">
+      <button id="btnStCN" class="sm" onclick="runSpeed('cn')">国内测速</button>
+      <button id="btnStGlobal" class="sm" onclick="runSpeed('global')">国际测速</button>
+      <span class="sub" id="stResult" style="margin:0;font-variant-numeric:tabular-nums"></span>
+    </div>
   </div>
 
   <div class="card">
-    <h2>回家分流模式 (DHCP Option 121)</h2>
-    <div class="sub" id="routeInfo" style="margin-bottom:8px">—</div>
+    <div class="card-hd">
+      <h2>工作方式与 SIM</h2>
+      <span class="badge muted" id="simBadge">—</span>
+    </div>
+    <div class="seg" style="margin-bottom:10px">
+      <button id="wmUsb" onclick="setWorkMode('usb_direct')">仅 USB</button>
+      <button id="wmWifi" onclick="setWorkMode('wifi_hotspot')">仅热点</button>
+      <button id="wmHybrid" onclick="setWorkMode('hybrid')">USB + 热点</button>
+    </div>
+    <div class="row" style="margin-bottom:8px">
+      <button id="btnRouteFull" class="sm" onclick="setRouteMode('full')">USB 全部流量（iPad / 无 Wi-Fi）</button>
+      <button id="btnRouteSplit" class="sm" onclick="setRouteMode('split')">USB 仅内网分流</button>
+    </div>
     <div class="row">
-      <button onclick="setRouteMode('split')">仅回家走 4G（不抢 Wi-Fi）</button>
-      <button onclick="setRouteMode('full')">全量走 4G（外网 + 回家）</button>
+      <button id="btnSim1" class="sm" onclick="switchSim(1)">外置卡槽</button>
+      <button id="btnSim2" class="sm" onclick="switchSim(2)">板载贴片卡</button>
+      <button class="sm" onclick="scanWifi()">扫描 Wi-Fi</button>
     </div>
+    <div id="wifiList" style="margin-top:8px"></div>
   </div>
 
   <div class="card">
-    <h2>短信（本地只读查看 / 发送）</h2>
-    <div id="smsList" class="sub">暂无短信（插卡并驻网后自动同步）</div>
+    <div class="card-hd">
+      <h2>短信</h2>
+      <button class="sm" onclick="loadSmsArchive()">同步</button>
+    </div>
+    <div id="smsList" class="sub">暂无短信</div>
     <div class="row" style="margin-top:10px">
-      <input id="smsNum" placeholder="收件人号码" style="flex:1;min-width:120px">
-      <input id="smsTxt" placeholder="短信内容" style="flex:2;min-width:160px">
+      <input id="smsNum" placeholder="号码" style="flex:1;min-width:110px">
+      <input id="smsTxt" placeholder="短信内容" style="flex:2;min-width:150px">
       <button class="primary" onclick="sendSms()">发送</button>
     </div>
   </div>
 
   <div class="card">
-    <h2>快速只读诊断</h2>
-    <div class="row">
-      <button onclick="runDiag('modem')">Modem</button>
-      <button onclick="runDiag('routes')">路由 / Option 121</button>
-      <button onclick="runDiag('gadget')">USB Gadget</button>
-      <button onclick="runDiag('qmi_services')">QMI</button>
+    <div class="card-hd">
+      <h2>诊断与维护</h2>
+      <div class="row" style="gap:6px">
+        <button class="sm" onclick="softReset()">重置基带</button>
+        <button class="sm danger" onclick="rebootStick()">重启</button>
+      </div>
     </div>
-    <pre id="diagOut">点击上方按钮查询实机信息。</pre>
+    <div class="row">
+      <button class="sm" onclick="runDiag('modem')">基带</button>
+      <button class="sm" onclick="runDiag('routes')">路由</button>
+      <button class="sm" onclick="runDiag('gadget')">USB</button>
+      <button class="sm" onclick="runDiag('qmi_services')">QMI</button>
+    </div>
+    <pre id="diagOut">选择上方项目查看设备信息。</pre>
   </div>
 </div>
+
 <div class="toast" id="toast"></div>
 <div id="pinModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);backdrop-filter:blur(8px);z-index:100;align-items:center;justify-content:center">
   <div class="card" style="width:300px;max-width:90vw;margin:0">
-    <h2>输入管理 PIN</h2>
-    <div class="sub" style="margin-bottom:10px">热点共享保护已开启，请在 MySticks 实验室页查看 6 位 PIN。</div>
-    <input id="pinInput" type="password" inputmode="numeric" placeholder="输入管理 PIN" style="margin-bottom:10px">
-    <button class="primary" style="width:100%" onclick="submitPin()">解锁管理台</button>
+    <div class="card-hd"><h2>输入访问 PIN</h2></div>
+    <div class="sub" style="margin-bottom:10px">已在热点侧开启访问保护，请输入 6 位 PIN。</div>
+    <input id="pinInput" type="password" inputmode="numeric" placeholder="PIN" style="margin-bottom:10px">
+    <button class="primary" style="width:100%" onclick="submitPin()">继续</button>
   </div>
 </div>
+
 <script>
 let lastStatus = null;
 let savedPin = localStorage.getItem('mysticks_pin') || '';
-function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.style.display='block';clearTimeout(window._tt);window._tt=setTimeout(()=>t.style.display='none',2400);}
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.style.display='block';clearTimeout(window._tt);window._tt=setTimeout(()=>t.style.display='none',2200);}
+function fmtBytes(b){if(!b||b<=0)return '0 B';const u=['B','KB','MB','GB'];let i=0,v=b;while(v>=1024&&i<u.length-1){v/=1024;i++;}return (i>=2?v.toFixed(1):Math.round(v))+' '+u[i];}
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 async function api(path, body){
   const headers = {};
   if(savedPin) headers['X-MySticks-PIN'] = savedPin;
@@ -127,7 +194,7 @@ async function api(path, body){
   const d = await r.json();
   if(r.status === 401 && d.pin_required){
     document.getElementById('pinModal').style.display='flex';
-    throw new Error(d.error || '需要管理 PIN');
+    throw new Error(d.error || '需要 PIN');
   }
   if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
   return d;
@@ -142,6 +209,7 @@ async function submitPin(){
     document.getElementById('pinModal').style.display='none';
     toast('已解锁');
     refresh();
+    loadSmsArchive();
   }catch(e){toast(e.message);}
 }
 async function refresh(){
@@ -149,62 +217,139 @@ async function refresh(){
     const s = await api('/api/v1/status');
     lastStatus = s;
     document.getElementById('title').textContent = 'MySticks · ' + s.label;
-    document.getElementById('subtitle').textContent = `${s.hostname} · ${s.kernel} · 运行 ${Math.floor(s.uptime_seconds/60)} 分钟`;
-    document.getElementById('agentVer').textContent = `stickd v${s.agent_version}`;
+    const mins = Math.floor((s.uptime_seconds||0)/60);
+    const up = mins >= 60 ? `${Math.floor(mins/60)}h ${mins%60}m` : `${mins}m`;
+    document.getElementById('subtitle').textContent = `${s.hostname} · 已运行 ${up}`;
+    document.getElementById('agentVer').textContent = `v${s.agent_version}`;
+
     const pb = document.getElementById('powerBadge');
-    if(s.power_source === 'power_bank'){pb.textContent='充电宝独立模式';pb.className='badge ok';}
-    else if(s.power_source === 'usb_host'){pb.textContent='电脑 USB 直连';pb.className='badge';}
-    else {pb.textContent='UDC: '+(s.udc_state||'unknown');pb.className='badge warn';}
-    document.getElementById('kModem').textContent = s.modem_failed_reason ? s.modem_failed_reason : `${s.operator_name||s.modem_state} (${s.signal_percent}%)`;
-    document.getElementById('kWifi').textContent = s.wifi_enabled ? `${s.wifi_ssid} (${s.wifi_ip})` : (s.wifi_role==='sta' ? 'STA: '+s.connected_sta_ssid : '已关闭');
-    document.getElementById('kMem').textContent = `${s.mem_used_mb}/${s.mem_total_mb} MB · ${s.disk_summary}`;
+    if(s.power_source === 'power_bank'){pb.textContent='独立供电';pb.className='badge ok';}
+    else if(s.power_source === 'usb_host'){pb.textContent='USB 主机';pb.className='badge';}
+    else {pb.textContent=s.udc_state||'在线';pb.className='badge warn';}
+
+    const roamTag = s.registration_state === 'roaming' ? ' · 漫游' : '';
+    document.getElementById('kModem').textContent = s.modem_failed_reason ? s.modem_failed_reason : `${s.operator_name||s.modem_state}${roamTag} · ${s.signal_percent}%`;
+    const rfParts = [];
+    if(s.active_band) rfParts.push(s.active_band);
+    if(s.rsrp) rfParts.push(`${s.rsrp} dBm`);
+    if(s.sinr) rfParts.push(`SINR ${s.sinr}`);
+    document.getElementById('kRF').textContent = rfParts.join(' · ') || s.access_tech || '—';
+
+    const today = (s.today_rx_bytes||0)+(s.today_tx_bytes||0);
+    const month = (s.monthly_rx_bytes||0)+(s.monthly_tx_bytes||0);
+    document.getElementById('kTraffic').textContent = `${fmtBytes(today)} / ${fmtBytes(month)}`;
+    document.getElementById('kWWAN').textContent = s.wwan_ip && s.wwan_ip !== '—' ? `IP ${s.wwan_ip}` : (s.data_enabled ? '已连接' : '数据已关闭');
+
+    document.getElementById('kWifi').textContent = s.wifi_enabled ? s.wifi_ssid : (s.wifi_role==='sta' ? 'STA · '+s.connected_sta_ssid : '热点关闭');
     document.getElementById('kUsb').textContent = `${s.detected_usb_protocol} · ${s.usb_ip}`;
-    const sb = document.getElementById('simBadge');
-    sb.textContent = s.active_sim_slot === 2 ? '板载贴片卡' : '外置实体卡槽';
-    document.getElementById('btnSim1').className = s.active_sim_slot === 1 ? 'primary' : '';
-    document.getElementById('btnSim2').className = s.active_sim_slot === 2 ? 'primary' : '';
-    document.getElementById('routeInfo').textContent = `当前模式：${s.home_routing_mode==='split'?'仅回家走 4G':'全量走 4G'} | 回家网段：${(s.home_subnets||[]).join(', ')||'未配置'}`;
-    const smsBox = document.getElementById('smsList');
-    if(s.sms_items && s.sms_items.length){
-      smsBox.innerHTML = s.sms_items.map(m=>`<div class="sms-item"><div class="sms-meta">${m.number} · ${m.timestamp||m.state}</div><div>${m.text.replace(/</g,'&lt;')}</div></div>`).join('');
-    } else {
-      smsBox.textContent = s.modem_failed_reason ? `当前无 SIM 卡 (${s.modem_failed_reason})` : '暂无短信';
-    }
-  }catch(e){toast('刷新失败: '+e.message);}
+    document.getElementById('kMem').textContent = `${s.mem_used_mb} / ${s.mem_total_mb} MB`;
+    document.getElementById('kDisk').textContent = s.disk_summary || '—';
+
+    const wgMode = s.wg_active ? (s.wg_egress_mode || 'home') : 'off';
+    const wb = document.getElementById('wgBadge');
+    wb.textContent = wgMode==='global' ? '全局出口' : (wgMode==='home' ? '仅内网' : '未启用');
+    wb.className = 'badge ' + (wgMode==='off' ? 'muted' : 'ok');
+    document.getElementById('wgOff').className = wgMode==='off' ? 'active' : '';
+    document.getElementById('wgHome').className = wgMode==='home' ? 'active' : '';
+    document.getElementById('wgGlobal').className = wgMode==='global' ? 'active' : '';
+
+    const bData = document.getElementById('btnData');
+    bData.textContent = s.data_enabled ? '蜂窝数据：开' : '蜂窝数据：关';
+    bData.className = s.data_enabled ? 'sm primary' : 'sm';
+    const bRoam = document.getElementById('btnRoam');
+    bRoam.textContent = s.data_roaming ? '数据漫游：开' : '数据漫游：关';
+    bRoam.className = s.data_roaming ? 'sm primary' : 'sm';
+    const bHot = document.getElementById('btnHotspot');
+    bHot.textContent = s.wifi_enabled ? '热点：开' : '热点：关';
+    bHot.className = s.wifi_enabled ? 'sm ok' : 'sm';
+    const bLed = document.getElementById('btnLED');
+    bLed.textContent = s.leds_muted ? '指示灯：已熄灭' : '指示灯：正常';
+    bLed.className = s.leds_muted ? 'sm primary' : 'sm';
+
+    const usbActive = (s.usb_ip && s.usb_ip !== '—' && s.detected_usb_protocol !== '仅 ADB 调试');
+    const curWM = (s.wifi_enabled && !usbActive) ? 'wifi_hotspot' : (s.wifi_enabled ? 'hybrid' : 'usb_direct');
+    document.getElementById('wmUsb').className = curWM==='usb_direct' ? 'active' : '';
+    document.getElementById('wmWifi').className = curWM==='wifi_hotspot' ? 'active' : '';
+    document.getElementById('wmHybrid').className = curWM==='hybrid' ? 'active' : '';
+    document.getElementById('btnRouteFull').className = s.home_routing_mode !== 'split' ? 'sm primary' : 'sm';
+    document.getElementById('btnRouteSplit').className = s.home_routing_mode === 'split' ? 'sm primary' : 'sm';
+
+    document.getElementById('simBadge').textContent = s.active_sim_slot === 2 ? '板载贴片卡' : '外置卡槽';
+    document.getElementById('btnSim1').className = s.active_sim_slot === 1 ? 'sm primary' : 'sm';
+    document.getElementById('btnSim2').className = s.active_sim_slot === 2 ? 'sm primary' : 'sm';
+  }catch(e){toast(e.message);}
 }
-async function switchSim(slot){try{toast('正在切换 SIM 并重载基带…');await api('/api/v1/sim/switch',{slot});toast('SIM 切换完成');setTimeout(refresh,1500);}catch(e){toast(e.message);}}
-async function setHotspot(enabled){try{await api('/api/v1/wifi/hotspot',{enabled});toast(enabled?'热点已开启':'热点已关闭');setTimeout(refresh,800);}catch(e){toast(e.message);}}
+async function loadSmsArchive(){
+  try{
+    const d = await api('/api/v1/sms/archive');
+    const items = (d.items||[]).slice(0, 20);
+    const box = document.getElementById('smsList');
+    if(!items.length){box.innerHTML='<div class="sub">暂无短信</div>';return;}
+    box.innerHTML = items.map(m=>`<div class="sms-item"><div class="sms-top"><span class="sms-meta">${esc(m.number)} · ${esc(m.timestamp||m.state)}</span><span>${m.otp?`<span class="otp" onclick="copyText('${esc(m.otp)}')">复制 ${esc(m.otp)}</span> `:''}<button class="sm" onclick="delSms('${esc(m.key)}','${esc(m.id)}')">删除</button></span></div><div>${esc(m.text)}</div></div>`).join('');
+  }catch(e){}
+}
+function copyText(txt){navigator.clipboard&&navigator.clipboard.writeText(txt).then(()=>toast('已复制 '+txt)).catch(()=>toast(txt));}
+async function setWG(mode){
+  try{
+    const homeSubnets = (lastStatus&&lastStatus.home_subnets)||[];
+    const homeDNS = (lastStatus&&lastStatus.home_dns_server)||'';
+    await api('/api/v1/vpn/wireguard',{egress_mode:mode,home_subnets:homeSubnets,home_dns_server:homeDNS});
+    toast('已切换隧道出口');
+    setTimeout(refresh,900);
+  }catch(e){toast(e.message);}
+}
+async function toggleData(){if(!lastStatus)return;const next=!lastStatus.data_enabled;try{await api('/api/v1/modem/data',{enabled:next});toast(next?'已开启蜂窝数据':'已关闭蜂窝数据');setTimeout(refresh,1200);}catch(e){toast(e.message);}}
+async function toggleRoaming(){if(!lastStatus)return;const next=!lastStatus.data_roaming;try{await api('/api/v1/modem/roaming',{enabled:next});toast(next?'已允许数据漫游':'已关闭数据漫游');setTimeout(refresh,800);}catch(e){toast(e.message);}}
+async function toggleHotspot(){if(!lastStatus)return;const next=!lastStatus.wifi_enabled;try{await api('/api/v1/wifi/hotspot',{enabled:next});toast(next?'已开启热点':'已关闭热点');setTimeout(refresh,900);}catch(e){toast(e.message);}}
+async function toggleLED(){if(!lastStatus)return;const next=!lastStatus.leds_muted;try{await api('/api/v1/system/leds',{muted:next});toast(next?'指示灯已熄灭':'指示灯已恢复');setTimeout(refresh,400);}catch(e){toast(e.message);}}
+async function setWorkMode(mode){try{await api('/api/v1/work-mode',{mode});toast('正在切换工作方式…');setTimeout(refresh,2500);}catch(e){toast(e.message);}}
+async function setRouteMode(mode){
+  const subnets=(lastStatus&&lastStatus.home_subnets)||[];
+  const dns=(lastStatus&&lastStatus.home_dns_server)||'';
+  const suffixes=(lastStatus&&lastStatus.home_dns_suffixes)||[];
+  try{await api('/api/v1/routes/home',{subnets,mode,home_dns_server:dns,home_dns_suffixes:suffixes});toast(mode==='full'?'已设为 USB 全部流量':'已设为 USB 仅内网分流');setTimeout(refresh,1200);}catch(e){toast(e.message);}
+}
+async function runSpeed(region){
+  const out=document.getElementById('stResult');
+  out.textContent = region==='global' ? '正在测国际链路…' : '正在测国内链路…';
+  try{
+    const d=await api('/api/v1/network/speedtest',{region});
+    const tag = d.egress_mode==='global' ? ' · 全局出口' : (d.egress_mode==='home' ? ' · 4G 直出' : '');
+    out.textContent = `${d.target} · ${d.latency_ms} ms · ${d.download_mbps} Mbps${tag}`;
+  }catch(e){out.textContent='测速失败: '+e.message;}
+}
+async function switchSim(slot){try{toast('正在切换卡槽…');await api('/api/v1/sim/switch',{slot});toast('已切换');setTimeout(refresh,1800);}catch(e){toast(e.message);}}
 async function scanWifi(){
   const box=document.getElementById('wifiList');
-  box.innerHTML='<div class="sub">正在扫描周边 2.4GHz Wi-Fi（会短暂中断热点）…</div>';
+  box.innerHTML='<div class="sub">正在扫描附近 Wi-Fi…</div>';
   try{
     const d=await api('/api/v1/wifi/scan');
     const nets=d.networks||[];
-    if(!nets.length){box.innerHTML='<div class="sub">未扫描到附近网络</div>';return;}
-    box.innerHTML=nets.map(n=>`<div class="sms-item" style="display:flex;justify-content:space-between;align-items:center"><div><b>${n.ssid.replace(/</g,'&lt;')}</b><div class="sub">信号 ${n.signal}% · 信道 ${n.channel} · ${n.security}</div></div><button onclick="connectWifi('${n.ssid.replace(/'/g,"\\'")}')">连接</button></div>`).join('');
-  }catch(e){box.innerHTML='<div class="sub">扫描失败: '+e.message+'</div>';}
+    if(!nets.length){box.innerHTML='<div class="sub">未发现可用网络</div>';return;}
+    box.innerHTML=nets.map(n=>`<div class="sms-item" style="display:flex;justify-content:space-between;align-items:center"><div><b>${esc(n.ssid)}</b><div class="sub">信号 ${n.signal}% · 信道 ${n.channel} · ${esc(n.security)}</div></div><button class="sm" onclick="connectWifi('${esc(n.ssid).replace(/'/g,"\\'")}')">连接</button></div>`).join('');
+  }catch(e){box.innerHTML='<div class="sub">扫描失败: '+esc(e.message)+'</div>';}
 }
 async function connectWifi(ssid){
-  const pwd=prompt('输入 Wi-Fi「'+ssid+'」密码（开放网络留空）：','');
+  const pwd=prompt('输入「'+ssid+'」密码（开放网络留空）：','');
   if(pwd===null)return;
   try{await api('/api/v1/wifi/connect',{ssid,password:pwd});toast('已连接 '+ssid);setTimeout(refresh,1200);}catch(e){toast(e.message);}
-}
-async function setRouteMode(mode){
-  const subnets=(lastStatus&&lastStatus.home_subnets)||[];
-  try{await api('/api/v1/routes/home',{subnets,mode});toast('已应用分流模式');setTimeout(refresh,1000);}catch(e){toast(e.message);}
 }
 async function sendSms(){
   const number=document.getElementById('smsNum').value.trim();
   const text=document.getElementById('smsTxt').value.trim();
   if(!number||!text){toast('请填写号码和内容');return;}
-  try{await api('/api/v1/sms/send',{number,text});document.getElementById('smsTxt').value='';toast('短信已发送');}catch(e){toast(e.message);}
+  try{await api('/api/v1/sms/send',{number,text});document.getElementById('smsTxt').value='';toast('已发送');setTimeout(loadSmsArchive,1000);}catch(e){toast(e.message);}
 }
+async function delSms(key,id){try{await api('/api/v1/sms/delete',{key,id});loadSmsArchive();}catch(e){toast(e.message);}}
+async function softReset(){if(!confirm('重置基带会短暂中断 4G 连接，是否继续？'))return;try{toast('正在重置基带…');await api('/api/v1/modem/reset',{});toast('已重置');setTimeout(refresh,3000);}catch(e){toast(e.message);}}
+async function rebootStick(){if(!confirm('确定重启设备？'))return;try{await api('/api/v1/system/reboot',{});toast('设备即将重启');}catch(e){toast(e.message);}}
 async function runDiag(preset){
-  document.getElementById('diagOut').textContent='执行中…';
+  document.getElementById('diagOut').textContent='查询中…';
   try{const d=await api('/api/v1/diagnostics?preset='+encodeURIComponent(preset));document.getElementById('diagOut').textContent=d.output||'(无输出)';}
   catch(e){document.getElementById('diagOut').textContent='错误: '+e.message;}
 }
 refresh();
+loadSmsArchive();
 setInterval(refresh, 5000);
 </script>
 </body>

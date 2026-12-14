@@ -69,9 +69,9 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		ActiveSIMSlot:       1,
 		HomeSubnets:         []string{},
 		HomeRoutingMode:     "full",
-		VPNStatusSummary:    "内核支持 WireGuard/TUN（未安装客户端）",
+		VPNStatusSummary:    "未安装 WireGuard",
 		ModemState:          "unknown",
-		ModemRevision:       "待查",
+		ModemRevision:       "—",
 		SupportedBands:      []string{},
 		CurrentBands:        []string{},
 		VoiceEmergencyOnly:  true,
@@ -232,12 +232,21 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 	// Connected clients via dnsmasq leases + ARP
 	snap.WiFiClients = c.collectWiFiClients(ctx)
 
-	// APN
-	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "gsm.apn", "con", "show", "modem"); err == nil {
+	// APN, roaming policy & cellular data connection state
+	snap.DataRoaming = true
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "gsm.apn,gsm.home-only", "con", "show", "modem"); err == nil {
 		for _, line := range nonEmptyLines(out) {
 			parts := SplitNMCLITerse(line, 2)
-			if len(parts) == 2 && parts[0] == "gsm.apn" && strings.TrimSpace(parts[1]) != "" {
-				snap.APN = strings.TrimSpace(parts[1])
+			if len(parts) != 2 {
+				continue
+			}
+			switch parts[0] {
+			case "gsm.apn":
+				if v := strings.TrimSpace(parts[1]); v != "" {
+					snap.APN = v
+				}
+			case "gsm.home-only":
+				snap.DataRoaming = (strings.TrimSpace(strings.ToLower(parts[1])) != "yes")
 			}
 		}
 	}
@@ -293,12 +302,12 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 	} else if out, err := c.Runner.Run(ctx, "wg", "show", "interfaces"); err == nil {
 		if line := firstNonEmptyLine(out); line != "" {
 			if snap.WGEgressMode == "global" {
-				snap.VPNStatusSummary = "WireGuard 全局走家里 (" + line + ")"
+				snap.VPNStatusSummary = "WireGuard · 全局 (" + line + ")"
 			} else {
-				snap.VPNStatusSummary = "WireGuard 仅回家 (" + line + ")"
+				snap.VPNStatusSummary = "WireGuard · 仅内网 (" + line + ")"
 			}
 		} else {
-			snap.VPNStatusSummary = "WireGuard 已安装（未启隧道）"
+			snap.VPNStatusSummary = "WireGuard 未启用"
 		}
 	}
 
@@ -307,6 +316,7 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 	if out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "-K"); err == nil {
 		simPath = parseModemKV(out, &snap)
 	}
+	snap.DataEnabled = (snap.ModemState == "connected" && snap.WWANIP != "" && snap.WWANIP != "—")
 	if simPath != "" && simPath != "--" {
 		if simOut, err := c.Runner.Run(ctx, "mmcli", "-i", simPath, "-K"); err == nil {
 			ParseMMCLISIMKV(simOut, &snap)
@@ -771,6 +781,8 @@ func parseModemKV(raw string, snap *StatusSnapshot) string {
 			snap.AllowedMode = v
 		case k == "modem.3gpp.operator-name":
 			snap.OperatorName = v
+		case k == "modem.3gpp.operator-code":
+			snap.OperatorCode = v
 		case k == "modem.3gpp.registration-state":
 			snap.RegistrationState = v
 		case strings.HasPrefix(k, "modem.generic.access-technologies.value"):
@@ -933,12 +945,16 @@ func ReadLEDsMuted() bool {
 	leds := []string{"blue:wan", "green:wlan", "red:power"}
 	found := 0
 	for _, name := range leds {
-		b, err := os.ReadFile("/sys/class/leds/" + name + "/brightness")
+		trig, err := os.ReadFile("/sys/class/leds/" + name + "/trigger")
 		if err != nil {
 			continue
 		}
 		found++
-		if strings.TrimSpace(string(b)) != "0" {
+		if !strings.Contains(string(trig), "[none]") {
+			return false
+		}
+		b, err := os.ReadFile("/sys/class/leds/" + name + "/brightness")
+		if err == nil && strings.TrimSpace(string(b)) != "0" {
 			return false
 		}
 	}

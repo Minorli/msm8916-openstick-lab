@@ -136,6 +136,7 @@ type StatusSnapshot struct {
 	IMSI                string              `json:"imsi"`
 	SIMOperatorName     string              `json:"sim_operator_name"`
 	OperatorName        string              `json:"operator_name"`
+	OperatorCode        string              `json:"operator_code,omitempty"`
 	RegistrationState   string              `json:"registration_state"`
 	AccessTech          string              `json:"access_tech"`
 	SignalPercent       int                 `json:"signal_percent"`
@@ -151,6 +152,8 @@ type StatusSnapshot struct {
 	SupportedBands      []string            `json:"supported_bands"`
 	CurrentBands        []string            `json:"current_bands"`
 	AllowedMode         string              `json:"allowed_mode"`
+	DataEnabled         bool                `json:"data_enabled"`
+	DataRoaming         bool                `json:"data_roaming"`
 	LEDsMuted           bool                `json:"leds_muted"`
 	VoiceEmergencyOnly  bool                `json:"voice_emergency_only"`
 	HasSoundCard        bool                `json:"has_sound_card"`

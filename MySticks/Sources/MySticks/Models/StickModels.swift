@@ -3,20 +3,20 @@ import SwiftUI
 
 enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case overview = "概览"
-    case modes = "网络与模式"
+    case modes = "网络"
     case messages = "短信"
     case phone = "通话"
-    case lab = "射频与实验室"
+    case lab = "设备与诊断"
 
     var id: String { rawValue }
 
     var symbol: String {
         switch self {
         case .overview: return "gauge.with.dots.needle.67percent"
-        case .modes: return "slider.horizontal.3"
+        case .modes: return "network"
         case .messages: return "message.fill"
         case .phone: return "phone.fill"
-        case .lab: return "waveform.path.ecg"
+        case .lab: return "cpu"
         }
     }
 }
@@ -29,12 +29,19 @@ enum USBProtocolMode: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var displayName: String {
+        switch self {
+        case .adbOnly: return "仅 ADB"
+        default: return rawValue
+        }
+    }
+
     var subtitle: String {
         switch self {
-        case .cdcNCM: return "macOS / Linux 原生免驱高速网卡（推荐）"
-        case .cdcECM: return "macOS / 路由器通用兼容网卡"
-        case .rndis: return "Windows 兼容模式（macOS 默认无驱）"
-        case .adbOnly: return "关闭虚拟网卡，仅保留调试通道"
+        case .cdcNCM: return "macOS / Linux 原生免驱高速网卡"
+        case .cdcECM: return "macOS / 路由器通用兼容模式"
+        case .rndis: return "Windows 兼容模式"
+        case .adbOnly: return "关闭虚拟网卡，仅保留 ADB 连接"
         }
     }
 
@@ -43,17 +50,25 @@ enum USBProtocolMode: String, CaseIterable, Identifiable {
         case .cdcNCM: return "推荐"
         case .cdcECM: return "兼容"
         case .rndis: return "Win"
-        case .adbOnly: return "维护"
+        case .adbOnly: return "仅调试"
         }
     }
 }
 
 enum StickWorkMode: String, CaseIterable, Identifiable {
-    case usbDirect = "USB 直连上网"
-    case wifiHotspot = "Wi-Fi 热点"
-    case hybrid = "USB + 热点共存"
+    case usbDirect = "仅 USB"
+    case wifiHotspot = "仅热点"
+    case hybrid = "USB + 热点"
 
     var id: String { rawValue }
+
+    var apiValue: String {
+        switch self {
+        case .usbDirect: return "usb_direct"
+        case .wifiHotspot: return "wifi_hotspot"
+        case .hybrid: return "hybrid"
+        }
+    }
 
     var symbol: String {
         switch self {
@@ -65,19 +80,19 @@ enum StickWorkMode: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
-        case .usbDirect: return "关闭 Wi-Fi 射频，功耗最低、发热最轻"
-        case .wifiHotspot: return "独立发射 2.4GHz 热点供手机和平板接入"
-        case .hybrid: return "Mac 有线高速上网，同时为周边设备共享热点"
+        case .usbDirect: return "关闭无线热点，发热更低"
+        case .wifiHotspot: return "仅开启 2.4 GHz 热点，关闭 USB 网卡"
+        case .hybrid: return "Mac 有线直连，同时共享无线热点"
         }
     }
 }
 
 enum TransportChannel: String {
-    case stickdHTTP = "stickd 毫秒直连"
-    case usbEthernet = "USB NCM 直连"
-    case adbLive = "ADB 实时直连"
-    case adbBridge = "ADB 兜底通道"
-    case mock = "演示模拟引擎"
+    case stickdHTTP = "本地直连"
+    case usbEthernet = "USB 网卡"
+    case adbLive = "ADB 连接"
+    case adbBridge = "ADB 通道"
+    case mock = "演示模式"
     case disconnected = "未连接"
 
     var color: Color {
@@ -91,16 +106,16 @@ enum TransportChannel: String {
 }
 
 enum VoiceCapabilityState: String {
-    case signalingReadyNoAudio = "通话信令已就绪（支持真实拨号、来电提醒、接听/挂断与 DTMF 按键）；当前内核无 ALSA q6voice 声卡，暂无法双向传输声音"
-    case csFallbackOnly = "已检测到音频通路与语音信令（支持语音通话）"
-    case untested = "待实机检测（请插入支持语音业务的 SIM 卡）"
-    case unavailable = "未检测到可用 SIM 卡（仅紧急呼叫模式）"
+    case signalingReadyNoAudio = "语音信令已就绪，支持拨号、来电提醒、接听/挂断与 DTMF；当前系统内核未包含音频声卡，暂无法传输声音。"
+    case csFallbackOnly = "语音信令与音频通道均已就绪。"
+    case untested = "等待基带注册语音网络。"
+    case unavailable = "未检测到 SIM 卡，当前仅支持紧急呼叫。"
 }
 
 enum WireGuardEgressMode: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case off = "直出 4G（关）"
-    case homeOnly = "仅回家内网"
-    case globalHome = "全局走家里（科学上网）"
+    case off = "关闭"
+    case homeOnly = "仅内网"
+    case globalHome = "全局出口"
 
     var id: String { rawValue }
 
@@ -112,22 +127,16 @@ enum WireGuardEgressMode: String, CaseIterable, Identifiable, Hashable, Sendable
         }
     }
 
-    var shortLabel: String {
-        switch self {
-        case .off: return "直出 4G"
-        case .homeOnly: return "仅回家"
-        case .globalHome: return "全局回家"
-        }
-    }
+    var shortLabel: String { rawValue }
 
     var detail: String {
         switch self {
         case .off:
-            return "关闭 WireGuard；全部公网流量直接走 4G，延迟最低、最省电（不访问家里内网）。"
+            return "直接通过 4G 访问公网，不启用隧道。"
         case .homeOnly:
-            return "仅家里内网段（如 172.16.0.0/24）走 WireGuard 回家，其余公网直出 4G（是否科学上网由本机代理决定）。"
+            return "内网网段经 WireGuard 回连家中，其余流量直出 4G。"
         case .globalHome:
-            return "棒子、Mac 及连棒子热点的手机全部流量走家里 OpenWrt 出口（自动复用家里科学上网与内网访问，DNS 自动切家里防污染）。"
+            return "全部流量经家中网关出口，并自动使用家中 DNS。"
         }
     }
 
@@ -202,10 +211,10 @@ struct RFMetrics: Hashable {
     var rsrp: Int        // dBm, e.g. -86
     var rsrq: Int        // dB, e.g. -9
     var sinr: Double     // dB, e.g. 16.4
-    var band: String     // e.g. "B3 (1800 MHz)"
+    var band: String     // e.g. "Band 3 (1800 MHz)"
     var cellID: String   // e.g. "0x04A21F"
     var pci: Int         // e.g. 214
-    var networkType: String // e.g. "LTE+"
+    var networkType: String // e.g. "LTE"
 
     var signalBars: Int {
         switch rsrp {
@@ -262,23 +271,23 @@ struct MacServiceOrderItem: Identifiable, Hashable, Sendable {
 }
 
 enum WiFiRadioRole: String, Hashable, Sendable {
-    case hotspotAP = "热点 AP 模式"
-    case clientSTA = "Wi-Fi 客户端 (STA)"
+    case hotspotAP = "热点"
+    case clientSTA = "客户端"
     case off = "已关闭"
 }
 
 enum HomeRoutingMode: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case splitHomeOnly = "仅回家走 4G（不抢 Mac Wi-Fi）"
-    case full4GAndHome = "全量走 4G（外网 + 回家）"
+    case splitHomeOnly = "仅内网分流"
+    case full4GAndHome = "全部流量"
 
     var id: String { rawValue }
 
     var detail: String {
         switch self {
         case .splitHomeOnly:
-            return "棒子 DHCP 不下发默认网关，仅通过 Option 121 下发回家网段；换任何新 Mac 零配置也不抢 Wi-Fi"
+            return "不下发默认网关，仅将下方内网网段指向设备，公网继续走 Mac Wi-Fi。"
         case .full4GAndHome:
-            return "棒子 DHCP 下发默认网关 (0.0.0.0/0) 与回家网段；无 Wi-Fi 或需要全量走 4G 时使用"
+            return "下发默认网关与内网路由，Mac 全部流量经由设备转发。"
         }
     }
 }
@@ -357,6 +366,10 @@ struct StickDevice: Identifiable, Hashable {
     var transport: TransportChannel
     var modemState: String
     var modemFailedReason: String
+    var registrationState: String
+    var operatorCode: String
+    var dataEnabled: Bool
+    var dataRoaming: Bool
     var supportedBands: [String]
     var activeUSBFunctions: [String]
     var carrier: String
@@ -410,7 +423,7 @@ struct StickDevice: Identifiable, Hashable {
     var connectedSTASSID: String
     var usbProtocol: USBProtocolMode
     var workMode: StickWorkMode
-    var activeSIMSlot: Int      // 1 = external, 2 = eSIM/onboard
+    var activeSIMSlot: Int      // 1 = external, 2 = onboard
     var supportsDualSIMSwitch: Bool
     var agentSyncState: AgentSyncState
     var installedAgentSHA: String
@@ -435,6 +448,37 @@ struct StickDevice: Identifiable, Hashable {
         smsThreads.reduce(0) { $0 + $1.unreadCount }
     }
 
+    var isRoaming: Bool {
+        registrationState.lowercased() == "roaming"
+    }
+
+    var registrationLabel: String {
+        switch registrationState.lowercased() {
+        case "home": return "本地网络"
+        case "roaming": return "漫游中"
+        case "searching": return "搜网中"
+        case "denied": return "拒绝注册"
+        case "idle": return "空闲"
+        default: return registrationState.isEmpty ? "—" : registrationState
+        }
+    }
+
+    var formattedUptime: String {
+        let mins = uptimeSeconds / 60
+        if mins < 60 { return "\(mins) 分钟" }
+        let hrs = mins / 60
+        if hrs < 24 { return "\(hrs) 小时 \(mins % 60) 分" }
+        return "\(hrs / 24) 天 \(hrs % 24) 小时"
+    }
+
+    var powerSourceLabel: String {
+        switch powerSource {
+        case "usb_host": return "USB 主机"
+        case "power_bank": return "独立供电"
+        default: return "—"
+        }
+    }
+
     static func maskSensitive(_ value: String, keepPrefix: Int = 4, keepSuffix: Int = 3) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != "—", trimmed != "--" else { return "—" }
@@ -446,20 +490,14 @@ struct StickDevice: Identifiable, Hashable {
     }
 
     static func formatDataAmount(gb: Double) -> String {
-        if gb < 0.001 {
-            return "0 MB"
-        }
-        if gb < 1.0 {
-            return String(format: "%.1f MB", gb * 1024.0)
-        }
+        if gb < 0.001 { return "0 MB" }
+        if gb < 1.0 { return String(format: "%.1f MB", gb * 1024.0) }
         return String(format: "%.2f GB", gb)
     }
 
     static func formatDataAmount(mb: Double) -> String {
         if mb < 0.1 { return "0 MB" }
-        if mb >= 1024.0 {
-            return String(format: "%.2f GB", mb / 1024.0)
-        }
+        if mb >= 1024.0 { return String(format: "%.2f GB", mb / 1024.0) }
         return String(format: "%.1f MB", mb)
     }
 

@@ -35,12 +35,12 @@ enum AgentSyncState: Hashable, Sendable {
 
     var badgeText: String {
         switch self {
-        case .unknown: return "Agent 检测中"
-        case .notInstalled(let v): return "未部署 Agent (可安装 v\(v))"
-        case .updateAvailable(let old, let cur): return "Agent 可升级 v\(old) → v\(cur)"
-        case .upToDate(let v, _): return "stickd v\(v) 已同步"
+        case .unknown: return "检测中"
+        case .notInstalled(let v): return "未安装服务 (v\(v))"
+        case .updateAvailable(let old, let cur): return "可更新 v\(old) → v\(cur)"
+        case .upToDate(let v, _): return "v\(v) 已最新"
         case .deploying(let stage): return stage
-        case .failed: return "Agent 同步失败"
+        case .failed: return "更新失败"
         }
     }
 

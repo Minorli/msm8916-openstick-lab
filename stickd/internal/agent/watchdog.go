@@ -57,15 +57,23 @@ func StartPowerBankWatchdog(ctx context.Context, ctrl *Controller) {
 		defer ticker.Stop()
 
 		consecutivePowerBank := 0
+		sntpDone := false
 		for {
 			state := ReadUDCState()
-			if ClassifyPowerSource(state) == "power_bank" {
+			src := ClassifyPowerSource(state)
+			if src == "power_bank" {
 				consecutivePowerBank++
 				if consecutivePowerBank >= 1 {
 					ensureHotspotUp(ctx, ctrl)
 				}
 			} else {
 				consecutivePowerBank = 0
+			// Wait: in wifi_hotspot mode, usb0 is intentionally turned down by user, so do not force usb0 back up.
+			if src == "usb_host" && !sntpDone && time.Now().Year() < 2025 {
+				if ctrl.BootstrapSNTP(ctx) {
+					sntpDone = true
+				}
+			}
 			}
 
 			select {
@@ -117,14 +125,19 @@ func StartZombieBearerWatchdog(ctx context.Context, coll *Collector, ctrl *Contr
 				continue
 			}
 
-			// Lightweight single-packet probe to detect silent GTP tunnel stalls.
-			// In WireGuard global mode (AllowedIPs=0.0.0.0/0), wg-quick policy routing diverts -I wwan0 probes,
-			// so probe via normal routing table instead of forcing -I wwan0.
+			// Lightweight probe to detect silent GTP tunnel stalls across China and global networks.
+			// Succeed if either CN (223.5.5.5) or global (1.1.1.1) responds so overseas travel never false-triggers.
+			probeTargets := []string{"223.5.5.5", "1.1.1.1"}
 			var probeErr error
-			if snap.WGEgressMode == "global" {
-				_, probeErr = ctrl.Runner.Run(ctx, "ping", "-c", "1", "-W", "3", "223.5.5.5")
-			} else {
-				_, probeErr = ctrl.Runner.Run(ctx, "ping", "-I", "wwan0", "-c", "1", "-W", "3", "223.5.5.5")
+			for _, target := range probeTargets {
+				if snap.WGEgressMode == "global" {
+					_, probeErr = ctrl.Runner.Run(ctx, "ping", "-c", "1", "-W", "3", target)
+				} else {
+					_, probeErr = ctrl.Runner.Run(ctx, "ping", "-I", "wwan0", "-c", "1", "-W", "3", target)
+				}
+				if probeErr == nil {
+					break
+				}
 			}
 			if probeErr == nil {
 				consecutiveFails = 0

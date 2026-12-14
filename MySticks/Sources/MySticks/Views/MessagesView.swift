@@ -20,7 +20,7 @@ struct MessagesView: View {
     var body: some View {
         HStack(spacing: 0) {
             threadListPane
-                .frame(width: 220)
+                .frame(width: 224)
 
             Divider()
 
@@ -51,7 +51,7 @@ struct MessagesView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .help("刷新收件箱")
+                .help("刷新")
 
                 Button {
                     isComposingNew = true
@@ -68,10 +68,10 @@ struct MessagesView: View {
             Divider()
 
             List(stick.smsThreads, selection: $selectedContact) { thread in
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 9) {
                     Circle()
                         .fill(thread.unreadCount > 0 ? Color.blue : Color.clear)
-                        .frame(width: 8, height: 8)
+                        .frame(width: 7, height: 7)
                         .padding(.top, 5)
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -107,13 +107,12 @@ struct MessagesView: View {
 
     private var conversationPane: some View {
         VStack(spacing: 0) {
-            // Header
             HStack {
                 if isComposingNew {
                     Text("收件人：")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    TextField("输入手机号码（如 10010）", text: $newRecipient)
+                    TextField("手机号码", text: $newRecipient)
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 260)
                 } else if let thread = activeThread {
@@ -129,17 +128,16 @@ struct MessagesView: View {
                     }
                     .layoutPriority(1)
                 } else {
-                    Text("暂无短信")
+                    Text("短信")
                         .font(.headline)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button {
-                    store.simulateIncomingOTP(for: stick.id)
-                } label: {
-                    Label("测试验证码到达", systemImage: "sparkles")
+                if stick.smsArchiveCount > 0 {
+                    Text("\(stick.smsArchiveCount) 条已归档")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
                 }
-                .controlSize(.small)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
@@ -147,7 +145,6 @@ struct MessagesView: View {
 
             Divider()
 
-            // Bubbles
             ScrollView {
                 LazyVStack(spacing: 12) {
                     if !isComposingNew, let thread = activeThread {
@@ -166,16 +163,16 @@ struct MessagesView: View {
                         ContentUnavailableView(
                             "新短信",
                             systemImage: "paperplane",
-                            description: Text("在上方输入号码并在底部编写短信内容，通过 \(stick.label) 发送。")
+                            description: Text("输入号码并在下方编写内容，通过 \(stick.label) 发送。")
                         )
                         .padding(.top, 80)
                     } else {
                         ContentUnavailableView(
-                            "收件箱为空",
+                            "暂无短信",
                             systemImage: "message",
                             description: Text(stick.isSIMMissing
-                                ? "当前未插 SIM 卡，插卡后收到的短信与验证码将自动同步并归档。"
-                                : "收到新短信或点击左上角新建发送后将实时显示在这里。")
+                                ? "插入 SIM 卡后将自动接收并归档短信。"
+                                : "收到新短信或发送消息后将显示在这里。")
                         )
                         .padding(.top, 80)
                     }
@@ -185,9 +182,8 @@ struct MessagesView: View {
 
             Divider()
 
-            // Composer
             HStack(spacing: 10) {
-                TextField("通过 \(stick.label) 发送短信…", text: $draftMessage, axis: .vertical)
+                TextField("输入短信内容…", text: $draftMessage, axis: .vertical)
                     .lineLimit(1...4)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 12)
@@ -198,7 +194,7 @@ struct MessagesView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75)
+                            .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
                     )
                     .onSubmit {
                         submitDraft()
@@ -208,8 +204,8 @@ struct MessagesView: View {
                     submitDraft()
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 26))
-                        .foregroundStyle(canSend ? .blue : .secondary.opacity(0.4))
+                        .font(.system(size: 25))
+                        .foregroundStyle(canSend ? .blue : .secondary.opacity(0.35))
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSend)
@@ -246,9 +242,9 @@ private struct MessageBubbleView: View {
 
     var body: some View {
         HStack {
-            if !message.isIncoming { Spacer(minLength: 44) }
+            if !message.isIncoming { Spacer(minLength: 48) }
 
-            VStack(alignment: message.isIncoming ? .leading : .trailing, spacing: 6) {
+            VStack(alignment: message.isIncoming ? .leading : .trailing, spacing: 5) {
                 Text(message.body)
                     .font(.body)
                     .fixedSize(horizontal: false, vertical: true)
@@ -258,12 +254,12 @@ private struct MessageBubbleView: View {
                     .padding(.horizontal, 13)
                     .padding(.vertical, 9)
                     .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
                             .fill(message.isIncoming ? Color(nsColor: .controlBackgroundColor) : Color.blue)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(message.isIncoming ? Color.primary.opacity(0.08) : Color.clear, lineWidth: 0.75)
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .strokeBorder(message.isIncoming ? Color.primary.opacity(0.07) : Color.clear, lineWidth: 0.75)
                     )
 
                 HStack(spacing: 8) {
@@ -271,7 +267,7 @@ private struct MessageBubbleView: View {
                         Button {
                             onCopyOTP(otp)
                         } label: {
-                            Label("复制验证码 \(otp)", systemImage: "doc.on.doc")
+                            Label("复制 \(otp)", systemImage: "doc.on.doc")
                                 .font(.caption.weight(.medium).monospacedDigit())
                         }
                         .buttonStyle(.borderedProminent)
@@ -290,11 +286,11 @@ private struct MessageBubbleView: View {
                             .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
-                    .help("删除此短信")
+                    .help("删除")
                 }
             }
 
-            if message.isIncoming { Spacer(minLength: 44) }
+            if message.isIncoming { Spacer(minLength: 48) }
         }
         .frame(maxWidth: .infinity)
     }

@@ -40,10 +40,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/wifi/connect", s.handleWiFiConnect)
 	mux.HandleFunc("/api/v1/routes/home", s.handleHomeRoutes)
 	mux.HandleFunc("/api/v1/vpn/wireguard", s.handleWireGuard)
+	mux.HandleFunc("/api/v1/work-mode", s.handleWorkMode)
+	mux.HandleFunc("/api/v1/network/speedtest", s.handleSpeedTest)
 	mux.HandleFunc("/api/v1/sim/switch", s.handleSIMSwitch)
 	mux.HandleFunc("/api/v1/usb/protocol", s.handleUSBProtocol)
 	mux.HandleFunc("/api/v1/modem/apn", s.handleAPN)
 	mux.HandleFunc("/api/v1/modem/airplane", s.handleAirplane)
+	mux.HandleFunc("/api/v1/modem/data", s.handleCellularData)
+	mux.HandleFunc("/api/v1/modem/roaming", s.handleDataRoaming)
 	mux.HandleFunc("/api/v1/modem/radio", s.handleRadioPolicy)
 	mux.HandleFunc("/api/v1/modem/reset", s.handleModemReset)
 	mux.HandleFunc("/api/v1/sms/send", s.handleSendSMS)
@@ -225,6 +229,80 @@ func (s *Server) handleTrafficReset(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := s.Traffic.ResetMonthly()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "record": rec})
+}
+
+func (s *Server) handleWorkMode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Controller.SetWorkMode(r.Context(), req.Mode); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": req.Mode})
+}
+
+func (s *Server) handleSpeedTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		Region string `json:"region"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	res, err := s.Controller.RunSpeedTest(r.Context(), req.Region)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCellularData(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Controller.SetCellularData(r.Context(), req.Enabled); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": req.Enabled})
+}
+
+func (s *Server) handleDataRoaming(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Controller.SetDataRoaming(r.Context(), req.Enabled); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": req.Enabled})
 }
 
 func (s *Server) handleRadioPolicy(w http.ResponseWriter, r *http.Request) {

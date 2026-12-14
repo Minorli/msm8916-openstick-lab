@@ -19,7 +19,7 @@ struct MenuBarPopoverView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Circle()
-                                .fill(item.isConnected ? .green : .secondary.opacity(0.45))
+                                .fill(item.isConnected ? .green : .secondary.opacity(0.4))
                                 .frame(width: 6, height: 6)
                             Text(item.label)
                                 .font(.caption.weight(.semibold).monospacedDigit())
@@ -33,7 +33,7 @@ struct MenuBarPopoverView: View {
                         .padding(.horizontal, 8)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(item.id == stick.id ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
+                                .fill(item.id == stick.id ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.045))
                         )
                     }
                     .buttonStyle(.plain)
@@ -41,10 +41,10 @@ struct MenuBarPopoverView: View {
             }
 
             // Live throughput strip
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 metricPill(
                     title: "下行",
-                    value: stick.isConnected && !stick.airplaneMode
+                    value: stick.isConnected && !stick.airplaneMode && stick.dataEnabled
                         ? String(format: "%.1f Mbps", stick.currentDownloadMbps)
                         : "—",
                     symbol: "arrow.down.circle.fill",
@@ -52,7 +52,7 @@ struct MenuBarPopoverView: View {
                 )
                 metricPill(
                     title: "上行",
-                    value: stick.isConnected && !stick.airplaneMode
+                    value: stick.isConnected && !stick.airplaneMode && stick.dataEnabled
                         ? String(format: "%.1f Mbps", stick.currentUploadMbps)
                         : "—",
                     symbol: "arrow.up.circle.fill",
@@ -60,13 +60,13 @@ struct MenuBarPopoverView: View {
                 )
             }
 
-            // Control Center style toggles (eager 2x2 grid so MenuBarExtra always materializes tiles)
+            // Control Center tiles
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     controlTile(
-                        title: "科学上网 / 回家",
+                        title: "隧道出口",
                         subtitle: stick.wgEgressMode.shortLabel,
-                        symbol: stick.wgEgressMode == .globalHome ? "globe.asia.australia.fill" : "lock.shield.fill",
+                        symbol: stick.wgEgressMode == .globalHome ? "globe" : "lock.shield.fill",
                         isActive: stick.isConnected && stick.wgActive,
                         activeColor: stick.wgEgressMode == .globalHome ? .purple : .blue
                     ) {
@@ -92,33 +92,31 @@ struct MenuBarPopoverView: View {
 
                 HStack(spacing: 8) {
                     controlTile(
+                        title: "蜂窝数据",
+                        subtitle: stick.dataEnabled ? (stick.isRoaming ? "漫游中" : stick.rf.networkType) : "已关闭",
+                        symbol: "antenna.radiowaves.left.and.right",
+                        isActive: stick.isConnected && stick.dataEnabled && !stick.airplaneMode,
+                        activeColor: .blue
+                    ) {
+                        store.toggleCellularData(for: stick.id)
+                    }
+
+                    controlTile(
                         title: "飞行模式",
-                        subtitle: stick.airplaneMode ? "射频关闭" : (stick.isSIMMissing ? "未插卡" : stick.rf.networkType),
+                        subtitle: stick.airplaneMode ? "已开启" : "已关闭",
                         symbol: "airplane",
                         isActive: stick.airplaneMode,
                         activeColor: .orange
                     ) {
                         store.toggleAirplaneMode(for: stick.id)
                     }
-
-                    controlTile(
-                        title: "USB 协议",
-                        subtitle: stick.usbProtocol.rawValue,
-                        symbol: "cable.connector",
-                        isActive: stick.usbProtocol == .cdcNCM,
-                        activeColor: .indigo
-                    ) {
-                        let next: USBProtocolMode = stick.usbProtocol == .cdcNCM ? .rndis : .cdcNCM
-                        store.setUSBProtocol(next, for: stick.id)
-                    }
                 }
             }
 
             Divider()
 
-            // Footer controls
             HStack {
-                Toggle("菜单栏网速", isOn: $store.showSpeedInMenuBar)
+                Toggle("显示网速", isOn: $store.showSpeedInMenuBar)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .font(.caption)
@@ -143,24 +141,24 @@ struct MenuBarPopoverView: View {
             }
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(width: 316)
     }
 
     private func headerSection(_ stick: StickDevice) -> some View {
         HStack(spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(stick.isConnected ? stick.accentColor.opacity(0.18) : Color.secondary.opacity(0.12))
-                    .frame(width: 38, height: 38)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(stick.isConnected ? stick.accentColor.opacity(0.16) : Color.secondary.opacity(0.1))
+                    .frame(width: 36, height: 36)
                 Image(systemName: stick.isConnected ? "cellularbars" : "antenna.radiowaves.left.and.right.slash")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(stick.isConnected ? stick.accentColor : .secondary)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text("MySticks · \(stick.label)")
-                        .font(.headline.monospacedDigit())
+                    Text("\(stick.label) · \(stick.nickname)")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
                     if stick.totalUnreadSMS > 0 {
                         Button {
                             store.selectedSection = .messages
@@ -169,18 +167,14 @@ struct MenuBarPopoverView: View {
                             Label("\(stick.totalUnreadSMS)", systemImage: "message.fill")
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(.blue.opacity(0.16)))
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(.blue.opacity(0.15)))
                                 .foregroundStyle(.blue)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                Text(stick.isConnected
-                     ? (stick.isSIMMissing
-                        ? "ADB 实机在线 · 未插 SIM · 热点 \(stick.hotspot.enabled ? stick.hotspot.ssid : "关闭")"
-                        : "\(stick.carrier) · \(stick.rf.rsrp) dBm · \(stick.usbProtocol.rawValue)")
-                     : "设备未插入 · 点击主窗口查看配置或开演示模式")
+                Text(headerSubtitle(stick))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -188,6 +182,13 @@ struct MenuBarPopoverView: View {
 
             Spacer(minLength: 0)
         }
+    }
+
+    private func headerSubtitle(_ stick: StickDevice) -> String {
+        if !stick.isConnected { return "未连接设备" }
+        if stick.isSIMMissing { return "未插 SIM 卡 · \(stick.workMode.rawValue)" }
+        let roam = stick.isRoaming ? " · 漫游" : ""
+        return "\(stick.carrier)\(roam) · \(stick.rf.rsrp) dBm"
     }
 
     private func metricPill(title: String, value: String, symbol: String, tint: Color) -> some View {
@@ -205,8 +206,8 @@ struct MenuBarPopoverView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.045)))
     }
 
     private func controlTile(
@@ -221,7 +222,7 @@ struct MenuBarPopoverView: View {
             HStack(spacing: 8) {
                 ZStack {
                     Circle()
-                        .fill(isActive ? activeColor : Color.primary.opacity(0.09))
+                        .fill(isActive ? activeColor : Color.primary.opacity(0.08))
                         .frame(width: 28, height: 28)
                     Image(systemName: symbol)
                         .font(.system(size: 12, weight: .semibold))
@@ -242,12 +243,12 @@ struct MenuBarPopoverView: View {
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isActive ? activeColor.opacity(0.14) : Color.primary.opacity(0.045))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isActive ? activeColor.opacity(0.13) : Color.primary.opacity(0.04))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(isActive ? activeColor.opacity(0.32) : Color.primary.opacity(0.06), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(isActive ? activeColor.opacity(0.3) : Color.primary.opacity(0.06), lineWidth: 0.75)
             )
         }
         .buttonStyle(.plain)

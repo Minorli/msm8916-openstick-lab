@@ -182,7 +182,7 @@ func (c *Controller) SwitchUSBProtocol(ctx context.Context, mode string) error {
 	case "RNDIS":
 		funcDir, devClass, devSubClass, devProto, pid = "rndis.rndis.1", "0x00", "0x00", "0x00", "0xd001"
 	case "仅 ADB 调试":
-		funcDir, devClass, devSubClass, devProto, pid = "", "0x00", "0x00", "0x00", "0xd001"
+		funcDir, devClass, devSubClass, devProto, pid = "", "0x00", "0x00", "0x00", "0x4ee7"
 	default:
 		return fmt.Errorf("不支持的 USB 协议: %s", mode)
 	}
@@ -218,6 +218,11 @@ func (c *Controller) SwitchUSBProtocol(ctx context.Context, mode string) error {
 echo "%s" > "$G/functions/%s/dev_addr" || true
 echo "%s" > "$G/functions/%s/host_addr" || true
 ln -s "$G/functions/%s" "$G/configs/c1.1/%s"`, funcDir, devMAC, funcDir, hostMAC, funcDir, funcDir, funcDir)
+	}
+
+	upUSB := "# no usb0 in ADB-only mode"
+	if funcDir != "" {
+		upUSB = "sleep 1.5\nnmcli -c no con up usb || true"
 	}
 
 	script := fmt.Sprintf(`#!/bin/sh
@@ -260,9 +265,8 @@ if ! echo "$UDC" > "$G/UDC"; then
     umount /dev/usb-ffs/adb || true
     /usr/sbin/linux-usb-gadget setup || true
 fi
-sleep 1.5
-nmcli -c no con up usb || true
-`, osDescUse, devClass, devSubClass, devProto, pid, createNet)
+%s
+`, osDescUse, devClass, devSubClass, devProto, pid, createNet, upUSB)
 
 	if err := os.WriteFile("/tmp/mysticks_usb_switch.sh", []byte(script), 0o755); err != nil {
 		return err
@@ -273,11 +277,14 @@ nmcli -c no con up usb || true
 }
 
 func (c *Controller) SetAPN(ctx context.Context, apn string) error {
-	if strings.TrimSpace(apn) == "" {
-		return fmt.Errorf("APN 不能为空")
+	trimmed := strings.TrimSpace(apn)
+	if strings.EqualFold(trimmed, "auto") || trimmed == "自动" {
+		trimmed = ""
 	}
-	_, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "modify", "modem", "gsm.apn", strings.TrimSpace(apn))
-	return err
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "modify", "modem", "gsm.apn", trimmed); err != nil {
+		return fmt.Errorf("设置 APN 失败: %s", strings.TrimSpace(out))
+	}
+	return nil
 }
 
 func (c *Controller) SetAirplane(ctx context.Context, enabled bool) error {
@@ -307,7 +314,9 @@ func (c *Controller) SetRadioPolicy(ctx context.Context, allowedMode string, ban
 		var cleaned []string
 		for _, b := range bands {
 			b = strings.TrimSpace(strings.ToLower(b))
-			if strings.HasPrefix(b, "b") && len(b) >= 2 {
+			if b == "all" {
+				b = "any"
+			} else if strings.HasPrefix(b, "b") && len(b) >= 2 {
 				b = "eutran-" + strings.TrimPrefix(b, "b")
 			}
 			if b != "" {
@@ -323,7 +332,33 @@ func (c *Controller) SetRadioPolicy(ctx context.Context, allowedMode string, ban
 	return nil
 }
 
-// SetLEDsMuted turns off all onboard status LEDs for distraction-free night use, or restores them.
+// defaultLEDTrigger resolves the hardware's factory devicetree trigger (so unmuting restores natural blinking).
+func defaultLEDTrigger(name string) string {
+	dtMap := map[string]string{
+		"blue:wan":   "/sys/firmware/devicetree/base/leds/led-b/linux,default-trigger",
+		"green:wlan": "/sys/firmware/devicetree/base/leds/led-g/linux,default-trigger",
+		"red:power":  "/sys/firmware/devicetree/base/leds/led-r/linux,default-trigger",
+	}
+	fallback := map[string]string{
+		"blue:wan":   "phy0tx",
+		"green:wlan": "heartbeat",
+		"red:power":  "mmc0",
+	}
+	if p, ok := dtMap[name]; ok {
+		if raw, err := os.ReadFile(p); err == nil {
+			trig := strings.TrimSpace(strings.ReplaceAll(string(raw), "\x00", ""))
+			if trig != "" {
+				return trig
+			}
+		}
+	}
+	if fb, ok := fallback[name]; ok {
+		return fb
+	}
+	return "heartbeat"
+}
+
+// SetLEDsMuted turns off all onboard status LEDs for distraction-free night use, or restores factory triggers.
 func (c *Controller) SetLEDsMuted(muted bool) error {
 	leds := []string{"blue:wan", "green:wlan", "red:power"}
 	for _, name := range leds {
@@ -335,8 +370,7 @@ func (c *Controller) SetLEDsMuted(muted bool) error {
 			_ = os.WriteFile(base+"/trigger", []byte("none\n"), 0o644)
 			_ = os.WriteFile(base+"/brightness", []byte("0\n"), 0o644)
 		} else {
-			_ = os.WriteFile(base+"/trigger", []byte("default-on\n"), 0o644)
-			_ = os.WriteFile(base+"/brightness", []byte("1\n"), 0o644)
+			_ = os.WriteFile(base+"/trigger", []byte(defaultLEDTrigger(name)+"\n"), 0o644)
 		}
 	}
 	return nil
@@ -351,6 +385,70 @@ func (c *Controller) SoftResetModem(ctx context.Context) error {
 	time.Sleep(2500 * time.Millisecond)
 	if out, err := c.Runner.Run(ctx, "systemctl", "restart", "ModemManager"); err != nil {
 		return fmt.Errorf("重启 ModemManager 失败: %s", strings.TrimSpace(out))
+	}
+	return nil
+}
+
+func (c *Controller) ensureUSBUp(ctx context.Context) {
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE", "dev", "status"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			if line == "usb0:connected" {
+				return
+			}
+		}
+	}
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "usb")
+}
+
+// SetWorkMode cleanly switches between "usb_direct" (USB NCM only, Wi-Fi off),
+// "wifi_hotspot" (Wi-Fi AP on, usb0 network down — keeps ADB alive without USB re-enumeration!),
+// and "hybrid" (USB NCM + Wi-Fi AP both active).
+func (c *Controller) SetWorkMode(ctx context.Context, mode string) error {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "usb_direct":
+		if err := c.SetHotspotEnabled(ctx, false); err != nil {
+			return err
+		}
+		c.ensureUSBUp(ctx)
+		return nil
+	case "wifi_hotspot":
+		if err := c.SetHotspotEnabled(ctx, true); err != nil {
+			return err
+		}
+		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "usb")
+		_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "down")
+		return nil
+	case "hybrid":
+		if err := c.SetHotspotEnabled(ctx, true); err != nil {
+			return err
+		}
+		c.ensureUSBUp(ctx)
+		return nil
+	default:
+		return fmt.Errorf("不支持的工作模式: %s", mode)
+	}
+}
+
+// SetCellularData connects or disconnects the cellular data bearer without disabling SMS/voice radio.
+func (c *Controller) SetCellularData(ctx context.Context, enabled bool) error {
+	if enabled {
+		if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem"); err != nil {
+			return fmt.Errorf("开启蜂窝数据失败: %s", strings.TrimSpace(out))
+		}
+		return nil
+	}
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "modem")
+	return nil
+}
+
+// SetDataRoaming toggles NetworkManager gsm.home-only to allow or block cellular data roaming.
+func (c *Controller) SetDataRoaming(ctx context.Context, allowRoaming bool) error {
+	homeOnly := "yes"
+	if allowRoaming {
+		homeOnly = "no"
+	}
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "modify", "modem", "gsm.home-only", homeOnly); err != nil {
+		return fmt.Errorf("修改漫游设置失败: %s", strings.TrimSpace(out))
 	}
 	return nil
 }
