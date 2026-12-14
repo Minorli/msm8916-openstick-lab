@@ -1,33 +1,48 @@
 # MSM8916 OpenStick Lab
 
-两只已刷 OpenStick 的高通骁龙 410 随身 Wi-Fi 实验记录。先辨认 1917 和 1679 的硬件与现有固件，再验证出差备用上网、Homelab 备用 WAN 和蜂窝网络监测。
+两只已刷 OpenStick 的骁龙 410 随身 Wi-Fi，实物标签为 **1917** 和 **1679**。目标是让 Mac 通过 USB 上网、管理短信和通话，出差时能随身用，回家后能接入 Homelab。
 
-## 设备与实测
+**2026-12-14 实测** · 两只均可从 Mac 通过 USB ADB 管理。当前 RNDIS 配置在这台 Mac 上没有生成网卡。两只都报告 `sim-missing`，LTE、短信收发和普通电话仍待插卡测试。1917 已能查询短信路由和呼叫状态，双向通话还缺可用的音频通路。
 
-| 实物标签 | 固件状态 | 实物板号 / 设备树 | 运行状态 |
-| --- | --- | --- | --- |
-| 1917 | 已刷 OpenStick，版本待查 | 待逐只核对 | 待验证 |
-| 1679 | 已刷 OpenStick，版本待查 | 待逐只核对 | 待验证 |
+[Mac 接入、短信与电话实验指南](macos.md) 收录大疆一代模块的 Mac 客户端、同类 MSM8916 项目、源码入口、实测差异和复测命令。
 
-**2026-12-14，macOS 26.7.3（x86_64）。** 主机 USB 树枚举到一只 `HandsomeMod Device`，VID:PID 为 `18d1:d001`，接口为 RNDIS 通信控制、RNDIS 数据和 ADB。系统当时未为其创建可用的 USB 网卡。USB 序列号与两个标签均未匹配，实物归属待确认。这组 USB 描述反映当前固件的 USB gadget 配置，不能用来判断 PCB 版本、LTE 频段或镜像兼容性。
+## 两只棒子的实测记录
 
-### 逐只识别
+| 项目 | 1917 | 1679 |
+| --- | --- | --- |
+| SoC / CPU | MSM8916，4 核，最高 1 GHz | MSM8916，4 核，最高 1 GHz |
+| RAM / eMMC | 512 MiB / V10008，7.05 GiB | 512 MiB / V10008，7.05 GiB |
+| 系统 | Debian 12 arm64，Linux 6.4.0-rc4 | Debian 12 arm64，Linux 6.4.0-rc4 |
+| USB | RNDIS + ADB，ADB 可用 | RNDIS + ADB，ADB 可用 |
+| 无线 | 2.4 GHz AP 已启动，hci0 可见 | 2.4 GHz AP 已启动，hci0 可见 |
+| ModemManager | `failed / sim-missing`，上报 LTE B1/B3/B5 | `failed / sim-missing`，上报 LTE B1/B3/B5 |
+| 基带版本 | `UFI103_CT 20220801` | 待补采 |
+| 短信 / 通话 | QMI WMS 1.10、VOICE 2.1，当前仅紧急呼叫，ALSA 无声卡 | 待补采 |
+| PCB 丝印与版本 | 待核对 | 待核对 |
 
-1. 每次只接一只。记录外壳标签和 PCB 正反面丝印，优先记录板族、REV、内存与闪存料号。照片先遮盖二维码、IMEI 和完整序列号。
-2. 在 macOS 上用 `ioreg -p IOUSB -w0` 看设备是否枚举，用 `ifconfig -l` 对比插拔前后的网卡列表。ADB 用 [Google Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。如果只有 RNDIS 而 macOS 没有网卡，可先走 ADB，或换到 Linux 主机检查 USB 网卡。ECM/NCM 是后续的兼容性实验，需要先确认实际固件支持并保留管理通道。
-3. 运行下面的采集命令。脚本读取当前镜像、内核、设备树、内核报告的内存和块设备容量，以及网络接口名称。设备树反映已刷镜像选择的硬件描述，和实物丝印相互印证后再定板；内核可用内存也可能小于标称容量。
+两只的 `soc_id` 都是 206，revision 1.0，CPU part 为 `0xd03`。设备树的内存区为 512 MiB，内核报告 `MemTotal: 381596 kB`。eMMC 精确容量为 7,566,524,416 字节，根分区约 6.7 GiB，采集时可用约 5.5 GiB。
+
+两只的内核版本都是 `6.4.0-rc4-jsbsbxjxh66-compile+`。设备树的 `compatible` 为 `jsbsbxjxh66,ufix0x` 和 `qcom,msm8916`，`model` 把 UFI-001C、001B、003、103X、W001 列在一起。Mac 看到的是 `HandsomeMod Device`（`18d1:d001`），ADB 中的 `Nexus_4 / mako` 来自调试服务。实物标签由逐只插拔确认。
+
+**1917 的固件线索。** 机内 `/usr/local/sbin/` 的 `ufi103s-modem-test`、`ufi103s-modemmanager`、`ufi103s-usb-ssh-init` 逐文件 SHA-256 与 [ufi103s-debian 的三个脚本](https://github.com/maomomo-eth/ufi103s-debian/tree/5c65495b33ddad41328d9135d98b3f0b4541654e/assets/usb-ssh) 一致。该项目记录的 V02/V03 样机 eMMC 为 3,909,091,328 字节。本机可以参考其管理脚本和短信记录，选镜像还需要核对 PCB 丝印、原机分区表和设备树。[上游板型与容量](https://github.com/maomomo-eth/ufi103s-debian#2-硬件兼容性与限制)
+
+**网络条件。** 两只都使用 wcn36xx，采集时开着 2.4 GHz 热点，信道 4，WPA-PSK，NetworkManager 报告 5 GHz 不可用。`usb0` 和 `wlan0` 的 IPv4 方式为 `shared`，IPv4 转发已开。内核编入 ECM、NCM 和 RNDIS，提供 WireGuard 和 TUN 模块。实际驻网频段、外网可达性和持续负载表现要逐机测试。
+
+## 在 Mac 上复测
+
+在终端安装或解压 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)，确保 `adb` 在 PATH 内。一次接一只，等 Debian 和 ModemManager 启动后执行对应命令。标签仅用于标记结果。
 
 ```sh
 adb devices -l
 sh identify.sh 1917
-# 拔下 1917，只接 1679 后再运行
+
+# 安全关机后换接 1679
 sh identify.sh 1679
 ```
 
-如果有多个可选 ADB 目标，使用 `sh identify.sh 1917 USB序列号` 指定当前这只。出现 `unauthorized` 就在设备侧确认已有的调试授权方式。Linux 主机也可通过 `lsusb`、`ip -br link` 和内核日志对照。两个标签只是本项目的设备名，不能用来挑固件。
+如果连接了多个 ADB 目标且序列号各不相同，可用 `sh identify.sh 1917 USB序列号` 指定目标。脚本兼容本机旧版 adbd，查询硬件、USB 功能、网络、基带、短信与语音接口。以 `Probe complete` 收尾表示脚本运行到了末尾。刚上电时如果看到 `No modem listed`，等基带启动后再查一次。脚本从 ModemManager 输出中只选取所需状态字段。
 
-4. 确认现有连接模式后再测 LTE。若系统有 ModemManager，用 `mmcli -L` 查是否能看到 modem，再查看具体 modem 的注册和信号状态。板载 Qualcomm modem 也可能走 QRTR/QMI，由当前镜像的服务管理，或者由棒子自己拨号并向主机提供 USB Ethernet。主机看到 RNDIS 并不意味着还要在主机上重复拨号。
-5. 分机记录 PCB、设备树 `compatible`、内核、可用内存、闪存容量、USB 网卡模式、Wi-Fi AP 是否可用、SIM 注册、是否能传输数据、冷启动和掉线恢复。频段以该板的可核对资料或实测注册结果为准。换内核/镜像前，再确认分区布局、备份方式和对应板型的恢复入口。
+macOS 26.7.3（Intel）上可用 `ioreg -p IOUSB -w0` 检查枚举，再用 `networksetup -listallhardwareports` 和 `ifconfig -l` 对照插拔前后的网卡。1917 上已验证 ADB 能直连棒内的临时本地服务，可在 USB 网卡调通之前开发管理端。
 
 ## 出差
 
@@ -52,13 +67,15 @@ sh identify.sh 1679
 
 第一版先把 LTE 当备线，路由器负责路由，Homelab 主机负责监控与 VPN。单独测试棒子自己跑服务的内存、存储和温升，再决定是否常驻。
 
+可直接对照 [OpenStick-Dashboard](https://github.com/ptrinh/OpenStick-Dashboard) 的 Tailscale 管理、蜂窝状态和网络探测，用 [dongie-rs](https://github.com/derpyspike/dongie-rs) 研究信号历史、流量和掉线恢复。后者默认把短信读入内存后从模块或 SIM 删除，见 [短信处理逻辑](https://github.com/derpyspike/dongie-rs/blob/main/src/sms.rs)。
+
 ## 上游和可探索的项目
 
-OpenStick-Builder 的 README 列出几个板型的设备树选项，包括 `yiming-uz801v3`、`thwc-ufi001c`、`thwc-uf896`、`jz01-45-v33` 和 `fy-mf800`。这些名称可用来对照实机输出。1917 和 1679 暂无可靠的公开板型映射。
+OpenStick-Builder 的 README 列出几个板型的设备树选项，包括 `yiming-uz801v3`、`thwc-ufi001c`、`thwc-uf896`、`jz01-45-v33` 和 `fy-mf800`。这些名称可用来对照实机输出。实物板号确认前，优先沿用各自已经启动成功的内核与设备树。
 
 | 项目或资料 | 可以验证什么 |
 | --- | --- |
-| [OpenStick 上游](https://github.com/OpenStick/OpenStick) · [OpenStick-Builder](https://github.com/kinsamanka/OpenStick-Builder) | 查 MSM8916 移植历史与构建流程。Builder 分设 Debian 和 Alpine 分支，现用镜像版本由实机识别 |
+| [OpenStick 上游](https://github.com/OpenStick/OpenStick) · [OpenStick-Builder](https://github.com/kinsamanka/OpenStick-Builder) | 查 MSM8916 移植历史与构建流程。Builder 分设 Debian 和 Alpine 分支，两只实机当前运行 Debian 12 |
 | [HandsomeMod](https://github.com/HandsomeMod/HandsomeMod) · [msm8916-openwrt](https://github.com/hkfuertes/msm8916-openwrt) | 比较 OpenWrt 衍生方案、自带路由和 LuCI 的可能性，先核对构建目标与板型 |
 | [kstick-router](https://github.com/caseypaite/kstick-router) | 在 OpenStick Debian 上探索路由管理界面、WAN 切换和 SMS 网关。上游面向 MSM8916 棒子和 MF800 便携路由器 |
 | [UFI103S Debian 实机记录](https://github.com/maomomo-eth/ufi103s-debian) · [HMUF02-V05 板级资料](https://github.com/gargomoma/OpenStick_HMUF02-V05) | 单板移植参考，包括 MPSS 诊断和设备树变体。需要确认 PCB 版本才可参考相应镜像 |
