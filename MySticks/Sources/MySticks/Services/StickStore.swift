@@ -203,14 +203,18 @@ final class StickStore {
         sticks[idx].hasSoundCard = snap.hasSoundCard
         sticks[idx].voiceEmergencyOnly = snap.voiceEmergencyOnly
 
-        // Evaluate embedded stickd Agent sync status (SHA-256 handshake keyed per board eMMC ID)
+        // Evaluate embedded stickd Agent sync status (Triple-Verify: bundle_sha256 + on-disk binary + live running /healthz)
         if let bundled = bundledPayload?.manifest {
-            let syncKey = "\(snap.boardID)-\(bundled.sha256)"
+            let syncKey = "\(snap.boardID)-\(bundled.effectiveBundleSHA)"
+            let bundleMatches = (snap.installedAgentManifest?.effectiveBundleSHA == bundled.effectiveBundleSHA)
+            let diskMatches = (snap.agentDiskBinarySHA == bundled.sha256)
+            let runningMatches = (snap.agentRunningHealthSHA == bundled.sha256)
+
             if let installed = snap.installedAgentManifest, snap.agentServiceActive {
-                sticks[idx].installedAgentSHA = installed.sha256
+                sticks[idx].installedAgentSHA = snap.agentRunningHealthSHA.isEmpty ? installed.sha256 : snap.agentRunningHealthSHA
                 sticks[idx].agentCapabilities = installed.capabilities
-                if installed.sha256 == bundled.sha256 {
-                    sticks[idx].agentSyncState = .upToDate(version: installed.agentVersion, shaPrefix: String(installed.sha256.prefix(8)))
+                if bundleMatches && diskMatches && runningMatches {
+                    sticks[idx].agentSyncState = .upToDate(version: installed.agentVersion, shaPrefix: String(bundled.effectiveBundleSHA.prefix(8)))
                     Task { [weak self] in
                         await self?.bridge.ensureAgentForward(serial: snap.serial)
                     }

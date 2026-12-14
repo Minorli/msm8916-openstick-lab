@@ -52,6 +52,8 @@ struct LiveStickSnapshot: Sendable {
     let socks5Running: Bool
     let installedAgentManifest: AgentManifest?
     let agentServiceActive: Bool
+    let agentDiskBinarySHA: String
+    let agentRunningHealthSHA: String
 }
 
 struct LiveSMSItem: Sendable, Hashable {
@@ -241,6 +243,10 @@ echo "@@AGENTMANIFEST@@"
 cat /opt/mysticks/manifest.json 2>/dev/null || true
 echo "@@AGENTACTIVE@@"
 systemctl is-active mysticks-agent.service 2>/dev/null || echo inactive
+echo "@@AGENTDISKSHA@@"
+sha256sum /opt/mysticks/bin/stickd 2>/dev/null | awk '{print $1}' || true
+echo "@@AGENTHEALTHSHA@@"
+python3 -c "import urllib.request,json; print(json.loads(urllib.request.urlopen('http://127.0.0.1:17917/healthz',timeout=1).read()).get('sha256',''))" 2>/dev/null || true
 echo "@@END@@"
 """#
         let raw = try runADB(serial: serial, shellCommand: script, timeout: 8)
@@ -411,6 +417,8 @@ echo "@@END@@"
         let hasSoundCard = !asoundText.isEmpty && !asoundText.contains("no soundcards")
         let socksRunning = (firstLine(sections["SOCKS"]) ?? "") == "running"
         let agentServiceActive = (firstLine(sections["AGENTACTIVE"]) ?? "") == "active"
+        let agentDiskBinarySHA = firstLine(sections["AGENTDISKSHA"]) ?? ""
+        let agentRunningHealthSHA = firstLine(sections["AGENTHEALTHSHA"]) ?? ""
         var installedManifest: AgentManifest? = nil
         if let rawManifest = sections["AGENTMANIFEST"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawManifest.isEmpty,
@@ -468,7 +476,9 @@ echo "@@END@@"
             activeCalls: [],
             socks5Running: socksRunning,
             installedAgentManifest: installedManifest,
-            agentServiceActive: agentServiceActive
+            agentServiceActive: agentServiceActive,
+            agentDiskBinarySHA: agentDiskBinarySHA,
+            agentRunningHealthSHA: agentRunningHealthSHA
         )
     }
 

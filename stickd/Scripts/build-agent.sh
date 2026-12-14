@@ -34,12 +34,17 @@ BUILT_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 cp "$STICKD_DIR/deploy/install-update.sh" "$OUT_DIR/install-update.sh"
 chmod +x "$OUT_DIR/install-update.sh"
 
+# Combined bundle fingerprint covers BOTH the arm64 binary AND the installer/systemd unit script,
+# so changing unit flags or helper scripts without touching Go code still forces an atomic upgrade.
+BUNDLE_SHA=$(cat "$OUT_DIR/stickd-linux-arm64" "$OUT_DIR/install-update.sh" | shasum -a 256 | awk '{print $1}')
+
 cat > "$OUT_DIR/manifest.json" <<EOF
 {
   "agent_version": "$VERSION",
   "protocol_version": 1,
   "arch": "linux/arm64",
   "sha256": "$SHA",
+  "bundle_sha256": "$BUNDLE_SHA",
   "capabilities": [
     "telemetry.v1",
     "wifi.ap",

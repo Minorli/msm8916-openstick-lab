@@ -5,14 +5,21 @@ struct AgentManifest: Codable, Hashable, Sendable {
     let protocolVersion: Int
     let arch: String
     let sha256: String
+    let bundleSHA256: String?
     let capabilities: [String]
     let builtAt: String
+
+    var effectiveBundleSHA: String {
+        if let b = bundleSHA256, !b.isEmpty { return b }
+        return sha256
+    }
 
     enum CodingKeys: String, CodingKey {
         case agentVersion = "agent_version"
         case protocolVersion = "protocol_version"
         case arch
         case sha256
+        case bundleSHA256 = "bundle_sha256"
         case capabilities
         case builtAt = "built_at"
     }

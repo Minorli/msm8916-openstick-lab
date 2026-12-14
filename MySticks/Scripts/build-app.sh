@@ -48,6 +48,7 @@ chmod +x "$MACOS_DIR/MySticks"
 
 # Generate native macOS .icns icon and 1024px preview directly
 swift -module-cache-path /tmp/mysticks-clang-cache "$SCRIPT_DIR/generate-icon.swift" "$RESOURCES_DIR/AppIcon.icns" "$PROJECT_DIR/Resources/AppIcon-1024.png"
+cp -f "$PROJECT_DIR/Resources/AppIcon-1024.png" "$RESOURCES_DIR/AppIcon.png"
 
 # Embed arm64 stickd agent payload into app bundle Resources/agent/
 if [ -d "$PROJECT_DIR/Resources/agent" ]; then
@@ -70,7 +71,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key>
     <string>MySticks</string>
     <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
+    <string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key>
     <string>com.opensticklab.MySticks</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -92,7 +93,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 </dict>
 PLIST
 
-# Ad-hoc sign so macOS Gatekeeper/AppKit treats it cleanly as a local bundle
+# Ad-hoc sign and refresh LaunchServices icon cache so Dock/Finder display AppIcon immediately
 codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+touch "$APP_DIR"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" >/dev/null 2>&1 || true
 
 echo "Built bundle: $APP_DIR"

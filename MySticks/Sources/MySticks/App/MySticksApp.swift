@@ -35,6 +35,13 @@ struct MySticksApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        if let pngURL = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+           let img = NSImage(contentsOf: pngURL) {
+            NSApp.applicationIconImage = img
+        } else if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+                  let img = NSImage(contentsOf: icnsURL) {
+            NSApp.applicationIconImage = img
+        }
         NSApp.activate(ignoringOtherApps: true)
     }
 
