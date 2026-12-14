@@ -2,9 +2,10 @@
 
 两只已刷 OpenStick 的骁龙 410 随身 Wi-Fi，实物标签为 **1917** 和 **1679**。目标是让 Mac 通过 USB 上网、管理短信和通话，出差时能随身用，回家后能接入 Homelab。
 
-**2026-12-14 实测** · 两只均可从 Mac 通过 USB ADB 管理。当前 RNDIS 配置在这台 Mac 上没有生成网卡。两只都报告 `sim-missing`，LTE、短信收发和普通电话仍待插卡测试。1917 已能查询短信路由和呼叫状态，双向通话还缺可用的音频通路。
+**2026-12-14 实测** · 两只均可从 Mac 通过 USB ADB 管理。默认 RNDIS 在这台 Mac 上不生成网卡；1917 已实测免插拔软切 `CDC NCM + ADB`，macOS 原生免驱识别为 USB 网卡（RTT ~1.5 ms）并可由棒内 DHCP Option 121 自动下发回家分流路由而不抢占 Mac Wi-Fi。1917 主板实测内置一颗中国电信 MFF2 物联网贴片 USIM（非可写 eUICC），可通过板载 GPIO 在外置卡槽与贴片卡间软切。LTE 拨号、短信收发和普通电话仍待插卡测试；1917 已能查询短信路由和呼叫状态，双向通话还缺可用的音频通路。
 
-[Mac 接入、短信与电话实验指南](macos.md) 收录大疆一代模块的 Mac 客户端、同类 MSM8916 项目、源码入口、实测差异和复测命令。
+- [Mac 接入、短信与电话实验指南](macos.md)：大疆一代模块的 Mac 客户端、同类 MSM8916 项目、源码入口、实测差异和复测命令。
+- [MySticks](MySticks/README.md) · [stickd](stickd/README.md)：原生 macOS 控制中心（独立窗口 + 菜单栏）与棒内 Go 常驻 Agent（支持 SHA-256 握手、原子升级与自动回滚）。
 
 ## 两只棒子的实测记录
 
@@ -18,6 +19,7 @@
 | ModemManager | `failed / sim-missing`，上报 LTE B1/B3/B5 | `failed / sim-missing`，上报 LTE B1/B3/B5 |
 | 基带版本 | `UFI103_CT 20220801` | 待补采 |
 | 短信 / 通话 | QMI WMS 1.10、VOICE 2.1，当前仅紧急呼叫，ALSA 无声卡 | 待补采 |
+| SIM / eSIM | 外置卡槽 + 板载中国电信 MFF2 贴片卡（GPIO `sim:en/sel/en2/sel2` 可软切；QMI UIM 1.36，板载非可写 eUICC） | 待补采 |
 | PCB 丝印与版本 | 待核对 | 待核对 |
 
 两只的 `soc_id` 都是 206，revision 1.0，CPU part 为 `0xd03`。设备树的内存区为 512 MiB，内核报告 `MemTotal: 381596 kB`。eMMC 精确容量为 7,566,524,416 字节，根分区约 6.7 GiB，采集时可用约 5.5 GiB。

@@ -1,0 +1,318 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/minorli/msm8916-openstick-lab/stickd/internal/socks5"
+)
+
+type Controller struct {
+	Runner CommandRunner
+	Socks  *socks5.Server
+}
+
+func NewController(r CommandRunner, s *socks5.Server) *Controller {
+	if r == nil {
+		r = OSRunner{}
+	}
+	return &Controller{Runner: r, Socks: s}
+}
+
+func (c *Controller) SetHotspotEnabled(ctx context.Context, enabled bool) error {
+	if enabled {
+		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "dev", "disconnect", "wlan0")
+		_, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "WIFI")
+		return err
+	}
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "WIFI")
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "dev", "disconnect", "wlan0")
+	return nil
+}
+
+func (c *Controller) UpdateHotspot(ctx context.Context, ssid, password string, channel int) error {
+	if strings.TrimSpace(ssid) == "" {
+		return fmt.Errorf("SSID 不能为空")
+	}
+	args := []string{"-c", "no", "con", "modify", "WIFI", "802-11-wireless.ssid", ssid}
+	if channel >= 1 && channel <= 13 {
+		args = append(args, "802-11-wireless.channel", strconv.Itoa(channel))
+	}
+	if len(password) >= 8 {
+		args = append(args, "wifi-sec.psk", password)
+	}
+	if out, err := c.Runner.Run(ctx, "nmcli", args...); err != nil {
+		return fmt.Errorf("修改热点失败: %s", strings.TrimSpace(out))
+	}
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "WIFI"); err != nil {
+		return fmt.Errorf("重启热点失败: %s", strings.TrimSpace(out))
+	}
+	return nil
+}
+
+func (c *Controller) ScanWiFi(ctx context.Context) ([]ScannedWiFi, error) {
+	wasAP := false
+	if st, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION", "dev", "status"); err == nil {
+		for _, line := range nonEmptyLines(st) {
+			if line == "wlan0:connected:WIFI" {
+				wasAP = true
+			}
+		}
+	}
+	if wasAP {
+		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "WIFI")
+		time.Sleep(800 * time.Millisecond)
+		defer func() {
+			_, _ = c.Runner.Run(context.Background(), "nmcli", "-c", "no", "con", "up", "WIFI")
+		}()
+	}
+
+	raw, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "IN-USE,SIGNAL,CHAN,SECURITY,SSID", "dev", "wifi", "list", "--rescan", "yes")
+	if err != nil {
+		return nil, fmt.Errorf("Wi-Fi 扫描失败: %s", strings.TrimSpace(raw))
+	}
+
+	return ParseScannedWiFi(raw), nil
+}
+
+func ParseScannedWiFi(raw string) []ScannedWiFi {
+	var nets []ScannedWiFi
+	seen := map[string]bool{}
+	for _, line := range nonEmptyLines(raw) {
+		parts := SplitNMCLITerse(line, 5)
+		if len(parts) != 5 {
+			continue
+		}
+		sig, err1 := strconv.Atoi(strings.TrimSpace(parts[1]))
+		ch, err2 := strconv.Atoi(strings.TrimSpace(parts[2]))
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		ssid := strings.TrimSpace(parts[4])
+		if ssid == "" || ssid == "--" || seen[ssid] {
+			continue
+		}
+		seen[ssid] = true
+		sec := strings.TrimSpace(parts[3])
+		if sec == "" {
+			sec = "开放"
+		}
+		nets = append(nets, ScannedWiFi{
+			SSID:     ssid,
+			Signal:   sig,
+			Channel:  ch,
+			Security: sec,
+			InUse:    strings.TrimSpace(parts[0]) == "*",
+		})
+	}
+	sort.Slice(nets, func(i, j int) bool { return nets[i].Signal > nets[j].Signal })
+	return nets
+}
+
+func (c *Controller) ConnectWiFiSTA(ctx context.Context, ssid, password string) error {
+	if strings.TrimSpace(ssid) == "" {
+		return fmt.Errorf("SSID 不能为空")
+	}
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "WIFI")
+	args := []string{"-c", "no", "dev", "wifi", "connect", ssid, "ifname", "wlan0"}
+	if password != "" {
+		args = append(args, "password", password)
+	}
+	if out, err := c.Runner.Run(ctx, "nmcli", args...); err != nil {
+		return fmt.Errorf("连接 Wi-Fi 失败: %s", strings.TrimSpace(out))
+	}
+	return nil
+}
+
+func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode string) error {
+	content := BuildOption121Config(subnets, mode)
+	if content == "" {
+		_ = os.Remove(Option121ConfPath)
+	} else {
+		if err := os.MkdirAll(filepath.Dir(Option121ConfPath), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(Option121ConfPath, []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "usb")
+	_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "down")
+	time.Sleep(800 * time.Millisecond)
+	_, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "usb")
+	return err
+}
+
+func (c *Controller) SwitchSIMSlot(ctx context.Context, slot int) error {
+	sel := "1"
+	sel2 := "0"
+	if slot == 2 {
+		sel = "0"
+		sel2 = "1"
+	}
+	if _, err := os.Stat("/sys/class/leds/sim:sel/brightness"); err != nil {
+		return fmt.Errorf("当前板型未暴露 sim:sel GPIO")
+	}
+	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-sim-power-off=1")
+	_ = os.WriteFile("/sys/class/leds/sim:en/brightness", []byte("0\n"), 0o644)
+	_ = os.WriteFile("/sys/class/leds/sim:sel/brightness", []byte(sel+"\n"), 0o644)
+	_ = os.WriteFile("/sys/class/leds/sim:en2/brightness", []byte("0\n"), 0o644)
+	_ = os.WriteFile("/sys/class/leds/sim:sel2/brightness", []byte(sel2+"\n"), 0o644)
+	time.Sleep(300 * time.Millisecond)
+	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-sim-power-on=1")
+	time.Sleep(1200 * time.Millisecond)
+	_, _ = c.Runner.Run(ctx, "systemctl", "restart", "ModemManager")
+	return nil
+}
+
+func (c *Controller) SwitchUSBProtocol(ctx context.Context, mode string) error {
+	var funcDir, devClass, devSubClass, devProto, pid string
+	switch mode {
+	case "CDC NCM":
+		funcDir, devClass, devSubClass, devProto, pid = "ncm.usb0", "0xef", "0x02", "0x01", "0xd002"
+	case "CDC ECM":
+		funcDir, devClass, devSubClass, devProto, pid = "ecm.usb0", "0xef", "0x02", "0x01", "0xd003"
+	case "RNDIS":
+		funcDir, devClass, devSubClass, devProto, pid = "rndis.rndis.1", "0x00", "0x00", "0x00", "0xd001"
+	case "仅 ADB 调试":
+		funcDir, devClass, devSubClass, devProto, pid = "", "0x00", "0x00", "0x00", "0xd001"
+	default:
+		return fmt.Errorf("不支持的 USB 协议: %s", mode)
+	}
+
+	// Ensure safe split-mode Option 121 exists before NCM/ECM comes up so Mac Wi-Fi is never stolen.
+	if mode == "CDC NCM" || mode == "CDC ECM" {
+		if _, err := os.Stat(Option121ConfPath); os.IsNotExist(err) {
+			_ = os.MkdirAll(filepath.Dir(Option121ConfPath), 0o755)
+			_ = os.WriteFile(Option121ConfPath, []byte(BuildOption121Config(nil, "split")), 0o644)
+		}
+	}
+
+	createNet := "# ADB only"
+	if funcDir != "" {
+		createNet = fmt.Sprintf(`mkdir -p "$G/functions/%s"
+echo "02:19:17:00:00:01" > "$G/functions/%s/dev_addr" || true
+echo "02:19:17:00:00:02" > "$G/functions/%s/host_addr" || true
+ln -s "$G/functions/%s" "$G/configs/c1.1/%s"`, funcDir, funcDir, funcDir, funcDir, funcDir)
+	}
+
+	script := fmt.Sprintf(`#!/bin/sh
+set -u
+exec >/tmp/mysticks_usb_switch.log 2>&1
+G=/sys/kernel/config/usb_gadget/g1
+UDC=$(ls /sys/class/udc | head -n 1)
+sleep 0.5
+echo "" > "$G/UDC" || true
+pkill -x adbd || true
+sleep 0.5
+for l in "$G/configs/c1.1"/*; do
+    [ -L "$l" ] || continue
+    target=$(basename "$(readlink "$l")")
+    case "$target" in
+        ffs.*) ;;
+        *) rm -f "$l" ;;
+    esac
+done
+for d in "$G/functions"/rndis.* "$G/functions"/ecm.* "$G/functions"/ncm.*; do
+    [ -d "$d" ] && rmdir "$d" || true
+done
+echo %s > "$G/bDeviceClass" || true
+echo %s > "$G/bDeviceSubClass" || true
+echo %s > "$G/bDeviceProtocol" || true
+echo %s > "$G/idProduct" || true
+%s
+umount /dev/usb-ffs/adb || true
+mkdir -p /dev/usb-ffs/adb
+mount -t functionfs adb /dev/usb-ffs/adb
+adbd -D &
+i=0
+while [ ! -e /dev/usb-ffs/adb/ep1 ] && [ "$i" -lt 30 ]; do
+    sleep 0.2
+    i=$((i + 1))
+done
+if ! echo "$UDC" > "$G/UDC"; then
+    pkill -x adbd || true
+    umount /dev/usb-ffs/adb || true
+    /usr/sbin/linux-usb-gadget setup || true
+fi
+sleep 1.5
+nmcli -c no con up usb || true
+`, devClass, devSubClass, devProto, pid, createNet)
+
+	if err := os.WriteFile("/tmp/mysticks_usb_switch.sh", []byte(script), 0o755); err != nil {
+		return err
+	}
+	_, err := c.Runner.Run(ctx, "systemd-run", "-p", "KillMode=none", "--unit=mysticks-usb-switch", "--collect", "/tmp/mysticks_usb_switch.sh")
+	return err
+}
+
+func (c *Controller) SetAPN(ctx context.Context, apn string) error {
+	if strings.TrimSpace(apn) == "" {
+		return fmt.Errorf("APN 不能为空")
+	}
+	_, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "modify", "modem", "gsm.apn", strings.TrimSpace(apn))
+	return err
+}
+
+func (c *Controller) SetAirplane(ctx context.Context, enabled bool) error {
+	if enabled {
+		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wwan", "off")
+		_, _ = c.Runner.Run(ctx, "mmcli", "-m", "any", "--disable")
+		return nil
+	}
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wwan", "on")
+	_, _ = c.Runner.Run(ctx, "mmcli", "-m", "any", "--enable")
+	return nil
+}
+
+func (c *Controller) SendSMS(ctx context.Context, number, text string) error {
+	cleanNum := strings.ReplaceAll(number, "'", "")
+	cleanText := strings.ReplaceAll(text, "'", "")
+	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", fmt.Sprintf("--messaging-create-sms=text='%s',number='%s'", cleanText, cleanNum))
+	if err != nil {
+		return fmt.Errorf("创建短信失败: %s", strings.TrimSpace(out))
+	}
+	m := smsIDRegex.FindStringSubmatch(out)
+	if len(m) < 2 {
+		return fmt.Errorf("无法解析短信 ID: %s", strings.TrimSpace(out))
+	}
+	if out2, err := c.Runner.Run(ctx, "mmcli", "-s", m[1], "--send"); err != nil {
+		return fmt.Errorf("发送短信失败: %s", strings.TrimSpace(out2))
+	}
+	return nil
+}
+
+func (c *Controller) SetSOCKS5(enabled bool) error {
+	if c.Socks == nil {
+		return fmt.Errorf("SOCKS5 服务未初始化")
+	}
+	if enabled {
+		return c.Socks.Start()
+	}
+	return c.Socks.Stop()
+}
+
+func (c *Controller) RunDiagnostic(ctx context.Context, preset string) (string, error) {
+	switch preset {
+	case "gadget":
+		return c.Runner.Run(ctx, "sh", "-c", "ls -la /sys/kernel/config/usb_gadget/g1/configs/c1.1/; echo '--- UDC ---'; cat /sys/kernel/config/usb_gadget/g1/UDC")
+	case "modem":
+		return c.Runner.Run(ctx, "sh", "-c", "LC_ALL=C.UTF-8 mmcli -m any -K | head -n 55")
+	case "qmi_services":
+		return c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--get-service-version-info")
+	case "qmi_routes":
+		return c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--wms-get-routes")
+	case "qmi_voice":
+		return c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--voice-get-config")
+	case "routes":
+		return c.Runner.Run(ctx, "sh", "-c", "ip -br addr; echo '--- Routes ---'; ip route; echo '--- Option 121 ---'; cat "+Option121ConfPath+" 2>/dev/null || echo '(未配置)'")
+	default:
+		return "", fmt.Errorf("未知诊断项: %s", preset)
+	}
+}

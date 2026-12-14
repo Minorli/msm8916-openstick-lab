@@ -1,0 +1,41 @@
+<p align="center">
+  <img src="Resources/AppIcon-1024.png" width="128" height="128" alt="MySticks App Icon" />
+</p>
+
+# MySticks
+
+面向 MSM8916 OpenStick 4G 随身棒（`1917` / `1679`）的纯原生 macOS 控制中心（SwiftUI + AppKit + Swift Charts），配套棒内轻量 Go Agent（[`stickd`](../stickd/README.md)）。
+
+## 设计理念
+
+- **棒子完全自治，Mac 零系统配置**：免驱网卡（CDC NCM + ADB）、回家分流路由（DHCP Option 121）、Wi-Fi AP/STA、SIM 软切与内建 SOCKS5 代理全部沉淀在棒子端，换任何一台新 Mac 无需修改系统设置、无需安装驱动、无需弹窗 `sudo`。
+- **原生双形态体验**：独立主窗口（`NavigationSplitView`）+ 菜单栏常驻控制中心（`MenuBarExtra`），关闭主窗口后自动驻留菜单栏。
+- **App 内嵌 Agent 自动同步**：编译时将 `linux/arm64` 版 `stickd` 与 `manifest.json`（含 `sha256` 和 `capabilities`）打入 `MySticks.app/Contents/Resources/agent/`；插上旧棒自动握手比对版本，支持一键原子升级、失败自动回滚与一键卸载。
+
+## 已实现与实机验证的功能
+
+| 模块 | 能力 | 1917 实机状态 |
+| :--- | :--- | :--- |
+| **概览与遥测** | 实时读取主机名、内核、基带、内存、存储、CPU 频率、USB/Wi-Fi/WWAN IP、吞吐曲线；支持「演示模式」在无卡时预览满格 LTE 界面 | ✅ 已验证 |
+| **USB 免驱上网** | 免插拔软切 `CDC NCM + ADB`（保留调试口 + 失败自动回退 + 自动写入防抢默认网关保护） | ✅ macOS 26.7.3 原生生成 `en2`（1.47 ms RTT） |
+| **回家分流（Option 121）** | 纯棒内双模式切换：`仅回家走 4G（不抢 Mac Wi-Fi）` ⇄ `全量走 4G（外网 + 回家）` | ✅ macOS `netstat -rn` 自动生效 |
+| **Wi-Fi 双模** | 2.4 GHz 热点 AP 开关/SSID/改密/客户端列表 ⇄ STA 客户端扫描周边 Wi-Fi 并连接（支持中文 SSID） | ✅ 已验证 |
+| **SIM 通路软切** | 基于板载 `sim:{en,sel,en2,sel2}` GPIO 在外置实体卡槽与板载贴片卡间切换 | ✅ 已验证 |
+| **本地 SOCKS5 分流** | 通过 `stickd` 内建 Go SOCKS5 + `adb forward` 暴露 `127.0.0.1:10808` | ✅ RFC 1928 握手通过 |
+| **短信与通话** | 仿原生「信息」气泡界面 + 验证码自动提取一键复制；拨号盘与语音能力提示 | ⏳ 待插 SIM 卡实测 |
+| **Agent 生命周期** | SHA-256 握手、一键原子部署/升级、插棒自动静默更新开关、故障回滚、干净卸载 | ✅ 含异常回滚实测通过 |
+
+## 构建与运行
+
+前置条件：macOS 15+、Swift Command Line Tools（已验证 macOS 26.7.3 + Swift 6.3.3）、Go 1.22+（用于交叉编译棒内 `stickd`）与 `adb`（Android SDK Platform-Tools）。
+
+```sh
+cd MySticks
+sh Scripts/build-app.sh
+open dist/MySticks.app
+```
+
+构建脚本会自动完成：
+1. 运行 `stickd` 全部 Go 单元测试并交叉编译 `linux/arm64` 静态二进制；
+2. 生成 `AppIcon.icns` 与 `Resources/AppIcon-1024.png`；
+3. 编译原生 `MySticks` SwiftUI 可执行文件，打包并 ad-hoc 签名 `dist/MySticks.app`。

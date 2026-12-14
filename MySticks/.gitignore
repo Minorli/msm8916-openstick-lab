@@ -1,0 +1,6 @@
+.build/
+.swiftpm/
+dist/
+*.xcodeproj
+Resources/agent/
+Resources/AppIcon.icns

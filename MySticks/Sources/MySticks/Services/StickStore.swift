@@ -1,0 +1,857 @@
+import AppKit
+import Foundation
+import Observation
+import SwiftUI
+
+@MainActor
+@Observable
+final class StickStore {
+    var sticks: [StickDevice]
+    var selectedStickID: String
+    var selectedSection: SidebarSection = .overview
+    var showSpeedInMenuBar: Bool = true
+    var demoModeEnabled: Bool = false
+    var isRefreshingLive: Bool = false
+    var isBusyAction: Bool = false
+    var adbAvailable: Bool = true
+    var bannerMessage: String?
+    var activeCallNumber: String?
+    var activeCallDuration: Int = 0
+    var selectedDiagnosticPreset: DiagnosticPreset = .modemSummary
+    var diagnosticOutput: String = "点击上方「运行诊断」即可实时从当前棒子或 macOS 采集只读状态。"
+    var isRunningDiagnostic: Bool = false
+    var scannedWiFiNetworks: [ScannedWiFiNetwork] = []
+    var isScanningWiFi: Bool = false
+    var macServiceOrder: [MacServiceOrderItem] = []
+    var autoSyncAgentOnPlug: Bool = false
+    var bundledAgentManifest: AgentManifest?
+
+    private let bridge = ADBStickBridge()
+    private var bundledPayload: BundledAgentPayload?
+    private var autoSyncedSerials: Set<String> = []
+    private var pollTask: Task<Void, Never>?
+    private var callTimerTask: Task<Void, Never>?
+    private var lastByteSample: [String: (rx: UInt64, tx: UInt64, date: Date)] = [:]
+
+    init() {
+        let initial = StickStore.makeInitialSticks()
+        self.sticks = initial
+        self.selectedStickID = initial[0].id
+        self.adbAvailable = bridge.findADBPath() != nil
+        self.bundledPayload = AgentPayloadLocator.locate()
+        self.bundledAgentManifest = bundledPayload?.manifest
+        startPollingLoop()
+    }
+
+    var selectedStick: StickDevice {
+        get {
+            sticks.first(where: { $0.id == selectedStickID }) ?? sticks[0]
+        }
+        set {
+            if let idx = sticks.firstIndex(where: { $0.id == newValue.id }) {
+                sticks[idx] = newValue
+            }
+        }
+    }
+
+    var activeConnectedStick: StickDevice? {
+        if selectedStick.isConnected { return selectedStick }
+        return sticks.first(where: \.isConnected)
+    }
+
+    var totalUnreadCount: Int {
+        sticks.reduce(0) { $0 + $1.totalUnreadSMS }
+    }
+
+    // MARK: - Live Polling
+
+    func refreshNow() {
+        Task { [weak self] in
+            await self?.pollOnce(showSuccessToast: true)
+        }
+    }
+
+    func toggleDemoMode() {
+        demoModeEnabled.toggle()
+        if demoModeEnabled {
+            applyDemoData()
+            showToast("已切换至演示模拟模式（可预览满格 LTE 与短信）")
+        } else {
+            showToast("已切换至实机 ADB 监测模式")
+            Task { [weak self] in
+                await self?.pollOnce(showSuccessToast: false)
+            }
+        }
+    }
+
+    private func startPollingLoop() {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if self.demoModeEnabled {
+                    self.tickDemoTelemetry()
+                } else {
+                    await self.pollOnce(showSuccessToast: false)
+                }
+                try? await Task.sleep(for: .seconds(2.5))
+            }
+        }
+    }
+
+    private func pollOnce(showSuccessToast: Bool) async {
+        guard !demoModeEnabled else { return }
+        isRefreshingLive = true
+        defer { isRefreshingLive = false }
+
+        macServiceOrder = await bridge.fetchMacServiceOrder()
+
+        do {
+            let devices = try await bridge.listDevices()
+            adbAvailable = true
+
+            var seenIDs = Set<String>()
+            for dev in devices {
+                do {
+                    let snap = try await bridge.probeStick(serial: dev.serial)
+                    seenIDs.insert(snap.label)
+                    applyLiveSnapshot(snap)
+                } catch {
+                    appendLog(to: selectedStickID, level: .warn, message: "探测设备 \(dev.serial) 失败：\(error.localizedDescription)")
+                }
+            }
+
+            // Mark sticks not present in current ADB scan as disconnected
+            for idx in sticks.indices {
+                let id = sticks[idx].id
+                if !seenIDs.contains(id) && sticks[idx].isLiveHardware {
+                    sticks[idx].isConnected = false
+                    sticks[idx].transport = .disconnected
+                    sticks[idx].adbSerial = nil
+                    sticks[idx].currentDownloadMbps = 0
+                    sticks[idx].currentUploadMbps = 0
+                }
+            }
+
+            if seenIDs.count == 1, let only = seenIDs.first, !selectedStick.isConnected {
+                selectedStickID = only
+            }
+            if showSuccessToast {
+                showToast(seenIDs.isEmpty ? "未检测到已连接的 ADB 棒子" : "已同步实机状态：\(seenIDs.sorted().joined(separator: ", "))")
+            }
+        } catch {
+            adbAvailable = bridge.findADBPath() != nil
+            if showSuccessToast {
+                showToast("ADB 探测失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func applyLiveSnapshot(_ snap: LiveStickSnapshot) {
+        let now = Date()
+        var dlMbps = 0.0
+        var ulMbps = 0.0
+        if let prev = lastByteSample[snap.label] {
+            let dt = max(0.5, now.timeIntervalSince(prev.date))
+            if snap.rxBytesTotal >= prev.rx && snap.txBytesTotal >= prev.tx {
+                dlMbps = Double(snap.rxBytesTotal - prev.rx) * 8.0 / dt / 1_000_000.0
+                ulMbps = Double(snap.txBytesTotal - prev.tx) * 8.0 / dt / 1_000_000.0
+            }
+        }
+        lastByteSample[snap.label] = (snap.rxBytesTotal, snap.txBytesTotal, now)
+
+        let idx: Int
+        if let existing = sticks.firstIndex(where: { $0.id == snap.label }) {
+            idx = existing
+        } else {
+            let created = StickStore.makePlaceholderStick(id: snap.label, nickname: snap.hostname)
+            sticks.append(created)
+            idx = sticks.count - 1
+        }
+
+        let wasDisconnected = !sticks[idx].isConnected || !sticks[idx].isLiveHardware
+
+        sticks[idx].adbSerial = snap.serial
+        sticks[idx].isLiveHardware = true
+        sticks[idx].isConnected = true
+        sticks[idx].transport = .adbLive
+        sticks[idx].firmwareVersion = snap.osName
+        sticks[idx].modemRevision = snap.modemRevision
+        sticks[idx].kernelVersion = snap.kernel
+        sticks[idx].uptimeSeconds = snap.uptimeSeconds
+        sticks[idx].cpuMHz = snap.cpuMHz
+        sticks[idx].memoryTotalMB = snap.memTotalMB
+        sticks[idx].memoryUsedMB = snap.memUsedMB
+        sticks[idx].diskSummary = snap.diskSummary
+        sticks[idx].activeUSBFunctions = snap.activeUSBFunctions
+        sticks[idx].usbProtocol = snap.detectedUSBProtocol
+        sticks[idx].managementIP = snap.usbIP
+        sticks[idx].wifiIP = snap.wifiIP
+        sticks[idx].ipAddress = snap.wwanIP
+        sticks[idx].apn = snap.apn
+        sticks[idx].activeSIMSlot = snap.activeSIMSlot
+        sticks[idx].supportsDualSIMSwitch = snap.supportsSIMSwitch
+        sticks[idx].modemState = snap.modemState
+        sticks[idx].modemFailedReason = snap.modemFailedReason
+        sticks[idx].supportedBands = snap.supportedBands
+        sticks[idx].socks5Running = snap.socks5Running
+        sticks[idx].homeSubnets = snap.homeSubnets
+        sticks[idx].homeRoutingMode = snap.homeRoutingMode
+        sticks[idx].vpnStatusSummary = snap.vpnStatusSummary
+        sticks[idx].wifiRole = snap.wifiRole
+        sticks[idx].connectedSTASSID = snap.connectedSTASSID
+        sticks[idx].hasSoundCard = snap.hasSoundCard
+        sticks[idx].voiceEmergencyOnly = snap.voiceEmergencyOnly
+
+        // Evaluate embedded stickd Agent sync status (SHA-256 handshake)
+        if let bundled = bundledPayload?.manifest {
+            if let installed = snap.installedAgentManifest, snap.agentServiceActive {
+                sticks[idx].installedAgentSHA = installed.sha256
+                sticks[idx].agentCapabilities = installed.capabilities
+                if installed.sha256 == bundled.sha256 {
+                    sticks[idx].agentSyncState = .upToDate(version: installed.agentVersion, shaPrefix: String(installed.sha256.prefix(8)))
+                    Task { [weak self] in
+                        await self?.bridge.ensureAgentForward(serial: snap.serial)
+                    }
+                } else {
+                    sticks[idx].agentSyncState = .updateAvailable(installedVersion: installed.agentVersion, bundledVersion: bundled.agentVersion)
+                    if autoSyncAgentOnPlug && !autoSyncedSerials.contains(snap.serial) {
+                        autoSyncedSerials.insert(snap.serial)
+                        deployOrUpgradeAgent(for: snap.label)
+                    }
+                }
+            } else {
+                sticks[idx].installedAgentSHA = ""
+                sticks[idx].agentCapabilities = []
+                if case .deploying = sticks[idx].agentSyncState {
+                    // keep deploying label
+                } else {
+                    sticks[idx].agentSyncState = .notInstalled(bundledVersion: bundled.agentVersion)
+                }
+                if autoSyncAgentOnPlug && !autoSyncedSerials.contains(snap.serial) {
+                    autoSyncedSerials.insert(snap.serial)
+                    deployOrUpgradeAgent(for: snap.label)
+                }
+            }
+        }
+
+        sticks[idx].hotspot.enabled = snap.wifiEnabled
+        sticks[idx].hotspot.ssid = snap.wifiSSID
+        sticks[idx].hotspot.channel = snap.wifiChannel
+        sticks[idx].hotspot.connectedClients = snap.wifiClients
+
+        if snap.wifiEnabled && snap.detectedUSBProtocol != .adbOnly {
+            sticks[idx].workMode = .hybrid
+        } else if snap.wifiEnabled {
+            sticks[idx].workMode = .wifiHotspot
+        } else {
+            sticks[idx].workMode = .usbDirect
+        }
+
+        if snap.modemFailedReason == "sim-missing" {
+            sticks[idx].carrier = "未插 SIM 卡"
+            sticks[idx].rf.band = snap.supportedBands.isEmpty ? "LTE B1/B3/B5" : "支持 \(snap.supportedBands.joined(separator: "/"))"
+            sticks[idx].rf.networkType = "无卡"
+            sticks[idx].rf.rsrp = -140
+            sticks[idx].rf.sinr = 0
+        } else {
+            sticks[idx].carrier = snap.operatorName.isEmpty ? "蜂窝网络 (\(snap.modemState))" : snap.operatorName
+            sticks[idx].rf.networkType = snap.accessTech.isEmpty ? snap.modemState.uppercased() : snap.accessTech
+            sticks[idx].rf.band = snap.supportedBands.isEmpty ? "LTE" : snap.supportedBands.joined(separator: " / ")
+            if snap.signalPercent > 0 {
+                sticks[idx].rf.rsrp = -120 + Int(Double(snap.signalPercent) * 0.5)
+            }
+        }
+
+        sticks[idx].voiceCapability = snap.hasSoundCard
+            ? .csFallbackOnly
+            : .untested
+
+        sticks[idx].currentDownloadMbps = (dlMbps * 100).rounded() / 100
+        sticks[idx].currentUploadMbps = (ulMbps * 100).rounded() / 100
+        sticks[idx].trafficHistory.append(
+            TrafficSample(timestamp: now, downloadMbps: dlMbps, uploadMbps: ulMbps)
+        )
+        if sticks[idx].trafficHistory.count > 36 {
+            sticks[idx].trafficHistory.removeFirst(sticks[idx].trafficHistory.count - 36)
+        }
+
+        if !snap.smsItems.isEmpty {
+            sticks[idx].smsThreads = Self.groupLiveSMS(snap.smsItems)
+        }
+
+        if wasDisconnected {
+            sticks[idx].logs.insert(
+                DiagnosticLogEntry(
+                    date: now,
+                    level: .ok,
+                    message: "已连接实机 \(snap.hostname)（USB: \(snap.activeUSBFunctions.joined(separator: " + "))，Modem: \(snap.modemState)\(snap.modemFailedReason.isEmpty ? "" : " / \(snap.modemFailedReason)")）"
+                ),
+                at: 0
+            )
+        }
+    }
+
+    // MARK: - Live + Mock Controls
+
+    func selectStick(_ id: String) {
+        selectedStickID = id
+    }
+
+    func setWorkMode(_ mode: StickWorkMode, for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            let needHotspot = (mode == .wifiHotspot || mode == .hybrid)
+            runHardwareAction(stickID: id, label: "切换工作模式为「\(mode.rawValue)」") {
+                try await self.bridge.setHotspotEnabled(serial: serial, enabled: needHotspot)
+            }
+        } else {
+            updateStick(id) { s in
+                s.workMode = mode
+                s.hotspot.enabled = (mode == .wifiHotspot || mode == .hybrid)
+            }
+            showToast("已切换至 \(mode.rawValue)（演示）")
+        }
+    }
+
+    func setUSBProtocol(_ proto: USBProtocolMode, for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: "切换 USB Gadget 为 \(proto.rawValue)（重枚举需 3 秒，拔插可还原）") {
+                try await self.bridge.switchUSBProtocol(serial: serial, mode: proto)
+            }
+        } else {
+            updateStick(id) { s in s.usbProtocol = proto }
+            showToast("USB 协议已设为 \(proto.rawValue)（演示）")
+        }
+    }
+
+    func toggleHotspot(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.hotspot.enabled
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: target ? "开启 Wi-Fi 热点" : "关闭 Wi-Fi 热点") {
+                try await self.bridge.setHotspotEnabled(serial: serial, enabled: target)
+            }
+        } else {
+            updateStick(id) { s in
+                s.hotspot.enabled = target
+                s.workMode = target ? .hybrid : .usbDirect
+            }
+            showToast(target ? "热点已开启（演示）" : "热点已关闭（演示）")
+        }
+    }
+
+    func applyHotspotConfig(for id: String, ssid: String, password: String, channel: Int) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let trimmedSSID = ssid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSSID.isEmpty else {
+            showToast("SSID 不能为空")
+            return
+        }
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: "更新热点配置（\(trimmedSSID) / 信道 \(channel)）") {
+                try await self.bridge.updateHotspotConfig(
+                    serial: serial,
+                    ssid: trimmedSSID,
+                    password: password.isEmpty ? nil : password,
+                    channel: channel
+                )
+            }
+        } else {
+            updateStick(id) { s in
+                s.hotspot.ssid = trimmedSSID
+                s.hotspot.channel = channel
+                if !password.isEmpty { s.hotspot.password = password }
+            }
+            showToast("热点配置已保存（演示）")
+        }
+    }
+
+    func applyAPN(for id: String, apn: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let trimmed = apn.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: "保存 APN：\(trimmed)") {
+                try await self.bridge.setAPN(serial: serial, apn: trimmed)
+            }
+        } else {
+            updateStick(id) { s in s.apn = trimmed }
+            showToast("APN 已更新：\(trimmed)（演示）")
+        }
+    }
+
+    func toggleAirplaneMode(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.airplaneMode
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: target ? "开启飞行模式" : "关闭飞行模式") {
+                try await self.bridge.setAirplaneMode(serial: serial, enabled: target)
+            }
+            updateStick(id) { s in s.airplaneMode = target }
+        } else {
+            updateStick(id) { s in s.airplaneMode = target }
+            showToast(target ? "飞行模式已开启（演示）" : "飞行模式已关闭（演示）")
+        }
+    }
+
+    func toggleSOCKS5Proxy(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.socks5Running
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: target ? "启动本地 4G SOCKS5 代理 (127.0.0.1:10808)" : "停止本地 SOCKS5 代理") {
+                if target {
+                    _ = try await self.bridge.startSOCKS5Proxy(serial: serial)
+                } else {
+                    try await self.bridge.stopSOCKS5Proxy(serial: serial)
+                }
+            }
+        } else {
+            updateStick(id) { s in s.socks5Running = target }
+            showToast(target ? "本地 SOCKS5 代理已启动（演示）" : "SOCKS5 代理已停止（演示）")
+        }
+    }
+
+    func togglePrimaryMacRoute(for id: String) {
+        updateStick(id) { stick in
+            stick.preferAsMacPrimaryRoute.toggle()
+        }
+        showToast("已更新路由偏好（需 USB NCM 网卡就绪后生效）")
+    }
+
+    func switchSIMSlot(_ slot: Int, for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let slotName = (slot == 1) ? "外置实体卡槽" : "板载贴片卡（中国电信 MFF2）"
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: "切换 SIM 通路至「\(slotName)」并重载 ModemManager") {
+                try await self.bridge.switchSIMSlot(serial: serial, slot: slot)
+            }
+        } else {
+            updateStick(id) { s in s.activeSIMSlot = slot }
+            showToast("已切换至 \(slotName)（演示）")
+        }
+    }
+
+    func triggerADBRecovery(for id: String) {
+        setUSBProtocol(.cdcNCM, for: id)
+    }
+
+    // MARK: - Embedded Agent Deploy / Upgrade / Uninstall
+
+    func deployOrUpgradeAgent(for id: String) {
+        guard let payload = bundledPayload else {
+            showToast("应用包内未找到嵌入的 stickd Agent 资源")
+            return
+        }
+        guard let stick = sticks.first(where: { $0.id == id }),
+              let serial = stick.adbSerial,
+              stick.isLiveHardware,
+              !demoModeEnabled else {
+            showToast("请先插入真机棒子再部署 Agent")
+            return
+        }
+        updateStick(id) { s in
+            s.agentSyncState = .deploying(stage: "正在推送并原子部署 v\(payload.manifest.agentVersion)…")
+        }
+        isBusyAction = true
+        appendLog(to: id, level: .info, message: "开始原子部署 stickd v\(payload.manifest.agentVersion) (sha256=\(payload.manifest.sha256.prefix(12)))…")
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let output = try await self.bridge.deployOrUpgradeAgent(serial: serial, payload: payload)
+                self.appendLog(to: id, level: .ok, message: "stickd 部署并健康检查通过")
+                self.diagnosticOutput = output
+                self.showToast("stickd v\(payload.manifest.agentVersion) 部署成功并通过 /healthz 校验")
+                await self.pollOnce(showSuccessToast: false)
+            } catch {
+                self.updateStick(id) { s in s.agentSyncState = .failed(error.localizedDescription) }
+                self.appendLog(to: id, level: .warn, message: "stickd 部署失败（已触发自动回滚）：\(error.localizedDescription)")
+                self.showToast("Agent 部署失败：\(error.localizedDescription)")
+            }
+            self.isBusyAction = false
+        }
+    }
+
+    func uninstallAgent(for id: String) {
+        guard let payload = bundledPayload,
+              let stick = sticks.first(where: { $0.id == id }),
+              let serial = stick.adbSerial,
+              stick.isLiveHardware else {
+            showToast("当前未连接真机棒子")
+            return
+        }
+        runHardwareAction(stickID: id, label: "干净卸载棒内 stickd Agent") {
+            _ = try await self.bridge.uninstallAgent(serial: serial, installerURL: payload.installerURL)
+        }
+    }
+
+    // MARK: - Wi-Fi STA Scanner & Client Connect
+
+    func scanWiFiNetworks(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        isScanningWiFi = true
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            appendLog(to: id, level: .info, message: "正在扫描周围 2.4 GHz Wi-Fi 信号…")
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let list = try await self.bridge.scanWiFiNetworks(serial: serial)
+                    self.scannedWiFiNetworks = list
+                    self.appendLog(to: id, level: .ok, message: "扫描完成，发现 \(list.count) 个 Wi-Fi 网络")
+                    self.showToast("发现 \(list.count) 个周边 Wi-Fi")
+                } catch {
+                    self.appendLog(to: id, level: .warn, message: "Wi-Fi 扫描失败：\(error.localizedDescription)")
+                    self.showToast("扫描失败：\(error.localizedDescription)")
+                }
+                self.isScanningWiFi = false
+            }
+        } else {
+            scannedWiFiNetworks = [
+                ScannedWiFiNetwork(ssid: "Home-2.4G", signal: 88, security: "WPA2", channel: 6, inUse: false),
+                ScannedWiFiNetwork(ssid: "Office-Guest", signal: 64, security: "WPA2", channel: 11, inUse: false),
+                ScannedWiFiNetwork(ssid: "Hotel-FreeWiFi", signal: 42, security: "开放", channel: 1, inUse: false)
+            ]
+            isScanningWiFi = false
+            showToast("已载入模拟 Wi-Fi 列表（演示）")
+        }
+    }
+
+    func connectWiFiSTA(for id: String, ssid: String, password: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: "连接 Wi-Fi「\(ssid)」(STA 模式)") {
+                try await self.bridge.connectWiFiSTA(serial: serial, ssid: ssid, password: password)
+            }
+        } else {
+            updateStick(id) { s in
+                s.wifiRole = .clientSTA
+                s.connectedSTASSID = ssid
+                s.hotspot.enabled = false
+            }
+            showToast("已连接 Wi-Fi「\(ssid)」（演示）")
+        }
+    }
+
+    // MARK: - Home Split-Routing (RFC 3442 Option 121)
+
+    func applyHomeSubnets(_ subnets: [String], mode: HomeRoutingMode, for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let cleaned = subnets
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0.contains("/") && $0 != "0.0.0.0/0" }
+
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            runHardwareAction(
+                stickID: id,
+                label: "应用棒内分流模式（\(mode.rawValue)，\(cleaned.count) 条回家网段）"
+            ) {
+                try await self.bridge.applyHomeRoutesOption121(serial: serial, subnets: cleaned, mode: mode)
+            }
+        } else {
+            updateStick(id) { s in
+                s.homeSubnets = cleaned
+                s.homeRoutingMode = mode
+            }
+            showToast("已更新棒内分流模式（演示）")
+        }
+    }
+
+    // MARK: - Diagnostics
+
+    func runDiagnostic(_ preset: DiagnosticPreset) {
+        selectedDiagnosticPreset = preset
+        isRunningDiagnostic = true
+        let serial = selectedStick.adbSerial
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let out = try await self.bridge.runDiagnostic(serial: serial, preset: preset)
+                self.diagnosticOutput = out.isEmpty ? "(无输出)" : out
+                self.appendLog(to: self.selectedStickID, level: .ok, message: "诊断完成：\(preset.rawValue)")
+            } catch {
+                self.diagnosticOutput = "执行失败：\(error.localizedDescription)"
+                self.appendLog(to: self.selectedStickID, level: .warn, message: "诊断失败：\(error.localizedDescription)")
+            }
+            self.isRunningDiagnostic = false
+        }
+    }
+
+    // MARK: - SMS
+
+    func markThreadRead(contact: String, stickID: String) {
+        updateStick(stickID) { stick in
+            guard let tIdx = stick.smsThreads.firstIndex(where: { $0.contact == contact }) else { return }
+            for mIdx in stick.smsThreads[tIdx].messages.indices {
+                stick.smsThreads[tIdx].messages[mIdx].isRead = true
+            }
+        }
+    }
+
+    func sendSMS(to contact: String, displayName: String? = nil, body: String, stickID: String) {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard let stick = sticks.first(where: { $0.id == stickID }) else { return }
+
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            if stick.isSIMMissing {
+                showToast("当前棒子未检测到 SIM 卡（sim-missing），无法发短信")
+                return
+            }
+            runHardwareAction(stickID: stickID, label: "通过 ModemManager 发送短信至 \(contact)") {
+                try await self.bridge.sendSMS(serial: serial, number: contact, body: trimmed)
+            }
+        }
+
+        let msg = SMSMessage(sender: "我", body: trimmed, date: Date(), isIncoming: false, isRead: true)
+        updateStick(stickID) { s in
+            if let idx = s.smsThreads.firstIndex(where: { $0.contact == contact }) {
+                s.smsThreads[idx].messages.append(msg)
+            } else {
+                s.smsThreads.insert(SMSThread(contact: contact, displayName: displayName ?? contact, messages: [msg]), at: 0)
+            }
+        }
+    }
+
+    func simulateIncomingOTP(for id: String) {
+        let code = String(Int.random(in: 100000...999999))
+        let body = "【Homelab 验证】您的登录验证码是 \(code)，5 分钟内有效，请勿泄露给他人。"
+        let msg = SMSMessage(sender: "10690999", body: body, date: Date(), isIncoming: true, isRead: false)
+        updateStick(id) { stick in
+            if let idx = stick.smsThreads.firstIndex(where: { $0.contact == "10690999" }) {
+                stick.smsThreads[idx].messages.append(msg)
+            } else {
+                stick.smsThreads.insert(SMSThread(contact: "10690999", displayName: "Homelab 验证", messages: [msg]), at: 0)
+            }
+            stick.logs.insert(DiagnosticLogEntry(date: Date(), level: .info, message: "模拟短信到达（提取验证码 \(code)）"), at: 0)
+        }
+        showToast("收到模拟验证码：\(code)")
+    }
+
+    func copyToClipboard(_ text: String, label: String = "已复制") {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        showToast("\(label)：\(text)")
+    }
+
+    // MARK: - Voice Call
+
+    func startCall(number: String) {
+        let clean = number.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let stick = selectedStick
+
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
+            if stick.isSIMMissing {
+                showToast("未插 SIM 卡（仅紧急呼叫模式），请插卡后或切演示模式测试")
+                return
+            }
+            runHardwareAction(stickID: stick.id, label: "通过 ModemManager 发起呼叫 \(clean)") {
+                _ = try await self.bridge.startCall(serial: serial, number: clean)
+            }
+        }
+
+        activeCallNumber = clean
+        activeCallDuration = 0
+        callTimerTask?.cancel()
+        callTimerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                await MainActor.run { self?.activeCallDuration += 1 }
+            }
+        }
+    }
+
+    func endCall() {
+        let stick = selectedStick
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled, !stick.isSIMMissing {
+            runHardwareAction(stickID: stick.id, label: "挂断所有通话") {
+                try await self.bridge.hangupAllCalls(serial: serial)
+            }
+        }
+        callTimerTask?.cancel()
+        callTimerTask = nil
+        activeCallNumber = nil
+        activeCallDuration = 0
+    }
+
+    // MARK: - Helpers
+
+    private func runHardwareAction(stickID: String, label: String, work: @escaping @Sendable () async throws -> Void) {
+        isBusyAction = true
+        appendLog(to: stickID, level: .info, message: "执行：\(label)…")
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await work()
+                self.appendLog(to: stickID, level: .ok, message: "完成：\(label)")
+                self.showToast("已完成：\(label)")
+                try? await Task.sleep(for: .milliseconds(600))
+                await self.pollOnce(showSuccessToast: false)
+            } catch {
+                self.appendLog(to: stickID, level: .warn, message: "失败（\(label)）：\(error.localizedDescription)")
+                self.showToast("失败：\(error.localizedDescription)")
+            }
+            self.isBusyAction = false
+        }
+    }
+
+    func showToast(_ text: String) {
+        withAnimation(.snappy(duration: 0.25)) {
+            bannerMessage = text
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.8))
+            await MainActor.run {
+                if self?.bannerMessage == text {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        self?.bannerMessage = nil
+                    }
+                }
+            }
+        }
+    }
+
+    private func appendLog(to id: String, level: DiagnosticLogEntry.Level, message: String) {
+        updateStick(id) { stick in
+            stick.logs.insert(DiagnosticLogEntry(date: Date(), level: level, message: message), at: 0)
+            if stick.logs.count > 80 {
+                stick.logs.removeLast(stick.logs.count - 80)
+            }
+        }
+    }
+
+    private func updateStick(_ id: String, mutate: (inout StickDevice) -> Void) {
+        guard let idx = sticks.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&sticks[idx])
+    }
+
+    private func applyDemoData() {
+        updateStick(selectedStickID) { stick in
+            stick.isConnected = true
+            stick.isLiveHardware = false
+            stick.transport = .mock
+            stick.carrier = "中国联通 4G（模拟）"
+            stick.modemState = "connected"
+            stick.modemFailedReason = ""
+            stick.ipAddress = "100.64.18.42"
+            stick.latencyMs = 29
+            stick.rf = RFMetrics(rsrp: -84, rsrq: -8, sinr: 17.6, band: "Band 3 · 1800 MHz", cellID: "0x04A21F", pci: 214, networkType: "LTE")
+        }
+    }
+
+    private func tickDemoTelemetry() {
+        let now = Date()
+        for idx in sticks.indices where sticks[idx].isConnected && !sticks[idx].airplaneMode {
+            let down = max(0.5, 26.0 + Double.random(in: -8.0...12.0))
+            let up = max(0.2, down * Double.random(in: 0.25...0.38))
+            sticks[idx].currentDownloadMbps = (down * 10).rounded() / 10
+            sticks[idx].currentUploadMbps = (up * 10).rounded() / 10
+            sticks[idx].rf.rsrp = min(-72, max(-112, sticks[idx].rf.rsrp + Int.random(in: -1...1)))
+            sticks[idx].trafficHistory.append(TrafficSample(timestamp: now, downloadMbps: down, uploadMbps: up))
+            if sticks[idx].trafficHistory.count > 36 {
+                sticks[idx].trafficHistory.removeFirst(sticks[idx].trafficHistory.count - 36)
+            }
+        }
+    }
+
+    private static func groupLiveSMS(_ items: [LiveSMSItem]) -> [SMSThread] {
+        var map: [String: [SMSMessage]] = [:]
+        for item in items {
+            let incoming = item.state.lowercased() != "sent"
+            let msg = SMSMessage(sender: incoming ? item.number : "我", body: item.text, date: Date(), isIncoming: incoming, isRead: false)
+            map[item.number, default: []].append(msg)
+        }
+        return map.map { key, msgs in
+            SMSThread(contact: key, displayName: key, messages: msgs)
+        }.sorted { $0.contact < $1.contact }
+    }
+
+    // MARK: - Initial Inventory (Matches README.md 1917 & 1679)
+
+    private static func makeInitialSticks() -> [StickDevice] {
+        [
+            makePlaceholderStick(id: "1917", nickname: "随身主力棒", accent: "blue"),
+            makePlaceholderStick(id: "1679", nickname: "Homelab 备线棒", accent: "teal")
+        ]
+    }
+
+    private static func makePlaceholderStick(id: String, nickname: String, accent: String = "indigo") -> StickDevice {
+        let now = Date()
+        return StickDevice(
+            id: id,
+            label: id,
+            nickname: nickname,
+            accentHex: accent,
+            adbSerial: nil,
+            isLiveHardware: false,
+            boardHint: "MSM8916 OpenStick（UFI103X / 512M RAM / 7.05G eMMC）",
+            firmwareVersion: "Debian 12 arm64",
+            modemRevision: id == "1917" ? "UFI103_CT 20220801" : "待补采",
+            kernelVersion: "Linux 6.4.0-rc4-jsbsbxjxh66-compile+",
+            uptimeSeconds: 0,
+            cpuMHz: 0,
+            diskSummary: "888M / 6.7G (14%)",
+            isConnected: false,
+            transport: .disconnected,
+            modemState: "failed",
+            modemFailedReason: "sim-missing",
+            supportedBands: ["B1", "B3", "B5"],
+            activeUSBFunctions: [],
+            carrier: "等待检测",
+            apn: "未配置",
+            ipAddress: "—",
+            managementIP: "192.168.68.1",
+            wifiIP: "10.42.0.1",
+            latencyMs: 0,
+            airplaneMode: false,
+            preferAsMacPrimaryRoute: false,
+            socks5Running: false,
+            socks5Port: 10808,
+            homeSubnets: [],
+            homeRoutingMode: .splitHomeOnly,
+            vpnStatusSummary: "内核支持 WireGuard/TUN",
+            wifiRole: .off,
+            connectedSTASSID: "",
+            usbProtocol: .rndis,
+            workMode: .hybrid,
+            activeSIMSlot: 1,
+            supportsDualSIMSwitch: false,
+            agentSyncState: .unknown,
+            installedAgentSHA: "",
+            agentCapabilities: [],
+            hasSoundCard: false,
+            voiceEmergencyOnly: true,
+            temperatureC: 0,
+            memoryUsedMB: 0,
+            memoryTotalMB: 372,
+            monthlyUsedGB: 0,
+            monthlyLimitGB: 60,
+            currentDownloadMbps: 0,
+            currentUploadMbps: 0,
+            rf: RFMetrics(rsrp: -140, rsrq: 0, sinr: 0, band: "LTE B1/B3/B5", cellID: "—", pci: 0, networkType: "无卡"),
+            hotspot: HotspotConfig(enabled: false, ssid: "4G-WIFI", password: "", channel: 4, connectedClients: []),
+            voiceCapability: .untested,
+            smsThreads: [
+                SMSThread(
+                    contact: "10690999",
+                    displayName: "本地测试通道",
+                    messages: [
+                        SMSMessage(
+                            sender: "10690999",
+                            body: "【MySticks 提示】插上 SIM 卡后此处将自动同步 ModemManager 短信；也可点右上角「测试验证码到达」体验验证码提取。",
+                            date: now,
+                            isIncoming: true,
+                            isRead: true
+                        )
+                    ]
+                )
+            ],
+            trafficHistory: [TrafficSample(timestamp: now, downloadMbps: 0, uploadMbps: 0)],
+            logs: [
+                DiagnosticLogEntry(date: now, level: .info, message: "初始化完成，正在扫描本机 ADB USB 设备…")
+            ]
+        )
+    }
+}

@@ -1,0 +1,534 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const Option121ConfPath = "/etc/NetworkManager/dnsmasq-shared.d/mysticks-home-routes.conf"
+
+// CommandRunner abstracts shell execution for deterministic unit testing.
+type CommandRunner interface {
+	Run(ctx context.Context, name string, args ...string) (string, error)
+}
+
+type OSRunner struct{}
+
+func (OSRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8", "LANG=C.UTF-8")
+	out, err := cmd.CombinedOutput()
+	return strings.ReplaceAll(string(out), "\r", ""), err
+}
+
+type Collector struct {
+	Runner CommandRunner
+}
+
+func NewCollector(r CommandRunner) *Collector {
+	if r == nil {
+		r = OSRunner{}
+	}
+	return &Collector{Runner: r}
+}
+
+func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort int) StatusSnapshot {
+	snap := StatusSnapshot{
+		CollectedAt:         time.Now().UTC(),
+		AgentVersion:        AgentVersion,
+		AgentSHA256:         BinarySHA256,
+		Capabilities:        DefaultCapabilities(),
+		Hostname:            "openstick",
+		Kernel:              "Linux",
+		OSName:              "Debian Linux",
+		DiskSummary:         "—",
+		ActiveUSBFunctions:  []string{},
+		DetectedUSBProtocol: "RNDIS",
+		USBIP:               "—",
+		WiFiIP:              "—",
+		WWANIP:              "—",
+		WiFiRole:            "off",
+		WiFiSSID:            "4G-WIFI",
+		WiFiChannel:         4,
+		WiFiClients:         []ConnectedClient{},
+		APN:                 "未配置",
+		ActiveSIMSlot:       1,
+		HomeSubnets:         []string{},
+		HomeRoutingMode:     "full",
+		VPNStatusSummary:    "内核支持 WireGuard/TUN（未安装客户端）",
+		ModemState:          "unknown",
+		ModemRevision:       "待查",
+		SupportedBands:      []string{},
+		VoiceEmergencyOnly:  true,
+		SMSItems:            []LiveSMSItem{},
+		SOCKS5Running:       socksRunning,
+		SOCKS5Port:          socksPort,
+	}
+
+	if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
+		snap.Hostname = strings.TrimSpace(h)
+	}
+	snap.Label = ExtractLabel(snap.Hostname)
+
+	if out, err := c.Runner.Run(ctx, "uname", "-srm"); err == nil {
+		if line := firstNonEmptyLine(out); line != "" {
+			snap.Kernel = line
+		}
+	}
+	if data, err := os.ReadFile("/etc/os-release"); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "PRETTY_NAME=") {
+				val := strings.Trim(strings.TrimPrefix(line, "PRETTY_NAME="), "\"' \r")
+				if val != "" {
+					snap.OSName = val
+				}
+				break
+			}
+		}
+	}
+	if data, err := os.ReadFile("/proc/uptime"); err == nil {
+		fields := strings.Fields(string(data))
+		if len(fields) > 0 {
+			if f, err := strconv.ParseFloat(fields[0], 64); err == nil {
+				snap.UptimeSeconds = int(f)
+			}
+		}
+	}
+	if data, err := os.ReadFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"); err == nil {
+		if khz, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+			snap.CPUMHz = khz / 1000
+		}
+	}
+	if out, err := c.Runner.Run(ctx, "free", "-m"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(line, "Mem:") {
+				f := strings.Fields(line)
+				if len(f) >= 3 {
+					snap.MemTotalMB, _ = strconv.Atoi(f[1])
+					snap.MemUsedMB, _ = strconv.Atoi(f[2])
+				}
+			}
+		}
+	}
+	if out, err := c.Runner.Run(ctx, "df", "-h", "/"); err == nil {
+		lines := nonEmptyLines(out)
+		if len(lines) >= 2 {
+			f := strings.Fields(lines[1])
+			if len(f) >= 5 {
+				snap.DiskSummary = f[2] + " / " + f[1] + " (" + f[4] + ")"
+			}
+		}
+	}
+
+	// USB Gadget functions
+	if matches, err := filepath.Glob("/sys/kernel/config/usb_gadget/*/configs/*/*"); err == nil {
+		for _, m := range matches {
+			if target, err := os.Readlink(m); err == nil {
+				snap.ActiveUSBFunctions = append(snap.ActiveUSBFunctions, filepath.Base(target))
+			}
+		}
+		sort.Strings(snap.ActiveUSBFunctions)
+		snap.DetectedUSBProtocol = DetectUSBProtocol(snap.ActiveUSBFunctions)
+	}
+
+	// Network IPs & byte statistics
+	if out, err := c.Runner.Run(ctx, "ip", "-br", "addr"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			f := strings.Fields(line)
+			if len(f) < 3 {
+				continue
+			}
+			ipv4 := "—"
+			for _, tok := range f[2:] {
+				if strings.Contains(tok, ".") {
+					ipv4 = strings.SplitN(tok, "/", 2)[0]
+					break
+				}
+			}
+			switch f[0] {
+			case "usb0":
+				snap.USBIP = ipv4
+			case "wlan0":
+				snap.WiFiIP = ipv4
+			case "wwan0":
+				snap.WWANIP = ipv4
+			}
+		}
+	}
+	for _, iface := range []string{"usb0", "wlan0", "wwan0"} {
+		rx := readUint64File("/sys/class/net/" + iface + "/statistics/rx_bytes")
+		tx := readUint64File("/sys/class/net/" + iface + "/statistics/tx_bytes")
+		snap.RxBytesTotal += rx
+		snap.TxBytesTotal += tx
+	}
+
+	// Wi-Fi AP/STA state & config
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION", "dev", "status"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			parts := SplitNMCLITerse(line, 3)
+			if len(parts) == 3 && parts[0] == "wlan0" && parts[1] == "connected" {
+				if parts[2] == "WIFI" {
+					snap.WiFiEnabled = true
+					snap.WiFiRole = "ap"
+				} else if parts[2] != "" {
+					snap.WiFiEnabled = false
+					snap.WiFiRole = "sta"
+					snap.ConnectedSTASSID = parts[2]
+				}
+			}
+		}
+	}
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "802-11-wireless.ssid,802-11-wireless.channel", "con", "show", "WIFI"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			parts := SplitNMCLITerse(line, 2)
+			if len(parts) != 2 {
+				continue
+			}
+			if parts[0] == "802-11-wireless.ssid" && parts[1] != "" {
+				snap.WiFiSSID = parts[1]
+			}
+			if parts[0] == "802-11-wireless.channel" {
+				if ch, err := strconv.Atoi(parts[1]); err == nil && ch > 0 {
+					snap.WiFiChannel = ch
+				}
+			}
+		}
+	}
+
+	// Connected clients via dnsmasq leases + ARP
+	snap.WiFiClients = c.collectWiFiClients(ctx)
+
+	// APN
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "gsm.apn", "con", "show", "modem"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			parts := SplitNMCLITerse(line, 2)
+			if len(parts) == 2 && parts[0] == "gsm.apn" && strings.TrimSpace(parts[1]) != "" {
+				snap.APN = strings.TrimSpace(parts[1])
+			}
+		}
+	}
+
+	// SIM MUX GPIOs
+	sel, errSel := os.ReadFile("/sys/class/leds/sim:sel/brightness")
+	sel2, errSel2 := os.ReadFile("/sys/class/leds/sim:sel2/brightness")
+	if errSel == nil && errSel2 == nil {
+		snap.SupportsSIMSwitch = true
+		snap.ActiveSIMSlot = ParseSIMGPIOState(strings.TrimSpace(string(sel)), strings.TrimSpace(string(sel2)))
+	}
+
+	// Home split-routing Option 121
+	if data, err := os.ReadFile(Option121ConfPath); err == nil {
+		subnets, mode := ParseOption121Config(string(data))
+		snap.HomeSubnets = subnets
+		snap.HomeRoutingMode = mode
+	}
+
+	// VPN status
+	if out, err := c.Runner.Run(ctx, "tailscale", "status", "--peers=false"); err == nil {
+		if line := firstNonEmptyLine(out); line != "" {
+			snap.VPNStatusSummary = "Tailscale: " + line
+		}
+	} else if out, err := c.Runner.Run(ctx, "wg", "show", "interfaces"); err == nil {
+		if line := firstNonEmptyLine(out); line != "" {
+			snap.VPNStatusSummary = "WireGuard: " + line
+		} else {
+			snap.VPNStatusSummary = "WireGuard 已安装（未启隧道）"
+		}
+	}
+
+	// ModemManager status
+	if out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "-K"); err == nil {
+		parseModemKV(out, &snap)
+	}
+	if out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--voice-status", "-K"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			if strings.HasPrefix(line, "modem.voice.emergency-only") {
+				snap.VoiceEmergencyOnly = strings.Contains(line, "yes")
+			}
+		}
+	}
+	if data, err := os.ReadFile("/proc/asound/cards"); err == nil {
+		s := strings.TrimSpace(string(data))
+		snap.HasSoundCard = s != "" && !strings.Contains(s, "no soundcards")
+	}
+
+	if snap.ModemState != "failed" && snap.ModemState != "unknown" {
+		snap.SMSItems = c.collectSMS(ctx)
+	}
+
+	return snap
+}
+
+func (c *Collector) collectWiFiClients(ctx context.Context) []ConnectedClient {
+	clients := []ConnectedClient{}
+	seen := map[string]bool{}
+	if data, err := os.ReadFile("/var/lib/NetworkManager/dnsmasq-wlan0.leases"); err == nil {
+		for _, line := range nonEmptyLines(string(data)) {
+			f := strings.Fields(line)
+			if len(f) >= 4 && !seen[f[2]] {
+				seen[f[2]] = true
+				name := f[3]
+				if name == "*" {
+					name = f[1]
+				}
+				clients = append(clients, ConnectedClient{Name: name, IPAddress: f[2], SignalRSSI: -55})
+			}
+		}
+	}
+	if out, err := c.Runner.Run(ctx, "ip", "neigh", "show", "dev", "wlan0"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			if strings.Contains(line, "FAILED") {
+				continue
+			}
+			f := strings.Fields(line)
+			if len(f) >= 4 && strings.Contains(f[0], ".") && !seen[f[0]] {
+				seen[f[0]] = true
+				name := f[0]
+				for i := 0; i < len(f)-1; i++ {
+					if f[i] == "lladdr" {
+						name = f[i+1]
+						break
+					}
+				}
+				clients = append(clients, ConnectedClient{Name: name, IPAddress: f[0], SignalRSSI: -60})
+			}
+		}
+	}
+	return clients
+}
+
+var smsIDRegex = regexp.MustCompile(`/SMS/(\d+)`)
+
+func (c *Collector) collectSMS(ctx context.Context) []LiveSMSItem {
+	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-list-sms")
+	if err != nil {
+		return []LiveSMSItem{}
+	}
+	matches := smsIDRegex.FindAllStringSubmatch(out, 20)
+	items := make([]LiveSMSItem, 0, len(matches))
+	for _, m := range matches {
+		id := m[1]
+		detail, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-K")
+		if err != nil {
+			continue
+		}
+		item := LiveSMSItem{ID: id, Number: "未知", State: "received"}
+		for _, line := range nonEmptyLines(detail) {
+			idx := strings.IndexByte(line, ':')
+			if idx < 0 {
+				continue
+			}
+			k := strings.TrimSpace(line[:idx])
+			v := strings.TrimSpace(line[idx+1:])
+			switch k {
+			case "sms.content.number":
+				item.Number = v
+			case "sms.content.text":
+				item.Text = v
+			case "sms.properties.timestamp":
+				item.Timestamp = v
+			case "sms.properties.state":
+				item.State = v
+			}
+		}
+		if item.Text != "" {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+// Pure, unit-tested helper functions
+
+func ExtractLabel(hostname string) string {
+	if strings.Contains(hostname, "1917") {
+		return "1917"
+	}
+	if strings.Contains(hostname, "1679") {
+		return "1679"
+	}
+	h := strings.TrimSpace(hostname)
+	if h == "" {
+		return "openstick"
+	}
+	return h
+}
+
+func DetectUSBProtocol(funcs []string) string {
+	for _, f := range funcs {
+		if strings.Contains(f, "ncm") {
+			return "CDC NCM"
+		}
+	}
+	for _, f := range funcs {
+		if strings.Contains(f, "ecm") {
+			return "CDC ECM"
+		}
+	}
+	for _, f := range funcs {
+		if strings.Contains(f, "rndis") {
+			return "RNDIS"
+		}
+	}
+	return "仅 ADB 调试"
+}
+
+func ParseSIMGPIOState(sel, sel2 string) int {
+	if sel == "0" && sel2 == "1" {
+		return 2
+	}
+	return 1
+}
+
+// SplitNMCLITerse splits `nmcli -c no -t` lines while unescaping `\:` and `\\`.
+func SplitNMCLITerse(line string, expectedFields int) []string {
+	var fields []string
+	var cur strings.Builder
+	escaping := false
+	for _, r := range line {
+		if escaping {
+			cur.WriteRune(r)
+			escaping = false
+		} else if r == '\\' {
+			escaping = true
+		} else if r == ':' && len(fields) < expectedFields-1 {
+			fields = append(fields, cur.String())
+			cur.Reset()
+		} else {
+			cur.WriteRune(r)
+		}
+	}
+	if escaping {
+		cur.WriteRune('\\')
+	}
+	fields = append(fields, cur.String())
+	return fields
+}
+
+func ParseOption121Config(conf string) ([]string, string) {
+	subnets := []string{}
+	mode := "full"
+	for _, raw := range nonEmptyLines(conf) {
+		if strings.HasPrefix(raw, "#") {
+			continue
+		}
+		if raw == "dhcp-option=usb0,3" {
+			mode = "split"
+		}
+		if strings.HasPrefix(raw, "dhcp-option=") && strings.Contains(raw, ",121,") {
+			idx := strings.Index(raw, ",121,")
+			tokens := strings.Split(raw[idx+5:], ",")
+			for i := 0; i+1 < len(tokens); i += 2 {
+				cidr := strings.TrimSpace(tokens[i])
+				if cidr != "" && cidr != "0.0.0.0/0" && strings.Contains(cidr, "/") {
+					subnets = append(subnets, cidr)
+				}
+			}
+		}
+	}
+	return subnets, mode
+}
+
+func BuildOption121Config(subnets []string, mode string) string {
+	var cleaned []string
+	for _, s := range subnets {
+		s = strings.TrimSpace(s)
+		if s != "" && strings.Contains(s, "/") && s != "0.0.0.0/0" {
+			cleaned = append(cleaned, s)
+		}
+	}
+	var pairs []string
+	for _, s := range cleaned {
+		pairs = append(pairs, s+",192.168.68.1")
+	}
+
+	if mode == "split" {
+		lines := []string{
+			"# Managed by stickd (Stick-Side Split-Routing: Home Only, No Default Gateway)",
+			"dhcp-option=usb0,3",
+			"dhcp-option=usb0,6",
+		}
+		if len(pairs) > 0 {
+			lines = append(lines, "dhcp-option=usb0,121,"+strings.Join(pairs, ","))
+		}
+		return strings.Join(lines, "\n") + "\n"
+	}
+
+	// Full 4G + Home mode
+	if len(pairs) == 0 {
+		return ""
+	}
+	return "# Managed by stickd (Stick-Side Full 4G + Home)\ndhcp-option=usb0,121," + strings.Join(pairs, ",") + ",0.0.0.0/0,192.168.68.1\n"
+}
+
+func parseModemKV(raw string, snap *StatusSnapshot) {
+	seenBands := map[string]bool{}
+	for _, line := range nonEmptyLines(raw) {
+		idx := strings.IndexByte(line, ':')
+		if idx < 0 {
+			continue
+		}
+		k := strings.TrimSpace(line[:idx])
+		v := strings.TrimSpace(line[idx+1:])
+		if v == "" || v == "--" {
+			continue
+		}
+		switch {
+		case k == "modem.generic.state":
+			snap.ModemState = v
+		case k == "modem.generic.state-failed-reason":
+			snap.ModemFailedReason = v
+		case k == "modem.generic.revision":
+			snap.ModemRevision = strings.SplitN(v, "  ", 2)[0]
+		case k == "modem.3gpp.operator-name":
+			snap.OperatorName = v
+		case k == "modem.3gpp.registration-state":
+			snap.RegistrationState = v
+		case strings.HasPrefix(k, "modem.generic.access-technologies.value"):
+			snap.AccessTech = strings.ToUpper(v)
+		case k == "modem.generic.signal-quality.value":
+			snap.SignalPercent, _ = strconv.Atoi(v)
+		case strings.HasPrefix(k, "modem.generic.supported-bands.value") && strings.HasPrefix(v, "eutran-"):
+			b := "B" + strings.TrimPrefix(v, "eutran-")
+			if !seenBands[b] {
+				seenBands[b] = true
+				snap.SupportedBands = append(snap.SupportedBands, b)
+			}
+		}
+	}
+}
+
+func readUint64File(path string) uint64 {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	v, _ := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+	return v
+}
+
+func nonEmptyLines(s string) []string {
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		t := strings.TrimSpace(line)
+		if t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func firstNonEmptyLine(s string) string {
+	lines := nonEmptyLines(s)
+	if len(lines) == 0 {
+		return ""
+	}
+	return lines[0]
+}

@@ -1,0 +1,257 @@
+import SwiftUI
+
+struct MessagesView: View {
+    @Bindable var store: StickStore
+    let stick: StickDevice
+
+    @State private var selectedContact: String?
+    @State private var draftMessage: String = ""
+    @State private var newRecipient: String = ""
+    @State private var isComposingNew: Bool = false
+
+    private var activeThread: SMSThread? {
+        if let selectedContact,
+           let thread = stick.smsThreads.first(where: { $0.contact == selectedContact }) {
+            return thread
+        }
+        return stick.smsThreads.first
+    }
+
+    var body: some View {
+        HSplitView {
+            threadListPane
+                .frame(minWidth: 220, idealWidth: 250, maxWidth: 300)
+
+            conversationPane
+                .frame(minWidth: 420)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            if selectedContact == nil {
+                selectedContact = stick.smsThreads.first?.contact
+            }
+        }
+        .onChange(of: stick.id) { _, _ in
+            selectedContact = stick.smsThreads.first?.contact
+        }
+    }
+
+    private var threadListPane: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("收件箱")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    isComposingNew = true
+                    newRecipient = ""
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                }
+                .buttonStyle(.borderless)
+                .help("新建短信")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+
+            Divider()
+
+            List(stick.smsThreads, selection: $selectedContact) { thread in
+                HStack(alignment: .top, spacing: 10) {
+                    Circle()
+                        .fill(thread.unreadCount > 0 ? Color.blue : Color.clear)
+                        .frame(width: 8, height: 8)
+                        .padding(.top, 5)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(thread.displayName)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            Spacer()
+                            if let lastDate = thread.lastMessage?.date {
+                                Text(lastDate, style: .time)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(thread.lastMessage?.body ?? "")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(.vertical, 4)
+                .tag(thread.contact)
+            }
+            .listStyle(.inset)
+            .onChange(of: selectedContact) { _, newVal in
+                isComposingNew = false
+                if let contact = newVal {
+                    store.markThreadRead(contact: contact, stickID: stick.id)
+                }
+            }
+        }
+    }
+
+    private var conversationPane: some View {
+        VStack(spacing: 0) {
+            // Header
+            HStack {
+                if isComposingNew {
+                    Text("收件人：")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    TextField("输入手机号码（如 10010）", text: $newRecipient)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 260)
+                } else if let thread = activeThread {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(thread.displayName)
+                            .font(.headline)
+                        Text(thread.contact)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("暂无短信")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    store.simulateIncomingOTP(for: stick.id)
+                } label: {
+                    Label("测试验证码到达", systemImage: "sparkles")
+                }
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .background(.bar)
+
+            Divider()
+
+            // Bubbles
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    if !isComposingNew, let thread = activeThread {
+                        ForEach(thread.messages) { msg in
+                            MessageBubbleView(message: msg) { otp in
+                                store.copyToClipboard(otp, label: "已复制验证码")
+                            }
+                        }
+                    } else if isComposingNew {
+                        ContentUnavailableView(
+                            "新短信",
+                            systemImage: "paperplane",
+                            description: Text("在上方输入号码并在底部编写短信内容，通过 \(stick.label) 发送。")
+                        )
+                        .padding(.top, 80)
+                    }
+                }
+                .padding(18)
+            }
+
+            Divider()
+
+            // Composer
+            HStack(spacing: 10) {
+                TextField("通过 \(stick.label) 发送短信…", text: $draftMessage, axis: .vertical)
+                    .lineLimit(1...4)
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color(nsColor: .controlBackgroundColor))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75)
+                    )
+                    .onSubmit {
+                        submitDraft()
+                    }
+
+                Button {
+                    submitDraft()
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 26))
+                        .foregroundStyle(canSend ? .blue : .secondary.opacity(0.4))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+            }
+            .padding(12)
+            .background(.bar)
+        }
+    }
+
+    private var canSend: Bool {
+        let target = isComposingNew ? newRecipient : (activeThread?.contact ?? "")
+        return !target.trimmingCharacters(in: .whitespaces).isEmpty
+            && !draftMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func submitDraft() {
+        let target = isComposingNew
+            ? newRecipient.trimmingCharacters(in: .whitespaces)
+            : (activeThread?.contact ?? "")
+        guard !target.isEmpty else { return }
+        store.sendSMS(to: target, body: draftMessage, stickID: stick.id)
+        draftMessage = ""
+        if isComposingNew {
+            selectedContact = target
+            isComposingNew = false
+        }
+    }
+}
+
+private struct MessageBubbleView: View {
+    let message: SMSMessage
+    let onCopyOTP: (String) -> Void
+
+    var body: some View {
+        HStack {
+            if !message.isIncoming { Spacer(minLength: 80) }
+
+            VStack(alignment: message.isIncoming ? .leading : .trailing, spacing: 6) {
+                Text(message.body)
+                    .font(.body)
+                    .textSelection(.enabled)
+                    .foregroundStyle(message.isIncoming ? Color.primary : Color.white)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(message.isIncoming ? Color(nsColor: .controlBackgroundColor) : Color.blue)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(message.isIncoming ? Color.primary.opacity(0.08) : Color.clear, lineWidth: 0.75)
+                    )
+
+                HStack(spacing: 8) {
+                    if let otp = message.extractedOTP {
+                        Button {
+                            onCopyOTP(otp)
+                        } label: {
+                            Label("复制验证码 \(otp)", systemImage: "doc.on.doc")
+                                .font(.caption.weight(.medium).monospacedDigit())
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                    }
+
+                    Text(message.date, style: .time)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            if message.isIncoming { Spacer(minLength: 80) }
+        }
+    }
+}
