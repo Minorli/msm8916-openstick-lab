@@ -14,8 +14,9 @@ import (
 )
 
 type Controller struct {
-	Runner CommandRunner
-	Socks  *socks5.Server
+	Runner       CommandRunner
+	Socks        *socks5.Server
+	AirplaneMode bool
 }
 
 func NewController(r CommandRunner, s *socks5.Server) *Controller {
@@ -27,9 +28,18 @@ func NewController(r CommandRunner, s *socks5.Server) *Controller {
 
 func (c *Controller) SetHotspotEnabled(ctx context.Context, enabled bool) error {
 	if enabled {
+		if st, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION", "dev", "status"); err == nil {
+			for _, line := range nonEmptyLines(st) {
+				if line == "wlan0:connected:WIFI" {
+					return nil
+				}
+			}
+		}
 		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "dev", "disconnect", "wlan0")
-		_, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "WIFI")
-		return err
+		if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "WIFI"); err != nil {
+			return fmt.Errorf("启动热点失败: %s", strings.TrimSpace(out))
+		}
+		return nil
 	}
 	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "WIFI")
 	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "dev", "disconnect", "wlan0")
@@ -288,12 +298,14 @@ func (c *Controller) SetAPN(ctx context.Context, apn string) error {
 }
 
 func (c *Controller) SetAirplane(ctx context.Context, enabled bool) error {
+	c.AirplaneMode = enabled
 	if enabled {
 		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wwan", "off")
 		_, _ = c.Runner.Run(ctx, "mmcli", "-m", "any", "--disable")
 		return nil
 	}
 	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wwan", "on")
+	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-set-operating-mode=online")
 	_, _ = c.Runner.Run(ctx, "mmcli", "-m", "any", "--enable")
 	return nil
 }
@@ -389,15 +401,20 @@ func (c *Controller) SoftResetModem(ctx context.Context) error {
 	return nil
 }
 
-func (c *Controller) ensureUSBUp(ctx context.Context) {
+func (c *Controller) ensureUSBUp(ctx context.Context) error {
 	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE", "dev", "status"); err == nil {
 		for _, line := range nonEmptyLines(out) {
 			if line == "usb0:connected" {
-				return
+				return nil
 			}
 		}
 	}
-	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "usb")
+	_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "up")
+	time.Sleep(300 * time.Millisecond)
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "usb"); err != nil {
+		return fmt.Errorf("启用 USB 网卡失败: %s", strings.TrimSpace(out))
+	}
+	return nil
 }
 
 // SetWorkMode cleanly switches between "usb_direct" (USB NCM only, Wi-Fi off),
@@ -409,8 +426,7 @@ func (c *Controller) SetWorkMode(ctx context.Context, mode string) error {
 		if err := c.SetHotspotEnabled(ctx, false); err != nil {
 			return err
 		}
-		c.ensureUSBUp(ctx)
-		return nil
+		return c.ensureUSBUp(ctx)
 	case "wifi_hotspot":
 		if err := c.SetHotspotEnabled(ctx, true); err != nil {
 			return err
@@ -422,8 +438,7 @@ func (c *Controller) SetWorkMode(ctx context.Context, mode string) error {
 		if err := c.SetHotspotEnabled(ctx, true); err != nil {
 			return err
 		}
-		c.ensureUSBUp(ctx)
-		return nil
+		return c.ensureUSBUp(ctx)
 	default:
 		return fmt.Errorf("不支持的工作模式: %s", mode)
 	}

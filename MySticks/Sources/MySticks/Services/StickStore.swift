@@ -30,6 +30,8 @@ final class StickStore {
     var speedTestCN: HTTPSpeedTestResult?
     var speedTestGlobal: HTTPSpeedTestResult?
     var runningSpeedTestRegion: String?
+    var stickSystemLogsOutput: String = ""
+    var isLoadingStickLogs: Bool = false
 
     private let bridge = ADBStickBridge()
     private let httpClient = StickHTTPClient()
@@ -392,7 +394,10 @@ final class StickStore {
             let needHotspot = (mode == .wifiHotspot || mode == .hybrid)
             runHardwareAction(stickID: id, label: "切换为\(mode.rawValue)") {
                 await self.ensureHTTPChannel(for: id)
-                if (try? await self.httpClient.setWorkMode(mode.apiValue, for: id)) == nil {
+                do {
+                    try await self.httpClient.setWorkMode(mode.apiValue, for: id)
+                } catch {
+                    AppLogger.shared.log(stickID: id, level: "WARN", message: "HTTP setWorkMode(\(mode.apiValue)) 失败: \(error.localizedDescription)，回退 ADB")
                     try await self.bridge.setHotspotEnabled(serial: serial, enabled: needHotspot)
                 }
             }
@@ -1355,11 +1360,31 @@ final class StickStore {
         }
     }
 
+    func fetchStickSystemLogs(for id: String) {
+        isLoadingStickLogs = true
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                let out = try await self.httpClient.fetchSystemLogs(for: id)
+                self.stickSystemLogsOutput = out.isEmpty ? "(无日志)" : out
+            } catch {
+                self.stickSystemLogsOutput = "读取棒内日志失败：\(error.localizedDescription)"
+            }
+            self.isLoadingStickLogs = false
+        }
+    }
+
+    func revealAppLogs() {
+        AppLogger.shared.revealLogDirectory()
+    }
+
     private func appendLog(to id: String, level: DiagnosticLogEntry.Level, message: String) {
+        AppLogger.shared.log(stickID: id, level: level.rawValue, message: message)
         updateStick(id) { stick in
             stick.logs.insert(DiagnosticLogEntry(date: Date(), level: level, message: message), at: 0)
-            if stick.logs.count > 80 {
-                stick.logs.removeLast(stick.logs.count - 80)
+            if stick.logs.count > 120 {
+                stick.logs.removeLast(stick.logs.count - 120)
             }
         }
     }

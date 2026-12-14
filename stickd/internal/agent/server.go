@@ -3,6 +3,7 @@ package agent
 import (
 	_ "embed"
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -64,7 +65,46 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/euicc/profile", s.handleEUICCProfile)
 	mux.HandleFunc("/api/v1/socks5", s.handleSOCKS5)
 	mux.HandleFunc("/api/v1/diagnostics", s.handleDiagnostics)
-	return localOnlyMiddleware(s.pinAuthMiddleware(mux))
+	mux.HandleFunc("/api/v1/logs", s.handleSystemLogs)
+	return localOnlyMiddleware(s.requestLogMiddleware(s.pinAuthMiddleware(mux)))
+}
+
+type statusCaptureWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusCaptureWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (s *Server) requestLogMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			next.ServeHTTP(w, r)
+			return
+		}
+		start := time.Now()
+		cw := &statusCaptureWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(cw, r)
+		log.Printf("[api] %s %s from=%s status=%d dur=%dms", r.Method, r.URL.Path, r.RemoteAddr, cw.status, time.Since(start).Milliseconds())
+	})
+}
+
+func (s *Server) handleSystemLogs(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Controller.Runner.Run(
+		r.Context(),
+		"sh", "-c",
+		"echo '=== stickd (mysticks-agent) ==='; journalctl -u mysticks-agent -n 45 --no-pager 2>/dev/null || true; "+
+			"echo '\n=== WireGuard (mysticks-wg-home) ==='; journalctl -u mysticks-wg-home -n 25 --no-pager 2>/dev/null || true; "+
+			"echo '\n=== ModemManager ==='; journalctl -u ModemManager -n 30 --no-pager 2>/dev/null || true",
+	)
+	if err != nil && strings.TrimSpace(out) == "" {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out})
 }
 
 func (s *Server) handleWebUI(w http.ResponseWriter, r *http.Request) {

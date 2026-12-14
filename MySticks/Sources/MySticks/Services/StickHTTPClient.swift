@@ -450,6 +450,12 @@ actor StickHTTPClient {
         return try JSONDecoder().decode(HTTPSpeedTestResult.self, from: data)
     }
 
+    func fetchSystemLogs(for stickID: String) async throws -> String {
+        let data = try await get(baseURL(for: stickID) + "/api/v1/logs", timeout: 6.0)
+        struct Resp: Decodable { let output: String }
+        return try JSONDecoder().decode(Resp.self, from: data).output
+    }
+
     func setRadioPolicy(allowedMode: String, bands: [String], for stickID: String) async throws {
         var obj: [String: Any] = [:]
         if !allowedMode.isEmpty { obj["allowed_mode"] = allowedMode }
