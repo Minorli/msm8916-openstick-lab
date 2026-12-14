@@ -34,6 +34,9 @@ final class StickStore {
     private var bundledPayload: BundledAgentPayload?
     private var autoSyncedBoardKeys: Set<String> = []
     private var seenIncomingSMSKeys: Set<String> = []
+    private var readSMSKeys: Set<String> = []
+    private var seenIncomingCallKeys: Set<String> = []
+    private var simulatedSMSAdded: Set<String> = []
     private var wakeObserver: NSObjectProtocol?
     private var pollTask: Task<Void, Never>?
     private var callTimerTask: Task<Void, Never>?
@@ -62,8 +65,11 @@ final class StickStore {
                 guard let self else { return }
                 self.appendLog(to: self.selectedStickID, level: .info, message: "检测到 Mac 从休眠唤醒，1.5 秒后自动重建 USB / ADB 控制通道…")
                 try? await Task.sleep(for: .milliseconds(1500))
-                if let serial = self.selectedStick.adbSerial {
-                    await self.bridge.ensureAgentForward(serial: serial)
+                for stick in self.sticks where stick.isConnected {
+                    if let serial = stick.adbSerial {
+                        let port = self.bridge.localAgentPort(for: stick.id, serial: serial)
+                        await self.bridge.ensureAgentForward(serial: serial, localPort: port)
+                    }
                 }
                 await self.pollOnce(showSuccessToast: false)
             }
@@ -270,13 +276,14 @@ final class StickStore {
             if let installed = snap.installedAgentManifest, snap.agentServiceActive {
                 sticks[idx].installedAgentSHA = snap.agentRunningHealthSHA.isEmpty ? installed.sha256 : snap.agentRunningHealthSHA
                 sticks[idx].agentCapabilities = installed.capabilities
+                let localPort = bridge.localAgentPort(for: snap.label, serial: snap.serial)
+                Task { [weak self] in
+                    guard let self else { return }
+                    await self.bridge.ensureAgentForward(serial: snap.serial, localPort: localPort)
+                    await self.enrichFromStickdHTTP(stickID: snap.label, localPort: localPort)
+                }
                 if bundleMatches && diskMatches && runningMatches {
                     sticks[idx].agentSyncState = .upToDate(version: installed.agentVersion, shaPrefix: String(bundled.effectiveBundleSHA.prefix(8)))
-                    Task { [weak self] in
-                        guard let self else { return }
-                        await self.bridge.ensureAgentForward(serial: snap.serial)
-                        await self.enrichFromStickdHTTP(stickID: snap.label)
-                    }
                 } else {
                     sticks[idx].agentSyncState = .updateAvailable(installedVersion: installed.agentVersion, bundledVersion: bundled.agentVersion)
                     if autoSyncAgentOnPlug && !autoSyncedBoardKeys.contains(syncKey) {
@@ -327,9 +334,15 @@ final class StickStore {
             }
         }
 
-        sticks[idx].voiceCapability = snap.hasSoundCard
-            ? .csFallbackOnly
-            : .untested
+        if snap.modemFailedReason == "sim-missing" {
+            sticks[idx].voiceCapability = .unavailable
+        } else if snap.hasSoundCard {
+            sticks[idx].voiceCapability = .csFallbackOnly
+        } else if !snap.voiceEmergencyOnly {
+            sticks[idx].voiceCapability = .signalingReadyNoAudio
+        } else {
+            sticks[idx].voiceCapability = .untested
+        }
 
         sticks[idx].currentDownloadMbps = (dlMbps * 100).rounded() / 100
         sticks[idx].currentUploadMbps = (ulMbps * 100).rounded() / 100
@@ -340,8 +353,8 @@ final class StickStore {
             sticks[idx].trafficHistory.removeFirst(sticks[idx].trafficHistory.count - 36)
         }
 
-        if !snap.smsItems.isEmpty {
-            sticks[idx].smsThreads = Self.groupLiveSMS(snap.smsItems)
+        if !snap.smsItems.isEmpty && !snap.agentServiceActive {
+            sticks[idx].smsThreads = mergeSMSThreads(stickID: snap.label, live: snap.smsItems, archived: [])
         }
 
         if wasDisconnected {
@@ -524,7 +537,8 @@ final class StickStore {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let output = try await self.bridge.deployOrUpgradeAgent(serial: serial, payload: payload)
+                let localPort = self.bridge.localAgentPort(for: id, serial: serial)
+                let output = try await self.bridge.deployOrUpgradeAgent(serial: serial, payload: payload, localPort: localPort)
                 self.appendLog(to: id, level: .ok, message: "stickd 部署并健康检查通过")
                 self.diagnosticOutput = output
                 self.showToast("stickd v\(payload.manifest.agentVersion) 部署成功并通过 /healthz 校验")
@@ -547,7 +561,8 @@ final class StickStore {
             return
         }
         runHardwareAction(stickID: id, label: "干净卸载棒内 stickd Agent") {
-            _ = try await self.bridge.uninstallAgent(serial: serial, installerURL: payload.installerURL)
+            let localPort = self.bridge.localAgentPort(for: id, serial: serial)
+            _ = try await self.bridge.uninstallAgent(serial: serial, installerURL: payload.installerURL, localPort: localPort)
         }
     }
 
@@ -608,6 +623,10 @@ final class StickStore {
         for id: String
     ) {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        if !demoModeEnabled && !macWiFiOnline && mode == .splitHomeOnly {
+            showToast("当前 Mac 未连接 Wi-Fi，无法切为「仅回家走 4G」（否则会断网）")
+            return
+        }
         let cleaned = subnets
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && $0.contains("/") && $0 != "0.0.0.0/0" }
@@ -621,11 +640,15 @@ final class StickStore {
                 stickID: id,
                 label: "应用棒内分流模式（\(mode.rawValue)，\(cleaned.count) 条回家网段）"
             ) {
+                let localPort = self.bridge.localAgentPort(for: id, serial: serial)
+                await self.bridge.ensureAgentForward(serial: serial, localPort: localPort)
+                await self.httpClient.setBaseURL("http://127.0.0.1:\(localPort)", for: id)
                 if (try? await self.httpClient.applyHomeRoutes(
                     subnets: cleaned,
                     mode: modeKey,
                     dnsServer: dnsServer,
-                    suffixes: cleanedSuffixes
+                    suffixes: cleanedSuffixes,
+                    for: id
                 )) == nil {
                     try await self.bridge.applyHomeRoutesOption121(serial: serial, subnets: cleaned, mode: mode)
                 }
@@ -643,20 +666,45 @@ final class StickStore {
 
     // MARK: - P0/P1/P2 Hardening, Backup Vault, WireGuard, Webhook & eUICC
 
-    private func enrichFromStickdHTTP(stickID: String) async {
+    private func ensureHTTPChannel(for id: String) async {
+        guard let stick = sticks.first(where: { $0.id == id }),
+              let serial = stick.adbSerial else { return }
+        let port = bridge.localAgentPort(for: id, serial: serial)
+        await bridge.ensureAgentForward(serial: serial, localPort: port)
+        await httpClient.setBaseURL("http://127.0.0.1:\(port)", for: id)
+    }
+
+    private func enrichFromStickdHTTP(stickID: String, localPort: Int) async {
         do {
-            let (st, baseURL) = try await httpClient.fetchStatus()
+            let (st, baseURL) = try await httpClient.fetchStatus(for: stickID, localPort: localPort)
             let nowUnix = Int64(Date().timeIntervalSince1970)
             let drift = Int(nowUnix - st.systemTimeUnix)
 
             // P0.1: Auto-sync stick RTC clock whenever drift > 5 seconds (prevents WireGuard/TLS failures!)
             if abs(drift) > 5 {
-                try? await httpClient.syncSystemTime(unix: nowUnix)
+                try? await httpClient.syncSystemTime(unix: nowUnix, for: stickID)
                 appendLog(to: stickID, level: .ok, message: "检测到棒内无电池时钟偏差 \(drift)s，已自动对齐至 Mac 标准时间")
             }
 
-            let fetchedPIN = (try? await httpClient.fetchWebPIN()) ?? ""
-            let fetchedHook = try? await httpClient.fetchWebhookConfig()
+            let fetchedPIN = (try? await httpClient.fetchWebPIN(for: stickID)) ?? ""
+            let fetchedHook = try? await httpClient.fetchWebhookConfig(for: stickID)
+            let fetchedWG = try? await httpClient.fetchWireGuard(for: stickID)
+            let fetchedArchive = (try? await httpClient.fetchSMSArchive(for: stickID)) ?? []
+
+            let resolvedLiveCalls: [LiveCallRecord] = (st.activeCalls ?? []).map { c in
+                LiveCallRecord(
+                    id: c.id,
+                    number: c.number,
+                    direction: c.direction,
+                    state: c.state,
+                    stateReason: c.stateReason,
+                    audioPort: c.audioPort
+                )
+            }
+            let liveSMSConverted: [LiveSMSItem] = st.smsItems.map {
+                LiveSMSItem(id: $0.id, number: $0.number, text: $0.text, timestamp: $0.timestamp, state: $0.state)
+            }
+            let mergedThreads = mergeSMSThreads(stickID: stickID, live: liveSMSConverted, archived: fetchedArchive)
 
             updateStick(stickID) { s in
                 s.transport = baseURL.contains("192.168.68.1") ? .usbEthernet : .stickdHTTP
@@ -664,15 +712,38 @@ final class StickStore {
                 s.flashGuardEnabled = st.flashGuardEnabled
                 s.mssClampingActive = st.mssClampingActive
                 s.sshWeakPasswordWarn = st.sshWeakPasswordWarn
-                s.wgInstalled = st.wgInstalled
-                s.wgConfigured = st.wgConfigured
-                s.wgActive = st.wgActive
+                s.wgInstalled = fetchedWG?.installed ?? st.wgInstalled
+                s.wgConfigured = fetchedWG?.configured ?? st.wgConfigured
+                s.wgActive = fetchedWG?.active ?? st.wgActive
+                let egressRaw = fetchedWG?.egressMode ?? st.wgEgressMode ?? (s.wgActive ? "home" : "off")
+                s.wgEgressMode = WireGuardEgressMode(apiValue: egressRaw)
+                if let redacted = fetchedWG?.configRedacted {
+                    s.wgConfigPreview = redacted
+                }
+                if !st.vpnStatusSummary.isEmpty {
+                    s.vpnStatusSummary = st.vpnStatusSummary
+                }
                 s.homeDNSServer = st.homeDNSServer
                 s.homeDNSSuffixes = st.homeDNSSuffixes
                 s.powerSource = st.powerSource
-                s.smsArchiveCount = st.smsArchiveCount
+                s.smsArchiveCount = max(st.smsArchiveCount, fetchedArchive.count)
                 s.lpacInstalled = st.lpacInstalled
                 s.monthlyUsedGB = Double(st.monthlyRxBytes + st.monthlyTxBytes) / 1_073_741_824.0
+                s.liveCalls = resolvedLiveCalls
+                if s.isSIMMissing {
+                    s.voiceCapability = .unavailable
+                } else if s.hasSoundCard {
+                    s.voiceCapability = .csFallbackOnly
+                } else if !s.voiceEmergencyOnly {
+                    s.voiceCapability = .signalingReadyNoAudio
+                } else {
+                    s.voiceCapability = .untested
+                }
+                if !mergedThreads.isEmpty {
+                    s.smsThreads = mergedThreads
+                } else if !s.isSIMMissing && !simulatedSMSAdded.contains(stickID) {
+                    s.smsThreads = []
+                }
                 if !fetchedPIN.isEmpty { s.webPIN = fetchedPIN }
                 if let h = fetchedHook {
                     s.webhookURL = h.webhookURL
@@ -681,11 +752,33 @@ final class StickStore {
                 }
             }
 
+            // Sync active call timer with real modem call state for selected stick
+            if stickID == selectedStickID {
+                if let active = resolvedLiveCalls.first(where: { $0.isActiveOrConnecting }) {
+                    if activeCallNumber != active.number {
+                        activeCallNumber = active.number
+                        activeCallDuration = 0
+                        startCallDurationTimer()
+                    }
+                } else if !demoModeEnabled, activeCallNumber != nil {
+                    stopCallDurationTimer()
+                }
+            }
+
+            // Notify on newly ringing incoming calls
+            for call in resolvedLiveCalls where call.isRingingIn {
+                let key = "\(stickID)|call|\(call.id)|\(call.number)"
+                if seenIncomingCallKeys.insert(key).inserted {
+                    SMSNotifier.shared.postIncomingCall(number: call.number, stickLabel: stickID)
+                    appendLog(to: stickID, level: .info, message: "收到来电：\(call.number)（Call #\(call.id)）")
+                }
+            }
+
             // Post native macOS notification for newly arrived real incoming SMS
             for item in st.smsItems where item.state.lowercased() != "sent" {
                 let key = "\(stickID)|\(item.id)|\(item.number)|\(item.text)"
                 if seenIncomingSMSKeys.insert(key).inserted {
-                    let msg = SMSMessage(sender: item.number, body: item.text, date: Date(), isIncoming: true, isRead: false)
+                    let msg = SMSMessage(sender: item.number, body: item.text, date: Self.parseSMSTimestamp(item.timestamp), isIncoming: true, isRead: false)
                     SMSNotifier.shared.postIncomingSMS(sender: item.number, body: item.text, otp: msg.extractedOTP)
                 }
             }
@@ -737,7 +830,8 @@ final class StickStore {
         let target = !stick.flashGuardEnabled
         if stick.isLiveHardware, !demoModeEnabled {
             runHardwareAction(stickID: id, label: target ? "开启 eMMC 闪存延寿（journald 仅写内存）" : "关闭 eMMC 闪存延寿") {
-                try await self.httpClient.setFlashGuard(enabled: target)
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.setFlashGuard(enabled: target, for: id)
             }
         } else {
             updateStick(id) { s in s.flashGuardEnabled = target }
@@ -751,19 +845,60 @@ final class StickStore {
             return
         }
         runHardwareAction(stickID: id, label: "更新热点 Web 管理台 PIN") {
-            _ = try await self.httpClient.setWebPIN(trimmed)
+            await self.ensureHTTPChannel(for: id)
+            _ = try await self.httpClient.setWebPIN(trimmed, for: id)
         }
     }
 
     func saveWireGuard(config: String?, enabled: Bool?, for id: String) {
         runHardwareAction(stickID: id, label: enabled == true ? "启动 WireGuard 回家隧道" : (enabled == false ? "停止 WireGuard 隧道" : "保存 WireGuard 配置")) {
-            try await self.httpClient.saveWireGuard(config: config, enabled: enabled)
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.saveWireGuard(config: config, enabled: enabled, for: id)
+        }
+    }
+
+    func setWireGuardEgressMode(_ mode: WireGuardEgressMode, for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        if !stick.isLiveHardware || demoModeEnabled {
+            updateStick(id) { s in
+                s.wgEgressMode = mode
+                s.wgActive = (mode != .off)
+            }
+            showToast("已切换棒子出口为「\(mode.rawValue)」（演示）")
+            return
+        }
+        if mode != .off && !stick.wgConfigured {
+            showToast("棒内尚未导入 WireGuard 配置，请先点击「编辑配置」保存 /opt/mysticks/wg/home.conf")
+            return
+        }
+        let subnets = stick.homeSubnets
+        let homeDNS = stick.homeDNSServer
+        runHardwareAction(stickID: id, label: "切换棒子出口为「\(mode.rawValue)」") {
+            await self.ensureHTTPChannel(for: id)
+            let info = try await self.httpClient.setWireGuardEgressMode(
+                mode.apiValue,
+                homeSubnets: subnets,
+                homeDNS: homeDNS,
+                for: id
+            )
+            await MainActor.run {
+                self.updateStick(id) { s in
+                    s.wgActive = info.active
+                    s.wgConfigured = info.configured
+                    s.wgInstalled = info.installed
+                    s.wgEgressMode = WireGuardEgressMode(apiValue: info.egressMode ?? mode.apiValue)
+                    if let redacted = info.configRedacted {
+                        s.wgConfigPreview = redacted
+                    }
+                }
+            }
         }
     }
 
     func saveWebhook(url: String, kind: String, autoClean: Bool, for id: String) {
         runHardwareAction(stickID: id, label: "保存短信远程转发与 SIM 自动清理设置") {
-            try await self.httpClient.saveWebhookConfig(url: url, kind: kind, autoClean: autoClean)
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.saveWebhookConfig(url: url, kind: kind, autoClean: autoClean, for: id)
         }
     }
 
@@ -771,7 +906,8 @@ final class StickStore {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let info = try await self.httpClient.fetchEUICCInfo()
+                await self.ensureHTTPChannel(for: id)
+                let info = try await self.httpClient.fetchEUICCInfo(for: id)
                 self.updateStick(id) { s in
                     s.lpacInstalled = info.lpacInstalled
                     s.euiccMessage = info.message
@@ -785,7 +921,8 @@ final class StickStore {
 
     func downloadEUICCProfile(activationCode: String, for id: String) {
         runHardwareAction(stickID: id, label: "通过 QMI lpac 下载 eSIM Profile") {
-            _ = try await self.httpClient.downloadEUICC(activationCode: activationCode)
+            await self.ensureHTTPChannel(for: id)
+            _ = try await self.httpClient.downloadEUICC(activationCode: activationCode, for: id)
         }
     }
 
@@ -816,6 +953,10 @@ final class StickStore {
             guard let tIdx = stick.smsThreads.firstIndex(where: { $0.contact == contact }) else { return }
             for mIdx in stick.smsThreads[tIdx].messages.indices {
                 stick.smsThreads[tIdx].messages[mIdx].isRead = true
+                let k = stick.smsThreads[tIdx].messages[mIdx].storageKey
+                if !k.isEmpty {
+                    readSMSKeys.insert("\(stickID)|\(k)")
+                }
             }
         }
     }
@@ -830,8 +971,11 @@ final class StickStore {
                 showToast("当前棒子未检测到 SIM 卡（sim-missing），无法发短信")
                 return
             }
-            runHardwareAction(stickID: stickID, label: "通过 ModemManager 发送短信至 \(contact)") {
-                try await self.bridge.sendSMS(serial: serial, number: contact, body: trimmed)
+            runHardwareAction(stickID: stickID, label: "发送短信至 \(contact)") {
+                await self.ensureHTTPChannel(for: stickID)
+                if (try? await self.httpClient.sendSMS(number: contact, text: trimmed, for: stickID)) == nil {
+                    try await self.bridge.sendSMS(serial: serial, number: contact, body: trimmed)
+                }
             }
         }
 
@@ -845,10 +989,27 @@ final class StickStore {
         }
     }
 
+    func deleteSMS(_ message: SMSMessage, for stickID: String) {
+        guard let stick = sticks.first(where: { $0.id == stickID }) else { return }
+        if stick.isLiveHardware, !demoModeEnabled, (!message.modemSMSID.isEmpty || !message.storageKey.isEmpty) {
+            runHardwareAction(stickID: stickID, label: "删除短信") {
+                await self.ensureHTTPChannel(for: stickID)
+                try await self.httpClient.deleteSMS(id: message.modemSMSID, key: message.storageKey, for: stickID)
+            }
+        }
+        updateStick(stickID) { s in
+            for idx in s.smsThreads.indices {
+                s.smsThreads[idx].messages.removeAll { $0.id == message.id || (!message.storageKey.isEmpty && $0.storageKey == message.storageKey) }
+            }
+            s.smsThreads.removeAll { $0.messages.isEmpty }
+        }
+    }
+
     func simulateIncomingOTP(for id: String) {
+        simulatedSMSAdded.insert(id)
         let code = String(Int.random(in: 100000...999999))
         let body = "【Homelab 验证】您的登录验证码是 \(code)，5 分钟内有效，请勿泄露给他人。"
-        let msg = SMSMessage(sender: "10690999", body: body, date: Date(), isIncoming: true, isRead: false)
+        let msg = SMSMessage(sender: "10690999", body: body, date: Date(), isIncoming: true, isRead: false, storageKey: "sim-\(code)")
         updateStick(id) { stick in
             if let idx = stick.smsThreads.firstIndex(where: { $0.contact == "10690999" }) {
                 stick.smsThreads[idx].messages.append(msg)
@@ -869,6 +1030,23 @@ final class StickStore {
 
     // MARK: - Voice Call
 
+    private func startCallDurationTimer() {
+        callTimerTask?.cancel()
+        callTimerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                await MainActor.run { self?.activeCallDuration += 1 }
+            }
+        }
+    }
+
+    private func stopCallDurationTimer() {
+        callTimerTask?.cancel()
+        callTimerTask = nil
+        activeCallNumber = nil
+        activeCallDuration = 0
+    }
+
     func startCall(number: String) {
         let clean = number.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
@@ -879,33 +1057,67 @@ final class StickStore {
                 showToast("未插 SIM 卡（仅紧急呼叫模式），请插卡后或切演示模式测试")
                 return
             }
-            runHardwareAction(stickID: stick.id, label: "通过 ModemManager 发起呼叫 \(clean)") {
-                _ = try await self.bridge.startCall(serial: serial, number: clean)
+            runHardwareAction(stickID: stick.id, label: "发起呼叫 \(clean)") {
+                await self.ensureHTTPChannel(for: stick.id)
+                if (try? await self.httpClient.dialCall(number: clean, for: stick.id)) == nil {
+                    _ = try await self.bridge.startCall(serial: serial, number: clean)
+                }
             }
         }
 
         activeCallNumber = clean
         activeCallDuration = 0
-        callTimerTask?.cancel()
-        callTimerTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                await MainActor.run { self?.activeCallDuration += 1 }
+        startCallDurationTimer()
+    }
+
+    func acceptCall(_ call: LiveCallRecord, for stickID: String) {
+        runHardwareAction(stickID: stickID, label: "接听来电 \(call.number)") {
+            await self.ensureHTTPChannel(for: stickID)
+            try await self.httpClient.acceptCall(id: call.id, for: stickID)
+        }
+    }
+
+    func hangupCall(_ call: LiveCallRecord? = nil, for stickID: String? = nil) {
+        let targetID = stickID ?? selectedStickID
+        guard let stick = sticks.first(where: { $0.id == targetID }) else { return }
+        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled, !stick.isSIMMissing {
+            let label = call.map { "挂断 \($0.number)" } ?? "挂断所有通话"
+            runHardwareAction(stickID: targetID, label: label) {
+                await self.ensureHTTPChannel(for: targetID)
+                if (try? await self.httpClient.hangupCall(id: call?.id, for: targetID)) == nil {
+                    try await self.bridge.hangupAllCalls(serial: serial)
+                }
+            }
+        }
+        stopCallDurationTimer()
+    }
+
+    func endCall() {
+        hangupCall(nil, for: selectedStickID)
+    }
+
+    func sendDTMF(_ digit: String, for stickID: String) {
+        guard let stick = sticks.first(where: { $0.id == stickID }),
+              let active = stick.liveCalls.first(where: { $0.state.lowercased() == "active" }) else {
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.ensureHTTPChannel(for: stickID)
+            do {
+                try await self.httpClient.sendDTMF(id: active.id, dtmf: digit, for: stickID)
+                self.showToast("已发送 DTMF 按键：\(digit)")
+            } catch {
+                self.showToast("发送按键失败：\(error.localizedDescription)")
             }
         }
     }
 
-    func endCall() {
-        let stick = selectedStick
-        if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled, !stick.isSIMMissing {
-            runHardwareAction(stickID: stick.id, label: "挂断所有通话") {
-                try await self.bridge.hangupAllCalls(serial: serial)
-            }
+    func clearTerminatedCalls(for stickID: String) {
+        runHardwareAction(stickID: stickID, label: "清理已结束通话记录") {
+            await self.ensureHTTPChannel(for: stickID)
+            try await self.httpClient.clearTerminatedCalls(for: stickID)
         }
-        callTimerTask?.cancel()
-        callTimerTask = nil
-        activeCallNumber = nil
-        activeCallDuration = 0
     }
 
     // MARK: - Helpers
@@ -988,16 +1200,68 @@ final class StickStore {
         }
     }
 
-    private static func groupLiveSMS(_ items: [LiveSMSItem]) -> [SMSThread] {
-        var map: [String: [SMSMessage]] = [:]
-        for item in items {
+    private static func parseSMSTimestamp(_ raw: String) -> Date {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "--" else { return Date() }
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = isoFrac.date(from: trimmed) { return d }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        if let d = iso.date(from: trimmed) { return d }
+        return Date()
+    }
+
+    private func mergeSMSThreads(stickID: String, live: [LiveSMSItem], archived: [HTTPArchivedSMS]) -> [SMSThread] {
+        var dedup: [String: SMSMessage] = [:]
+        var contactMap: [String: String] = [:]
+
+        for item in archived {
+            let key = item.key.isEmpty ? "\(item.number)|\(item.timestamp)|\(item.text)" : item.key
             let incoming = item.state.lowercased() != "sent"
-            let msg = SMSMessage(sender: incoming ? item.number : "我", body: item.text, date: Date(), isIncoming: incoming, isRead: false)
-            map[item.number, default: []].append(msg)
+            let date = Self.parseSMSTimestamp(item.timestamp.isEmpty ? (item.savedAt ?? "") : item.timestamp)
+            let isRead = !incoming || readSMSKeys.contains("\(stickID)|\(key)")
+            dedup[key] = SMSMessage(
+                sender: incoming ? item.number : "我",
+                body: item.text,
+                date: date,
+                isIncoming: incoming,
+                isRead: isRead,
+                storageKey: key,
+                modemSMSID: item.id
+            )
+            contactMap[key] = item.number
         }
-        return map.map { key, msgs in
-            SMSThread(contact: key, displayName: key, messages: msgs)
-        }.sorted { $0.contact < $1.contact }
+
+        for item in live {
+            let key = "\(item.number)|\(item.timestamp)|\(item.text)"
+            let incoming = item.state.lowercased() != "sent"
+            let date = Self.parseSMSTimestamp(item.timestamp)
+            let isRead = !incoming || readSMSKeys.contains("\(stickID)|\(key)")
+            dedup[key] = SMSMessage(
+                sender: incoming ? item.number : "我",
+                body: item.text,
+                date: date,
+                isIncoming: incoming,
+                isRead: isRead,
+                storageKey: key,
+                modemSMSID: item.id
+            )
+            contactMap[key] = item.number
+        }
+
+        var grouped: [String: [SMSMessage]] = [:]
+        for (key, msg) in dedup {
+            let contact = contactMap[key] ?? msg.sender
+            grouped[contact, default: []].append(msg)
+        }
+        return grouped.map { contact, msgs in
+            SMSThread(
+                contact: contact,
+                displayName: contact,
+                messages: msgs.sorted { $0.date < $1.date }
+            )
+        }.sorted { ($0.lastMessage?.date ?? .distantPast) > ($1.lastMessage?.date ?? .distantPast) }
     }
 
     // MARK: - Initial Inventory (Matches README.md 1917 & 1679)
@@ -1050,6 +1314,9 @@ final class StickStore {
             wgInstalled: false,
             wgConfigured: false,
             wgActive: false,
+            wgEgressMode: .off,
+            wgConfigPreview: "",
+            liveCalls: [],
             mssClampingActive: false,
             flashGuardEnabled: false,
             sshWeakPasswordWarn: false,

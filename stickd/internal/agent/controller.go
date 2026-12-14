@@ -195,12 +195,29 @@ func (c *Controller) SwitchUSBProtocol(ctx context.Context, mode string) error {
 		}
 	}
 
+	// Derive unique per-stick USB MACs so two sticks never collide in macOS IONetworkStack.
+	hostName, _ := os.Hostname()
+	label := ExtractLabel(hostName)
+	devMAC, hostMAC := "02:19:17:00:19:17", "02:19:17:00:19:18"
+	if label == "1679" {
+		devMAC, hostMAC = "02:19:17:00:16:79", "02:19:17:00:16:7a"
+	} else if label != "1917" && len(label) >= 2 {
+		b1 := byte(label[0])
+		b2 := byte(label[len(label)-1])
+		devMAC = fmt.Sprintf("02:19:17:00:%02x:%02x", b1, b2&0xfe)
+		hostMAC = fmt.Sprintf("02:19:17:00:%02x:%02x", b1, (b2&0xfe)|0x01)
+	}
+	osDescUse := "0"
+	if mode == "RNDIS" {
+		osDescUse = "1"
+	}
+
 	createNet := "# ADB only"
 	if funcDir != "" {
 		createNet = fmt.Sprintf(`mkdir -p "$G/functions/%s"
-echo "02:19:17:00:00:01" > "$G/functions/%s/dev_addr" || true
-echo "02:19:17:00:00:02" > "$G/functions/%s/host_addr" || true
-ln -s "$G/functions/%s" "$G/configs/c1.1/%s"`, funcDir, funcDir, funcDir, funcDir, funcDir)
+echo "%s" > "$G/functions/%s/dev_addr" || true
+echo "%s" > "$G/functions/%s/host_addr" || true
+ln -s "$G/functions/%s" "$G/configs/c1.1/%s"`, funcDir, devMAC, funcDir, hostMAC, funcDir, funcDir, funcDir)
 	}
 
 	script := fmt.Sprintf(`#!/bin/sh
@@ -223,6 +240,7 @@ done
 for d in "$G/functions"/rndis.* "$G/functions"/ecm.* "$G/functions"/ncm.*; do
     [ -d "$d" ] && rmdir "$d" || true
 done
+echo %s > "$G/os_desc/use" 2>/dev/null || true
 echo %s > "$G/bDeviceClass" || true
 echo %s > "$G/bDeviceSubClass" || true
 echo %s > "$G/bDeviceProtocol" || true
@@ -244,11 +262,12 @@ if ! echo "$UDC" > "$G/UDC"; then
 fi
 sleep 1.5
 nmcli -c no con up usb || true
-`, devClass, devSubClass, devProto, pid, createNet)
+`, osDescUse, devClass, devSubClass, devProto, pid, createNet)
 
 	if err := os.WriteFile("/tmp/mysticks_usb_switch.sh", []byte(script), 0o755); err != nil {
 		return err
 	}
+	_, _ = c.Runner.Run(ctx, "systemctl", "reset-failed", "mysticks-usb-switch")
 	_, err := c.Runner.Run(ctx, "systemd-run", "-p", "KillMode=none", "--unit=mysticks-usb-switch", "--collect", "/tmp/mysticks_usb_switch.sh")
 	return err
 }
@@ -272,19 +291,112 @@ func (c *Controller) SetAirplane(ctx context.Context, enabled bool) error {
 	return nil
 }
 
-func (c *Controller) SendSMS(ctx context.Context, number, text string) error {
-	cleanNum := strings.ReplaceAll(number, "'", "")
-	cleanText := strings.ReplaceAll(text, "'", "")
+func (c *Controller) SendSMS(ctx context.Context, number, text string) (string, error) {
+	cleanNum := strings.TrimSpace(strings.ReplaceAll(number, "'", ""))
+	cleanText := strings.TrimSpace(strings.ReplaceAll(text, "'", "’"))
+	if cleanNum == "" || cleanText == "" {
+		return "", fmt.Errorf("号码和短信内容不能为空")
+	}
 	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", fmt.Sprintf("--messaging-create-sms=text='%s',number='%s'", cleanText, cleanNum))
 	if err != nil {
-		return fmt.Errorf("创建短信失败: %s", strings.TrimSpace(out))
+		return "", fmt.Errorf("创建短信失败: %s", strings.TrimSpace(out))
 	}
 	m := smsIDRegex.FindStringSubmatch(out)
 	if len(m) < 2 {
-		return fmt.Errorf("无法解析短信 ID: %s", strings.TrimSpace(out))
+		return "", fmt.Errorf("无法解析短信 ID: %s", strings.TrimSpace(out))
 	}
 	if out2, err := c.Runner.Run(ctx, "mmcli", "-s", m[1], "--send"); err != nil {
-		return fmt.Errorf("发送短信失败: %s", strings.TrimSpace(out2))
+		return "", fmt.Errorf("发送短信失败: %s", strings.TrimSpace(out2))
+	}
+	return m[1], nil
+}
+
+func (c *Controller) DeleteModemSMS(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	_, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-delete-sms="+id)
+	return err
+}
+
+func (c *Controller) DialCall(ctx context.Context, number string) (string, error) {
+	var b strings.Builder
+	for _, r := range number {
+		if (r >= '0' && r <= '9') || r == '+' || r == '*' || r == '#' {
+			b.WriteRune(r)
+		}
+	}
+	safeNum := b.String()
+	if safeNum == "" {
+		return "", fmt.Errorf("无效号码")
+	}
+	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--voice-create-call=number="+safeNum)
+	if err != nil {
+		return "", fmt.Errorf("创建呼叫失败: %s", strings.TrimSpace(out))
+	}
+	m := callIDRegex.FindStringSubmatch(out)
+	if len(m) < 2 {
+		return "", fmt.Errorf("无法解析呼叫 ID: %s", strings.TrimSpace(out))
+	}
+	if out2, err := c.Runner.Run(ctx, "mmcli", "-o", m[1], "--start"); err != nil {
+		return "", fmt.Errorf("发起呼叫失败: %s", strings.TrimSpace(out2))
+	}
+	return m[1], nil
+}
+
+func (c *Controller) AcceptCall(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("缺少呼叫 ID")
+	}
+	out, err := c.Runner.Run(ctx, "mmcli", "-o", id, "--accept")
+	if err != nil {
+		return fmt.Errorf("接听失败: %s", strings.TrimSpace(out))
+	}
+	return nil
+}
+
+func (c *Controller) HangupCall(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--voice-hangup-all")
+		if err != nil {
+			return fmt.Errorf("挂断失败: %s", strings.TrimSpace(out))
+		}
+		return nil
+	}
+	out, err := c.Runner.Run(ctx, "mmcli", "-o", id, "--hangup")
+	if err != nil {
+		return fmt.Errorf("挂断失败: %s", strings.TrimSpace(out))
+	}
+	return nil
+}
+
+func (c *Controller) SendDTMF(ctx context.Context, id, dtmf string) error {
+	id = strings.TrimSpace(id)
+	dtmf = strings.TrimSpace(dtmf)
+	if id == "" || dtmf == "" {
+		return fmt.Errorf("缺少呼叫 ID 或按键")
+	}
+	out, err := c.Runner.Run(ctx, "mmcli", "-o", id, "--send-dtmf="+dtmf)
+	if err != nil {
+		return fmt.Errorf("发送按键音失败: %s", strings.TrimSpace(out))
+	}
+	return nil
+}
+
+func (c *Controller) ClearTerminatedCalls(ctx context.Context) error {
+	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--voice-list-calls")
+	if err != nil {
+		return nil
+	}
+	for _, line := range nonEmptyLines(out) {
+		if strings.Contains(line, "(terminated)") {
+			if m := callIDRegex.FindStringSubmatch(line); len(m) >= 2 {
+				_, _ = c.Runner.Run(ctx, "mmcli", "-m", "any", "--voice-delete-call="+m[1])
+			}
+		}
 	}
 	return nil
 }

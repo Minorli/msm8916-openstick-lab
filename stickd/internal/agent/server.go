@@ -41,8 +41,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/modem/apn", s.handleAPN)
 	mux.HandleFunc("/api/v1/modem/airplane", s.handleAirplane)
 	mux.HandleFunc("/api/v1/sms/send", s.handleSendSMS)
+	mux.HandleFunc("/api/v1/sms/delete", s.handleDeleteSMS)
 	mux.HandleFunc("/api/v1/sms/archive", s.handleSMSArchive)
 	mux.HandleFunc("/api/v1/sms/webhook", s.handleSMSWebhook)
+	mux.HandleFunc("/api/v1/voice/dial", s.handleVoiceDial)
+	mux.HandleFunc("/api/v1/voice/accept", s.handleVoiceAccept)
+	mux.HandleFunc("/api/v1/voice/hangup", s.handleVoiceHangup)
+	mux.HandleFunc("/api/v1/voice/dtmf", s.handleVoiceDTMF)
+	mux.HandleFunc("/api/v1/voice/clear", s.handleVoiceClear)
 	mux.HandleFunc("/api/v1/euicc/info", s.handleEUICCInfo)
 	mux.HandleFunc("/api/v1/euicc/download", s.handleEUICCDownload)
 	mux.HandleFunc("/api/v1/euicc/profile", s.handleEUICCProfile)
@@ -252,9 +258,11 @@ func (s *Server) handleWireGuard(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		inst, conf, act := WireGuardState(r.Context(), s.Controller.Runner)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"installed":  inst,
-			"configured": conf,
-			"active":     act,
+			"installed":       inst,
+			"configured":      conf,
+			"active":          act,
+			"egress_mode":     ReadWireGuardEgressMode(act),
+			"config_redacted": ReadRedactedWireGuardConfig(),
 		})
 		return
 	}
@@ -263,8 +271,11 @@ func (s *Server) handleWireGuard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Config  *string `json:"config"`
-		Enabled *bool   `json:"enabled"`
+		Config        *string  `json:"config"`
+		Enabled       *bool    `json:"enabled"`
+		EgressMode    *string  `json:"egress_mode"`
+		HomeSubnets   []string `json:"home_subnets"`
+		HomeDNSServer string   `json:"home_dns_server"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -276,14 +287,26 @@ func (s *Server) handleWireGuard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.Enabled != nil {
+	if req.EgressMode != nil && strings.TrimSpace(*req.EgressMode) != "" {
+		if err := s.Controller.SetWireGuardEgressMode(r.Context(), *req.EgressMode, req.HomeSubnets, req.HomeDNSServer); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else if req.Enabled != nil {
 		if err := s.Controller.SetWireGuardEnabled(r.Context(), *req.Enabled); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
 	inst, conf, act := WireGuardState(r.Context(), s.Controller.Runner)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": inst, "configured": conf, "active": act})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":              true,
+		"installed":       inst,
+		"configured":      conf,
+		"active":          act,
+		"egress_mode":     ReadWireGuardEgressMode(act),
+		"config_redacted": ReadRedactedWireGuardConfig(),
+	})
 }
 
 func (s *Server) handleSIMSwitch(w http.ResponseWriter, r *http.Request) {
@@ -363,10 +386,120 @@ func (s *Server) handleSendSMS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.Controller.SendSMS(r.Context(), req.Number, req.Text); err != nil {
+	smsID, err := s.Controller.SendSMS(r.Context(), req.Number, req.Text)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if s.SMS != nil {
+		s.SMS.RecordSent(smsID, req.Number, req.Text)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": smsID})
+}
+
+func (s *Server) handleDeleteSMS(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		ID  string `json:"id"`
+		Key string `json:"key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.ID != "" {
+		_ = s.Controller.DeleteModemSMS(r.Context(), req.ID)
+	}
+	if s.SMS != nil {
+		s.SMS.Delete(req.Key, req.ID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleVoiceDial(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		Number string `json:"number"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	callID, err := s.Controller.DialCall(r.Context(), req.Number)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": callID})
+}
+
+func (s *Server) handleVoiceAccept(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Controller.AcceptCall(r.Context(), req.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleVoiceHangup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := s.Controller.HangupCall(r.Context(), req.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleVoiceDTMF(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		ID   string `json:"id"`
+		DTMF string `json:"dtmf"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Controller.SendDTMF(r.Context(), req.ID, req.DTMF); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleVoiceClear(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	_ = s.Controller.ClearTerminatedCalls(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

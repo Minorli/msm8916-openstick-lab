@@ -46,6 +46,14 @@ struct MessagesView: View {
                     .font(.headline)
                 Spacer()
                 Button {
+                    store.refreshNow()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .help("刷新收件箱")
+
+                Button {
                     isComposingNew = true
                     newRecipient = ""
                 } label: {
@@ -144,15 +152,30 @@ struct MessagesView: View {
                 LazyVStack(spacing: 12) {
                     if !isComposingNew, let thread = activeThread {
                         ForEach(thread.messages) { msg in
-                            MessageBubbleView(message: msg) { otp in
-                                store.copyToClipboard(otp, label: "已复制验证码")
-                            }
+                            MessageBubbleView(
+                                message: msg,
+                                onCopyOTP: { otp in
+                                    store.copyToClipboard(otp, label: "已复制验证码")
+                                },
+                                onDelete: {
+                                    store.deleteSMS(msg, for: stick.id)
+                                }
+                            )
                         }
                     } else if isComposingNew {
                         ContentUnavailableView(
                             "新短信",
                             systemImage: "paperplane",
                             description: Text("在上方输入号码并在底部编写短信内容，通过 \(stick.label) 发送。")
+                        )
+                        .padding(.top, 80)
+                    } else {
+                        ContentUnavailableView(
+                            "收件箱为空",
+                            systemImage: "message",
+                            description: Text(stick.isSIMMissing
+                                ? "当前未插 SIM 卡，插卡后收到的短信与验证码将自动同步并归档。"
+                                : "收到新短信或点击左上角新建发送后将实时显示在这里。")
                         )
                         .padding(.top, 80)
                     }
@@ -219,6 +242,7 @@ struct MessagesView: View {
 private struct MessageBubbleView: View {
     let message: SMSMessage
     let onCopyOTP: (String) -> Void
+    let onDelete: () -> Void
 
     var body: some View {
         HStack {
@@ -254,9 +278,19 @@ private struct MessageBubbleView: View {
                         .controlSize(.mini)
                     }
 
-                    Text(message.date, style: .time)
+                    Text(message.date, format: .dateTime.month().day().hour().minute())
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
+
+                    Button(role: .destructive) {
+                        onDelete()
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("删除此短信")
                 }
             }
 

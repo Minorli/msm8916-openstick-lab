@@ -64,13 +64,19 @@ struct MenuBarPopoverView: View {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     controlTile(
-                        title: "SOCKS5 代理",
-                        subtitle: stick.socks5Running ? "127.0.0.1:\(stick.socks5Port)" : "未启动",
-                        symbol: "arrow.triangle.branch",
-                        isActive: stick.isConnected && stick.socks5Running,
-                        activeColor: .blue
+                        title: "科学上网 / 回家",
+                        subtitle: stick.wgEgressMode.shortLabel,
+                        symbol: stick.wgEgressMode == .globalHome ? "globe.asia.australia.fill" : "lock.shield.fill",
+                        isActive: stick.isConnected && stick.wgActive,
+                        activeColor: stick.wgEgressMode == .globalHome ? .purple : .blue
                     ) {
-                        store.toggleSOCKS5Proxy(for: stick.id)
+                        let next: WireGuardEgressMode
+                        switch stick.wgEgressMode {
+                        case .off: next = .homeOnly
+                        case .homeOnly: next = .globalHome
+                        case .globalHome: next = .homeOnly
+                        }
+                        store.setWireGuardEgressMode(next, for: stick.id)
                     }
 
                     controlTile(

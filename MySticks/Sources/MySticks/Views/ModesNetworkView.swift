@@ -24,12 +24,11 @@ struct ModesNetworkView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                workModeSection
                 homeSplitRoutingSection
                 wireGuardSection
+                workModeSection
                 usbProtocolSection
                 wifiRadioSection
-                socks5Section
                 cellularSection
             }
             .padding(22)
@@ -37,9 +36,19 @@ struct ModesNetworkView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { syncDrafts() }
         .onChange(of: stick.id) { _, _ in syncDrafts() }
+        .onChange(of: store.macWiFiOnline) { _, wifiOnline in
+            if !wifiOnline && !store.demoModeEnabled {
+                draftRoutingMode = .full4GAndHome
+            }
+        }
         .onChange(of: stick.homeSubnets) { _, newVal in
             if draftSubnets.isEmpty && !newVal.isEmpty {
                 draftSubnets = newVal
+            }
+        }
+        .onChange(of: stick.wgConfigPreview) { _, newVal in
+            if !showWGEditor && !newVal.isEmpty {
+                draftWGConfig = newVal
             }
         }
     }
@@ -102,9 +111,9 @@ struct ModesNetworkView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
-                        Text("回家分流与断网自动兜底")
+                        Text("① Mac 怎么用这只棒子（USB 分流）")
                             .font(.headline)
-                        Text("RFC 3442 · DHCP Option 121")
+                        Text("DHCP Option 121")
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
@@ -119,7 +128,7 @@ struct ModesNetworkView: View {
                                 .foregroundStyle(.green)
                         }
                     }
-                    Text("全部配置存在棒子内，无需改动任何 macOS 系统设置，换任意新 Mac 即插即用。")
+                    Text("决定 Mac 哪些流量交给棒子；全配置保存在棒内，换任何 Mac 零设置即插即用。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -154,22 +163,27 @@ struct ModesNetworkView: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.035)))
 
-            // Stick-side DHCP mode selector
-            Picker("棒内分流模式", selection: $draftRoutingMode) {
+            // Stick-side DHCP mode selector (disable split-only when Mac has no Wi-Fi!)
+            let splitDisabled = (!store.macWiFiOnline && !store.demoModeEnabled)
+            HStack(spacing: 10) {
                 ForEach(HomeRoutingMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+                    routingModeButton(mode, splitDisabled: splitDisabled)
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
 
-            Text(draftRoutingMode.detail)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            if splitDisabled {
+                Label("当前 Mac 未连接 Wi-Fi，已锁定「全量走 4G」以防断网；连回 Wi-Fi 后即可恢复选择「仅回家走 4G」。", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            } else {
+                Text(draftRoutingMode.detail)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
 
             // Subnet input & presets
             HStack(spacing: 8) {
-                TextField("添加回家网段 CIDR，例如 192.168.10.0/24", text: $subnetInput)
+                TextField("添加回家网段 CIDR，例如 172.16.0.0/24", text: $subnetInput)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 290)
                     .onSubmit { addSubnet() }
@@ -179,11 +193,11 @@ struct ModesNetworkView: View {
 
                 Divider().frame(height: 16)
 
-                Button("+ 家里内网") { addPreset("192.168.10.0/24") }
+                Button("+ 172.16/24") { addPreset("172.16.0.0/24") }
+                    .controlSize(.small)
+                Button("+ WG 10.8/24") { addPreset("10.8.0.0/24") }
                     .controlSize(.small)
                 Button("+ Tailscale") { addPreset("100.64.0.0/10") }
-                    .controlSize(.small)
-                Button("+ Homelab") { addPreset("10.10.0.0/16") }
                     .controlSize(.small)
             }
 
@@ -302,47 +316,52 @@ struct ModesNetworkView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text("棒内 WireGuard 回家隧道")
+                        Text("② 棒子出口与科学上网（WireGuard）")
                             .font(.headline)
-                        Text(stick.wgActive ? "隧道运行中" : (stick.wgConfigured ? "已导入配置" : "未配置"))
+                        Text(stick.wgEgressMode.rawValue)
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(stick.wgActive ? Color.green.opacity(0.16) : Color.secondary.opacity(0.14)))
-                            .foregroundStyle(stick.wgActive ? .green : .secondary)
+                            .background(Capsule().fill(stick.wgEgressMode == .globalHome ? Color.purple.opacity(0.16) : (stick.wgActive ? Color.green.opacity(0.16) : Color.secondary.opacity(0.14))))
+                            .foregroundStyle(stick.wgEgressMode == .globalHome ? .purple : (stick.wgActive ? .green : .secondary))
                     }
                     Text(stick.wgInstalled
-                         ? "内核 WireGuard + wg-quick 就绪，启动时自动开启 TCP MSS 防黑洞。"
+                         ? "决定棒子收到流量后往哪走：可直出 4G、仅回家内网，或一键全局走家里 OpenWrt 科学上网。"
                          : "内核已原生编入 WireGuard 模块；联网后执行 apt install -y wireguard-tools 即可启用。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(showWGEditor ? "收起配置" : "编辑配置") {
+                    if !showWGEditor && !stick.wgConfigPreview.isEmpty {
+                        draftWGConfig = stick.wgConfigPreview
+                    }
                     showWGEditor.toggle()
                 }
                 .controlSize(.small)
+            }
 
-                if stick.wgConfigured {
-                    Button(stick.wgActive ? "停止隧道" : "启动隧道") {
-                        store.saveWireGuard(config: nil, enabled: !stick.wgActive, for: stick.id)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(stick.wgActive ? .orange : .green)
-                    .controlSize(.small)
+            // Clean 3-way WireGuard egress mode selector
+            HStack(spacing: 10) {
+                ForEach(WireGuardEgressMode.allCases) { mode in
+                    wireGuardModeButton(mode)
                 }
             }
+
+            Text(stick.wgEgressMode.detail)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
 
             if showWGEditor {
                 TextEditor(text: $draftWGConfig)
                     .font(.system(.caption, design: .monospaced))
-                    .frame(height: 120)
+                    .frame(height: 140)
                     .padding(6)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.12), lineWidth: 0.75))
 
                 HStack {
-                    Text("粘贴标准 [Interface] / [Peer] 配置，将以 0600 权限保存至棒内 /opt/mysticks/wg/home.conf。")
+                    Text("粘贴标准 [Interface] / [Peer] 配置，将以 0600 权限保存至棒内 /opt/mysticks/wg/home.conf（保留 <KEEP_EXISTING_PRIVATE_KEY> 可仅改网段/Endpoint 不覆盖原私钥）。")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                     Spacer()
@@ -610,44 +629,6 @@ struct ModesNetworkView: View {
         }
     }
 
-    private var socks5Section: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("本地 4G SOCKS5 分流代理（via ADB Forward）")
-                        .font(.headline)
-                    Text("按域名 / 单个 App 分流出口：开启后即可在浏览器、Surge 或 Clash 中指向 127.0.0.1:\(String(stick.socks5Port))。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { stick.socks5Running },
-                    set: { _ in store.toggleSOCKS5Proxy(for: stick.id) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-            }
-
-            if stick.socks5Running {
-                HStack(spacing: 10) {
-                    Label("socks5://127.0.0.1:\(String(stick.socks5Port))", systemImage: "checkmark.seal.fill")
-                        .font(.system(.callout, design: .monospaced))
-                        .foregroundStyle(.green)
-                    Spacer()
-                    Button("复制代理地址") {
-                        store.copyToClipboard("socks5://127.0.0.1:\(stick.socks5Port)", label: "已复制 SOCKS5 地址")
-                    }
-                    .controlSize(.small)
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.green.opacity(0.08)))
-            }
-        }
-        .padding(18)
-        .background(NativeCardBackground())
-    }
-
     private var cellularSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("蜂窝网络、SIM 软切与 APN")
@@ -699,6 +680,82 @@ struct ModesNetworkView: View {
         .background(NativeCardBackground())
     }
 
+    private func routingModeButton(_ mode: HomeRoutingMode, splitDisabled: Bool) -> some View {
+        let isSplit = (mode == .splitHomeOnly)
+        let disabled = isSplit && splitDisabled
+        let selected = (draftRoutingMode == mode) && !disabled
+        let iconName = isSplit ? "house.and.flag.fill" : "antenna.radiowaves.left.and.right"
+        let iconColor: Color = disabled ? .secondary : (selected ? .blue : .secondary)
+        let subtitle = disabled ? "Mac 未连 Wi-Fi，当前不可选" : (isSplit ? "仅回家网段走棒子，公网走 Wi-Fi" : "Mac 全部流量交给棒子 4G")
+        let subColor: Color = disabled ? .orange : .secondary
+        let fillColor: Color = selected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(disabled ? 0.025 : 0.04)
+        let strokeColor: Color = selected ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.08)
+
+        return Button {
+            draftRoutingMode = mode
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: iconName)
+                    .foregroundStyle(iconColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mode.rawValue)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(disabled ? Color.secondary : Color.primary)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(subColor)
+                }
+                Spacer()
+                Image(systemName: selected ? "checkmark.circle.fill" : (disabled ? "lock.fill" : "circle"))
+                    .foregroundStyle(selected ? Color.blue : Color.secondary.opacity(0.45))
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(fillColor))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(strokeColor, lineWidth: selected ? 1.3 : 0.75))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.62 : 1.0)
+    }
+
+    private func wireGuardModeButton(_ mode: WireGuardEgressMode) -> some View {
+        let selected = (stick.wgEgressMode == mode)
+        let needsConfig = (mode != .off && !stick.wgConfigured && stick.isLiveHardware && !store.demoModeEnabled)
+        let accent: Color = (mode == .globalHome) ? .purple : .blue
+        let iconName = (mode == .off) ? "cellularbars" : ((mode == .homeOnly) ? "house.fill" : "globe.asia.australia.fill")
+        let subtitle = (mode == .off) ? "纯 4G 直出，不回家" : ((mode == .homeOnly) ? "172 回家 + 公网直出 4G" : "全流量借道家里科学上网")
+        let fillColor: Color = selected ? accent.opacity(0.11) : Color(nsColor: .controlBackgroundColor)
+        let strokeColor: Color = selected ? accent.opacity(0.55) : Color.primary.opacity(0.08)
+
+        return Button {
+            store.setWireGuardEgressMode(mode, for: stick.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: iconName)
+                        .foregroundStyle(selected ? accent : .secondary)
+                    Spacer()
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected ? accent : .secondary.opacity(0.4))
+                }
+                Text(mode.rawValue)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(fillColor))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(strokeColor, lineWidth: selected ? 1.4 : 0.75))
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isBusyAction || needsConfig)
+        .opacity(needsConfig ? 0.55 : 1.0)
+    }
+
     private func addSubnet() {
         let val = subnetInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !val.isEmpty, val.contains("/") else {
@@ -722,9 +779,10 @@ struct ModesNetworkView: View {
         ssidDraft = stick.hotspot.ssid
         passwordDraft = stick.hotspot.password
         draftSubnets = stick.homeSubnets
-        draftRoutingMode = stick.homeRoutingMode
+        draftRoutingMode = (!store.macWiFiOnline && !store.demoModeEnabled) ? .full4GAndHome : stick.homeRoutingMode
         draftHomeDNS = stick.homeDNSServer
         draftHomeSuffixes = stick.homeDNSSuffixes.joined(separator: ", ")
+        draftWGConfig = stick.wgConfigPreview
         wifiTab = (stick.wifiRole == .clientSTA) ? 1 : 0
     }
 }

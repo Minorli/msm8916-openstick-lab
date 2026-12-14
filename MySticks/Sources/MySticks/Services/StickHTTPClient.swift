@@ -45,6 +45,7 @@ struct StickHTTPStatus: Codable, Sendable {
     let voiceEmergencyOnly: Bool
     let hasSoundCard: Bool
     let smsItems: [HTTPLiveSMSItem]
+    let activeCalls: [HTTPLiveCallItem]?
     let socks5Running: Bool
     let socks5Port: Int
     let systemTimeUnix: Int64
@@ -55,6 +56,7 @@ struct StickHTTPStatus: Codable, Sendable {
     let wgInstalled: Bool
     let wgConfigured: Bool
     let wgActive: Bool
+    let wgEgressMode: String?
     let homeDNSServer: String
     let homeDNSSuffixes: [String]
     let monthlyRxBytes: UInt64
@@ -105,6 +107,7 @@ struct StickHTTPStatus: Codable, Sendable {
         case voiceEmergencyOnly = "voice_emergency_only"
         case hasSoundCard = "has_sound_card"
         case smsItems = "sms_items"
+        case activeCalls = "active_calls"
         case socks5Running = "socks5_running"
         case socks5Port = "socks5_port"
         case systemTimeUnix = "system_time_unix"
@@ -115,6 +118,7 @@ struct StickHTTPStatus: Codable, Sendable {
         case wgInstalled = "wg_installed"
         case wgConfigured = "wg_configured"
         case wgActive = "wg_active"
+        case wgEgressMode = "wg_egress_mode"
         case homeDNSServer = "home_dns_server"
         case homeDNSSuffixes = "home_dns_suffixes"
         case monthlyRxBytes = "monthly_rx_bytes"
@@ -145,6 +149,37 @@ struct HTTPLiveSMSItem: Codable, Sendable {
     let state: String
 }
 
+struct HTTPArchivedSMS: Codable, Sendable {
+    let key: String
+    let id: String
+    let number: String
+    let text: String
+    let timestamp: String
+    let state: String
+    let otp: String?
+    let savedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case key, id, number, text, timestamp, state, otp
+        case savedAt = "saved_at"
+    }
+}
+
+struct HTTPLiveCallItem: Codable, Sendable {
+    let id: String
+    let number: String
+    let direction: String
+    let state: String
+    let stateReason: String
+    let audioPort: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, number, direction, state
+        case stateReason = "state_reason"
+        case audioPort = "audio_port"
+    }
+}
+
 struct HTTPEUICCInfo: Codable, Sendable {
     let lpacInstalled: Bool
     let qmiReady: Bool
@@ -169,29 +204,55 @@ struct HTTPWebhookConfig: Codable, Sendable {
     }
 }
 
-/// Fast HTTP-first transport to stickd (prefers USB NCM direct 192.168.68.1:17917, then ADB forward 127.0.0.1:17917).
+struct HTTPWireGuardInfo: Codable, Sendable {
+    let installed: Bool
+    let configured: Bool
+    let active: Bool
+    let egressMode: String?
+    let configRedacted: String?
+
+    enum CodingKeys: String, CodingKey {
+        case installed, configured, active
+        case egressMode = "egress_mode"
+        case configRedacted = "config_redacted"
+    }
+}
+
+/// Fast per-stick HTTP transport to stickd (uses dedicated per-stick ADB forward 127.0.0.1:<port>, with verified USB NCM fallback).
 actor StickHTTPClient {
     private let session: URLSession
-    private var preferredBaseURL: String = "http://127.0.0.1:17917"
+    private var baseURLs: [String: String] = [:]
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 3.0
+        cfg.timeoutIntervalForRequest = 3.5
         cfg.timeoutIntervalForResource = 12.0
         cfg.connectionProxyDictionary = [:] // Never route local stick traffic through system proxy
         self.session = URLSession(configuration: cfg)
     }
 
-    func activeBaseURL() -> String { preferredBaseURL }
+    func setBaseURL(_ baseURL: String, for stickID: String) {
+        baseURLs[stickID] = baseURL
+    }
 
-    func fetchStatus() async throws -> (StickHTTPStatus, String) {
-        let candidates = ["http://192.168.68.1:17917", "http://127.0.0.1:17917"]
+    private func baseURL(for stickID: String, fallbackPort: Int? = nil) -> String {
+        if let cached = baseURLs[stickID] { return cached }
+        let port = fallbackPort ?? (stickID == "1679" ? 17918 : 17917)
+        return "http://127.0.0.1:\(port)"
+    }
+
+    func fetchStatus(for stickID: String, localPort: Int) async throws -> (StickHTTPStatus, String) {
+        let candidates = ["http://127.0.0.1:\(localPort)", "http://192.168.68.1:17917"]
         var lastError: Error = URLError(.cannotConnectToHost)
         for base in candidates {
             do {
-                let data = try await get(base + "/api/v1/status", timeout: 1.8)
+                let data = try await get(base + "/api/v1/status", timeout: 2.5)
                 let decoded = try JSONDecoder().decode(StickHTTPStatus.self, from: data)
-                preferredBaseURL = base
+                // Guard against cross-talk when multiple sticks are attached simultaneously.
+                if !decoded.label.isEmpty && decoded.label != stickID {
+                    continue
+                }
+                baseURLs[stickID] = base
                 return (decoded, base)
             } catch {
                 lastError = error
@@ -200,67 +261,120 @@ actor StickHTTPClient {
         throw lastError
     }
 
-    func syncSystemTime(unix: Int64) async throws {
-        _ = try await post("/api/v1/system/time", body: ["unix": unix])
+    func syncSystemTime(unix: Int64, for stickID: String) async throws {
+        _ = try await post("/api/v1/system/time", body: ["unix": unix], for: stickID)
     }
 
-    func setFlashGuard(enabled: Bool) async throws {
-        _ = try await post("/api/v1/system/flash-guard", body: ["enabled": enabled])
+    func setFlashGuard(enabled: Bool, for stickID: String) async throws {
+        _ = try await post("/api/v1/system/flash-guard", body: ["enabled": enabled], for: stickID)
     }
 
-    func fetchWebPIN() async throws -> String {
-        let data = try await get(preferredBaseURL + "/api/v1/auth/pin", timeout: 3.0)
+    func fetchWebPIN(for stickID: String) async throws -> String {
+        let data = try await get(baseURL(for: stickID) + "/api/v1/auth/pin", timeout: 3.0)
         struct Resp: Decodable { let pin: String }
         return try JSONDecoder().decode(Resp.self, from: data).pin
     }
 
-    func setWebPIN(_ pin: String) async throws -> String {
-        let data = try await post("/api/v1/auth/pin", body: ["pin": pin])
+    func setWebPIN(_ pin: String, for stickID: String) async throws -> String {
+        let data = try await post("/api/v1/auth/pin", body: ["pin": pin], for: stickID)
         struct Resp: Decodable { let pin: String }
         return try JSONDecoder().decode(Resp.self, from: data).pin
     }
 
-    func applyHomeRoutes(subnets: [String], mode: String, dnsServer: String, suffixes: [String]) async throws {
+    func applyHomeRoutes(subnets: [String], mode: String, dnsServer: String, suffixes: [String], for stickID: String) async throws {
         let payload: [String: Any] = [
             "subnets": subnets,
             "mode": mode,
             "home_dns_server": dnsServer,
             "home_dns_suffixes": suffixes
         ]
-        _ = try await postJSON("/api/v1/routes/home", object: payload)
+        _ = try await postJSON("/api/v1/routes/home", object: payload, for: stickID)
     }
 
-    func saveWireGuard(config: String?, enabled: Bool?) async throws {
+    func fetchWireGuard(for stickID: String) async throws -> HTTPWireGuardInfo {
+        let data = try await get(baseURL(for: stickID) + "/api/v1/vpn/wireguard", timeout: 3.0)
+        return try JSONDecoder().decode(HTTPWireGuardInfo.self, from: data)
+    }
+
+    func saveWireGuard(config: String?, enabled: Bool?, for stickID: String) async throws {
         var payload: [String: Any] = [:]
         if let config { payload["config"] = config }
         if let enabled { payload["enabled"] = enabled }
-        _ = try await postJSON("/api/v1/vpn/wireguard", object: payload)
+        _ = try await postJSON("/api/v1/vpn/wireguard", object: payload, for: stickID)
     }
 
-    func fetchWebhookConfig() async throws -> HTTPWebhookConfig {
-        let data = try await get(preferredBaseURL + "/api/v1/sms/webhook", timeout: 3.0)
+    func setWireGuardEgressMode(_ mode: String, homeSubnets: [String], homeDNS: String, for stickID: String) async throws -> HTTPWireGuardInfo {
+        let payload: [String: Any] = [
+            "egress_mode": mode,
+            "home_subnets": homeSubnets,
+            "home_dns_server": homeDNS
+        ]
+        let data = try await postJSON("/api/v1/vpn/wireguard", object: payload, for: stickID)
+        return try JSONDecoder().decode(HTTPWireGuardInfo.self, from: data)
+    }
+
+    func fetchSMSArchive(for stickID: String) async throws -> [HTTPArchivedSMS] {
+        let data = try await get(baseURL(for: stickID) + "/api/v1/sms/archive", timeout: 3.5)
+        struct Resp: Decodable { let items: [HTTPArchivedSMS] }
+        return try JSONDecoder().decode(Resp.self, from: data).items
+    }
+
+    func sendSMS(number: String, text: String, for stickID: String) async throws {
+        _ = try await postJSON("/api/v1/sms/send", object: ["number": number, "text": text], for: stickID)
+    }
+
+    func deleteSMS(id: String, key: String, for stickID: String) async throws {
+        _ = try await postJSON("/api/v1/sms/delete", object: ["id": id, "key": key], for: stickID)
+    }
+
+    func dialCall(number: String, for stickID: String) async throws -> String {
+        let data = try await postJSON("/api/v1/voice/dial", object: ["number": number], for: stickID)
+        struct Resp: Decodable { let id: String? }
+        return (try? JSONDecoder().decode(Resp.self, from: data).id) ?? ""
+    }
+
+    func acceptCall(id: String, for stickID: String) async throws {
+        _ = try await postJSON("/api/v1/voice/accept", object: ["id": id], for: stickID)
+    }
+
+    func hangupCall(id: String?, for stickID: String) async throws {
+        var obj: [String: Any] = [:]
+        if let id, !id.isEmpty { obj["id"] = id }
+        _ = try await postJSON("/api/v1/voice/hangup", object: obj, for: stickID)
+    }
+
+    func sendDTMF(id: String, dtmf: String, for stickID: String) async throws {
+        _ = try await postJSON("/api/v1/voice/dtmf", object: ["id": id, "dtmf": dtmf], for: stickID)
+    }
+
+    func clearTerminatedCalls(for stickID: String) async throws {
+        _ = try await postJSON("/api/v1/voice/clear", object: [:], for: stickID)
+    }
+
+    func fetchWebhookConfig(for stickID: String) async throws -> HTTPWebhookConfig {
+        let data = try await get(baseURL(for: stickID) + "/api/v1/sms/webhook", timeout: 3.0)
         return try JSONDecoder().decode(HTTPWebhookConfig.self, from: data)
     }
 
-    func saveWebhookConfig(url: String, kind: String, autoClean: Bool) async throws {
+    func saveWebhookConfig(url: String, kind: String, autoClean: Bool, for stickID: String) async throws {
         _ = try await postJSON("/api/v1/sms/webhook", object: [
             "webhook_url": url,
             "webhook_kind": kind,
             "auto_clean_sim_slots": autoClean
-        ])
+        ], for: stickID)
     }
 
-    func setSOCKS5(enabled: Bool) async throws {
-        _ = try await post("/api/v1/socks5", body: ["enabled": enabled])
+    func setSOCKS5(enabled: Bool, for stickID: String) async throws {
+        _ = try await post("/api/v1/socks5", body: ["enabled": enabled], for: stickID)
     }
 
-    func fetchEUICCInfo() async throws -> HTTPEUICCInfo {
-        let data = try await get(preferredBaseURL + "/api/v1/euicc/info", timeout: 5.0)
+    func fetchEUICCInfo(for stickID: String) async throws -> HTTPEUICCInfo {
+        let data = try await get(baseURL(for: stickID) + "/api/v1/euicc/info", timeout: 5.0)
         return try JSONDecoder().decode(HTTPEUICCInfo.self, from: data)
     }
 
-    func downloadEUICC(activationCode: String) async throws -> String {
-        let data = try await post("/api/v1/euicc/download", body: ["activation_code": activationCode])
+    func downloadEUICC(activationCode: String, for stickID: String) async throws -> String {
+        let data = try await post("/api/v1/euicc/download", body: ["activation_code": activationCode], for: stickID)
         return String(data: data, encoding: .utf8) ?? "ok"
     }
 
@@ -275,18 +389,18 @@ actor StickHTTPClient {
         return data
     }
 
-    private func post<T: Encodable>(_ path: String, body: T) async throws -> Data {
+    private func post<T: Encodable>(_ path: String, body: T, for stickID: String) async throws -> Data {
         let payload = try JSONEncoder().encode(body)
-        return try await postRaw(path, data: payload)
+        return try await postRaw(path, data: payload, for: stickID)
     }
 
-    private func postJSON(_ path: String, object: [String: Any]) async throws -> Data {
+    private func postJSON(_ path: String, object: [String: Any], for stickID: String) async throws -> Data {
         let payload = try JSONSerialization.data(withJSONObject: object)
-        return try await postRaw(path, data: payload)
+        return try await postRaw(path, data: payload, for: stickID)
     }
 
-    private func postRaw(_ path: String, data payload: Data) async throws -> Data {
-        guard let url = URL(string: preferredBaseURL + path) else { throw URLError(.badURL) }
+    private func postRaw(_ path: String, data payload: Data, for stickID: String) async throws -> Data {
+        guard let url = URL(string: baseURL(for: stickID) + path) else { throw URLError(.badURL) }
         var req = URLRequest(url: url, timeoutInterval: 10.0)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -63,6 +63,17 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(req)
     }
 
+    func postIncomingCall(number: String, stickLabel: String) {
+        guard isAppBundle else { return }
+        setupIfPossible()
+        let content = UNMutableNotificationContent()
+        content.title = "来电提醒 · \(stickLabel)"
+        content.body = "来自 \(number) 的来电，请在 MySticks「通话」页接听或挂断。"
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,

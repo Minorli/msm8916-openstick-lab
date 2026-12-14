@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,10 +72,12 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		SupportedBands:      []string{},
 		VoiceEmergencyOnly:  true,
 		SMSItems:            []LiveSMSItem{},
+		ActiveCalls:         []LiveCallItem{},
 		SOCKS5Running:       socksRunning,
 		SOCKS5Port:          socksPort,
 		SystemTimeUnix:      time.Now().Unix(),
 		HomeDNSSuffixes:     []string{},
+		WGEgressMode:        "off",
 	}
 
 	if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
@@ -244,6 +247,7 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 	snap.FlashGuardEnabled = IsFlashGuardEnabled()
 	snap.SSHWeakPasswordWarn = CheckWeakRootPassword()
 	snap.WGInstalled, snap.WGConfigured, snap.WGActive = WireGuardState(ctx, c.Runner)
+	snap.WGEgressMode = ReadWireGuardEgressMode(snap.WGActive)
 	snap.LPACInstalled = FindLPAC() != ""
 	ctrlTmp := &Controller{Runner: c.Runner}
 	snap.MSSClampingActive = ctrlTmp.IsMSSClampingActive(ctx)
@@ -270,7 +274,11 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		}
 	} else if out, err := c.Runner.Run(ctx, "wg", "show", "interfaces"); err == nil {
 		if line := firstNonEmptyLine(out); line != "" {
-			snap.VPNStatusSummary = "WireGuard: " + line
+			if snap.WGEgressMode == "global" {
+				snap.VPNStatusSummary = "WireGuard 全局走家里 (" + line + ")"
+			} else {
+				snap.VPNStatusSummary = "WireGuard 仅回家 (" + line + ")"
+			}
 		} else {
 			snap.VPNStatusSummary = "WireGuard 已安装（未启隧道）"
 		}
@@ -294,6 +302,7 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 
 	if snap.ModemState != "failed" && snap.ModemState != "unknown" {
 		snap.SMSItems = c.collectSMS(ctx)
+		snap.ActiveCalls = c.collectCalls(ctx)
 	}
 
 	return snap
@@ -337,17 +346,121 @@ func (c *Collector) collectWiFiClients(ctx context.Context) []ConnectedClient {
 	return clients
 }
 
-var smsIDRegex = regexp.MustCompile(`/SMS/(\d+)`)
+var (
+	smsIDRegex  = regexp.MustCompile(`/SMS/(\d+)`)
+	callIDRegex = regexp.MustCompile(`/Call/(\d+)`)
+)
+
+// ParseMMCLISMSJSON parses `mmcli --sms=<id> -J` cleanly (preserving multi-line UTF-8 text and ISO-8601 timestamps).
+func ParseMMCLISMSJSON(id, raw string) (LiveSMSItem, bool) {
+	var wrapper struct {
+		SMS struct {
+			Content struct {
+				Number string `json:"number"`
+				Text   string `json:"text"`
+			} `json:"content"`
+			Properties struct {
+				State     string `json:"state"`
+				Timestamp string `json:"timestamp"`
+				PDUType   string `json:"pdu-type"`
+			} `json:"properties"`
+		} `json:"sms"`
+	}
+	if err := json.Unmarshal([]byte(raw), &wrapper); err != nil {
+		return LiveSMSItem{}, false
+	}
+	text := strings.TrimSpace(wrapper.SMS.Content.Text)
+	if text == "" || text == "--" {
+		return LiveSMSItem{}, false
+	}
+	num := strings.TrimSpace(wrapper.SMS.Content.Number)
+	if num == "" || num == "--" {
+		num = "未知"
+	}
+	state := strings.TrimSpace(wrapper.SMS.Properties.State)
+	if state == "" || state == "--" {
+		if strings.EqualFold(wrapper.SMS.Properties.PDUType, "submit") {
+			state = "sent"
+		} else {
+			state = "received"
+		}
+	}
+	ts := strings.TrimSpace(wrapper.SMS.Properties.Timestamp)
+	if ts == "--" {
+		ts = ""
+	}
+	return LiveSMSItem{
+		ID:        id,
+		Number:    num,
+		Text:      text,
+		Timestamp: ts,
+		State:     state,
+	}, true
+}
+
+// ParseMMCLICallJSON parses `mmcli -o <id> -J` into a structured LiveCallItem.
+func ParseMMCLICallJSON(id, raw string) (LiveCallItem, bool) {
+	var wrapper struct {
+		Call struct {
+			Properties struct {
+				Number      string `json:"number"`
+				Direction   string `json:"direction"`
+				State       string `json:"state"`
+				StateReason string `json:"state-reason"`
+				AudioPort   string `json:"audio-port"`
+			} `json:"properties"`
+		} `json:"call"`
+	}
+	if err := json.Unmarshal([]byte(raw), &wrapper); err != nil {
+		return LiveCallItem{}, false
+	}
+	clean := func(s string) string {
+		s = strings.TrimSpace(s)
+		if s == "--" {
+			return ""
+		}
+		return s
+	}
+	item := LiveCallItem{
+		ID:          id,
+		Number:      clean(wrapper.Call.Properties.Number),
+		Direction:   clean(wrapper.Call.Properties.Direction),
+		State:       clean(wrapper.Call.Properties.State),
+		StateReason: clean(wrapper.Call.Properties.StateReason),
+		AudioPort:   clean(wrapper.Call.Properties.AudioPort),
+	}
+	if item.State == "" && item.Number == "" {
+		return LiveCallItem{}, false
+	}
+	if item.Number == "" {
+		item.Number = "未知号码"
+	}
+	return item, true
+}
 
 func (c *Collector) collectSMS(ctx context.Context) []LiveSMSItem {
-	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-list-sms")
+	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-list-sms", "-J")
 	if err != nil {
-		return []LiveSMSItem{}
+		out, err = c.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-list-sms")
+		if err != nil {
+			return []LiveSMSItem{}
+		}
 	}
-	matches := smsIDRegex.FindAllStringSubmatch(out, 20)
+	matches := smsIDRegex.FindAllStringSubmatch(out, 40)
+	seen := map[string]bool{}
 	items := make([]LiveSMSItem, 0, len(matches))
 	for _, m := range matches {
 		id := m[1]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if rawJSON, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-J"); err == nil {
+			if item, ok := ParseMMCLISMSJSON(id, rawJSON); ok {
+				items = append(items, item)
+				continue
+			}
+		}
 		detail, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-K")
 		if err != nil {
 			continue
@@ -373,6 +486,29 @@ func (c *Collector) collectSMS(ctx context.Context) []LiveSMSItem {
 		}
 		if item.Text != "" {
 			items = append(items, item)
+		}
+	}
+	return items
+}
+
+func (c *Collector) collectCalls(ctx context.Context) []LiveCallItem {
+	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--voice-list-calls", "-J")
+	if err != nil {
+		return []LiveCallItem{}
+	}
+	matches := callIDRegex.FindAllStringSubmatch(out, 20)
+	seen := map[string]bool{}
+	items := make([]LiveCallItem, 0, len(matches))
+	for _, m := range matches {
+		id := m[1]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if rawJSON, err := c.Runner.Run(ctx, "mmcli", "-o", id, "-J"); err == nil {
+			if item, ok := ParseMMCLICallJSON(id, rawJSON); ok {
+				items = append(items, item)
+			}
 		}
 	}
 	return items

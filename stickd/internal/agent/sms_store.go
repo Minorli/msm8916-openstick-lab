@@ -114,6 +114,39 @@ func (s *SMSStore) MergeLive(live []LiveSMSItem) []ArchivedSMS {
 	return newlyAdded
 }
 
+// RecordSent persists an outgoing SMS immediately so it survives across polls and restarts.
+func (s *SMSStore) RecordSent(id, number, text string) {
+	ts := time.Now().UTC().Format(time.RFC3339)
+	s.MergeLive([]LiveSMSItem{{
+		ID:        id,
+		Number:    strings.TrimSpace(number),
+		Text:      strings.TrimSpace(text),
+		Timestamp: ts,
+		State:     "sent",
+	}})
+}
+
+// Delete removes archived SMS entries matching key or modem SMS id.
+func (s *SMSStore) Delete(key, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := make([]ArchivedSMS, 0, len(s.items))
+	removed := false
+	for _, it := range s.items {
+		if (key != "" && it.Key == key) || (id != "" && it.ID == id) {
+			delete(s.seen, it.Key)
+			removed = true
+			continue
+		}
+		kept = append(kept, it)
+	}
+	if removed {
+		s.items = kept
+		_ = s.saveLocked()
+	}
+	return removed
+}
+
 func (s *SMSStore) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err

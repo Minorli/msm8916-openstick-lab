@@ -77,6 +77,15 @@ type LiveSMSItem struct {
 	State     string `json:"state"`
 }
 
+type LiveCallItem struct {
+	ID          string `json:"id"`
+	Number      string `json:"number"`
+	Direction   string `json:"direction"`    // "incoming" | "outgoing"
+	State       string `json:"state"`        // "dialing" | "ringing-out" | "ringing-in" | "active" | "terminated"
+	StateReason string `json:"state_reason"`
+	AudioPort   string `json:"audio_port"`
+}
+
 type StatusSnapshot struct {
 	CollectedAt         time.Time         `json:"collected_at"`
 	AgentVersion        string            `json:"agent_version"`
@@ -123,6 +132,7 @@ type StatusSnapshot struct {
 	VoiceEmergencyOnly  bool              `json:"voice_emergency_only"`
 	HasSoundCard        bool              `json:"has_sound_card"`
 	SMSItems            []LiveSMSItem     `json:"sms_items"`
+	ActiveCalls         []LiveCallItem    `json:"active_calls"`
 	SOCKS5Running       bool              `json:"socks5_running"`
 	SOCKS5Port          int               `json:"socks5_port"`
 	SystemTimeUnix      int64             `json:"system_time_unix"`
@@ -133,6 +143,7 @@ type StatusSnapshot struct {
 	WGInstalled         bool              `json:"wg_installed"`
 	WGConfigured        bool              `json:"wg_configured"`
 	WGActive            bool              `json:"wg_active"`
+	WGEgressMode        string            `json:"wg_egress_mode"` // "off" | "home" | "global"
 	HomeDNSServer       string            `json:"home_dns_server"`
 	HomeDNSSuffixes     []string          `json:"home_dns_suffixes"`
 	MonthlyRxBytes      uint64            `json:"monthly_rx_bytes"`

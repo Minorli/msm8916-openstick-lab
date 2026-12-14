@@ -767,7 +767,15 @@ echo "@@END@@"
 
     // MARK: - Embedded stickd Agent Atomic Deploy / Upgrade / Uninstall
 
-    func deployOrUpgradeAgent(serial: String, payload: BundledAgentPayload) async throws -> String {
+    nonisolated func localAgentPort(for stickID: String, serial: String) -> Int {
+        if stickID == "1917" { return 17917 }
+        if stickID == "1679" { return 17918 }
+        let key = stickID.isEmpty ? serial : stickID
+        let hash = key.utf8.reduce(0) { ($0 &* 31) &+ Int($1) }
+        return 17919 + abs(hash % 80)
+    }
+
+    func deployOrUpgradeAgent(serial: String, payload: BundledAgentPayload, localPort: Int = 17917) async throws -> String {
         let adb = try requireADB()
         _ = try runADB(serial: serial, shellCommand: "mkdir -p /opt/mysticks/staging", timeout: 6)
         _ = try runLocal(executable: adb, arguments: ["-s", serial, "push", payload.binaryURL.path, "/opt/mysticks/staging/stickd.new"], timeout: 30)
@@ -783,13 +791,13 @@ echo "@@END@@"
         guard out.contains("[stickd] Atomic deploy/upgrade succeeded") else {
             throw ADBError.commandFailed(out.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "tcp:17917", "tcp:17917"], timeout: 5)
+        _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "tcp:\(localPort)", "tcp:17917"], timeout: 5)
         return out
     }
 
-    func uninstallAgent(serial: String, installerURL: URL) async throws -> String {
+    func uninstallAgent(serial: String, installerURL: URL, localPort: Int = 17917) async throws -> String {
         let adb = try requireADB()
-        _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "--remove", "tcp:17917"], timeout: 4)
+        _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "--remove", "tcp:\(localPort)"], timeout: 4)
         _ = try runADB(serial: serial, shellCommand: "mkdir -p /tmp/mysticks-uninst", timeout: 5)
         _ = try runLocal(executable: adb, arguments: ["-s", serial, "push", installerURL.path, "/tmp/mysticks-uninst/install-update.sh"], timeout: 10)
         let out = try runADB(serial: serial, shellCommand: "sh /tmp/mysticks-uninst/install-update.sh --uninstall && rm -rf /tmp/mysticks-uninst", timeout: 15)
@@ -799,9 +807,9 @@ echo "@@END@@"
         return out
     }
 
-    func ensureAgentForward(serial: String) async {
+    func ensureAgentForward(serial: String, localPort: Int = 17917) async {
         guard let adb = findADBPath() else { return }
-        _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "tcp:17917", "tcp:17917"], timeout: 4)
+        _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "tcp:\(localPort)", "tcp:17917"], timeout: 4)
     }
 
     // MARK: - SOCKS5 over ADB

@@ -17,6 +17,14 @@ export TMPDIR="${TMPDIR:-/tmp}"
 export CLANG_MODULE_CACHE_PATH="/tmp/mysticks-clang-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="/tmp/mysticks-swift-cache"
 
+# CommandLineTools for macOS 27+ omits SwiftUIMacros; fall back to MacOSX26 SDK when Xcode.app is absent.
+if [ -z "${SDKROOT:-}" ]; then
+    DEV_DIR=$(xcode-select -p 2>/dev/null || true)
+    if [ "$DEV_DIR" = "/Library/Developer/CommandLineTools" ] && [ -d "$DEV_DIR/SDKs/MacOSX26.sdk" ]; then
+        export SDKROOT="$DEV_DIR/SDKs/MacOSX26.sdk"
+    fi
+fi
+
 echo "Building MySticks ($CONFIG)..."
 swift build -c "$CONFIG" \
     --disable-sandbox \

@@ -9,6 +9,7 @@ struct LabDiagnosticsView: View {
     @State private var webhookKindDraft: String = "bark"
     @State private var autoCleanDraft: Bool = false
     @State private var lpaCodeDraft: String = ""
+    @State private var showAdvancedTools: Bool = false
 
     var body: some View {
         ScrollView {
@@ -20,6 +21,7 @@ struct LabDiagnosticsView: View {
                 euiccCard
                 liveProbeCard
                 hardwareRecoveryCard
+                advancedToolsCard
                 eventLogCard
             }
             .padding(22)
@@ -378,6 +380,60 @@ struct LabDiagnosticsView: View {
                 Text("通道：\(stick.transport.rawValue)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+        .padding(18)
+        .background(NativeCardBackground())
+    }
+
+    private var advancedToolsCard: some View {
+        DisclosureGroup(isExpanded: $showAdvancedTools) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("本地 4G SOCKS5 分流代理（via ADB Forward）")
+                            .font(.subheadline.weight(.medium))
+                        Text("日常已走免驱 CDC NCM 网卡，通常无需开启；仅在需要给本机代理软件单独指定 4G IP 出口或 ADB-only 应急时使用。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { stick.socks5Running },
+                        set: { _ in store.toggleSOCKS5Proxy(for: stick.id) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+
+                if stick.socks5Running {
+                    HStack(spacing: 10) {
+                        Label("socks5://127.0.0.1:\(String(stick.socks5Port))", systemImage: "checkmark.seal.fill")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.green)
+                        Spacer()
+                        Button("复制代理地址") {
+                            store.copyToClipboard("socks5://127.0.0.1:\(stick.socks5Port)", label: "已复制 SOCKS5 地址")
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.green.opacity(0.08)))
+                }
+            }
+            .padding(.top, 10)
+        } label: {
+            HStack(spacing: 8) {
+                Text("高级工具（本地 SOCKS5 代理）")
+                    .font(.headline)
+                if stick.socks5Running {
+                    Text("运行中 :\(String(stick.socks5Port))")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(.green.opacity(0.16)))
+                        .foregroundStyle(.green)
+                }
             }
         }
         .padding(18)

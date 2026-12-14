@@ -270,23 +270,22 @@ struct OverviewView: View {
 
             VStack(spacing: 12) {
                 HStack(spacing: 8) {
-                    Label("本地 SOCKS5 代理（127.0.0.1:\(String(stick.socks5Port))）", systemImage: "arrow.triangle.branch")
+                    Label("棒子出口", systemImage: stick.wgEgressMode == .globalHome ? "globe.asia.australia.fill" : "lock.shield.fill")
                         .font(.subheadline)
                         .lineLimit(1)
-                    if stick.socks5Running {
-                        Button("复制") {
-                            store.copyToClipboard("socks5://127.0.0.1:\(stick.socks5Port)", label: "已复制代理地址")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                    }
                     Spacer(minLength: 8)
-                    Toggle("", isOn: Binding(
-                        get: { stick.socks5Running },
-                        set: { _ in store.toggleSOCKS5Proxy(for: stick.id) }
-                    ))
+                    Picker("", selection: Binding(
+                        get: { stick.wgEgressMode },
+                        set: { store.setWireGuardEgressMode($0, for: stick.id) }
+                    )) {
+                        ForEach(WireGuardEgressMode.allCases) { m in
+                            Text(m.shortLabel).tag(m)
+                        }
+                    }
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                    .disabled(store.isBusyAction)
                 }
 
                 HStack(spacing: 8) {

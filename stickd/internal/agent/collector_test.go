@@ -265,3 +265,71 @@ func TestSplitDNSOption121AndSMSAndTrafficPersistence(t *testing.T) {
 		t.Fatalf("traffic after counter reset wrong: %+v", rec2)
 	}
 }
+
+func TestWireGuardRedactionAndSecretMerge(t *testing.T) {
+	orig := "[Interface]\nPrivateKey = TEST_PRIV_KEY_PLACEHOLDER\nAddress = 10.8.0.6/32\n\n[Peer]\nPublicKey = PUB123\nPresharedKey = TEST_PSK_PLACEHOLDER\nEndpoint = wg.example.com:51820\nAllowedIPs = 172.16.0.0/24\n"
+	redacted := RedactWireGuardConfig(orig)
+	if strings.Contains(redacted, "TEST_PRIV_KEY_PLACEHOLDER") || strings.Contains(redacted, "TEST_PSK_PLACEHOLDER") {
+		t.Fatalf("secrets leaked in redacted output: %s", redacted)
+	}
+	if !strings.Contains(redacted, WireGuardKeepPrivSentinel) || !strings.Contains(redacted, WireGuardKeepPSKSentinel) {
+		t.Fatalf("missing sentinels in redacted output: %s", redacted)
+	}
+	edited := strings.ReplaceAll(redacted, "172.16.0.0/24", "172.16.0.0/24, 10.8.0.0/24")
+	merged := MergeWireGuardSecrets(edited, orig)
+	if !strings.Contains(merged, "TEST_PRIV_KEY_PLACEHOLDER") || !strings.Contains(merged, "TEST_PSK_PLACEHOLDER") || !strings.Contains(merged, "10.8.0.0/24") {
+		t.Fatalf("merge failed: %s", merged)
+	}
+}
+
+func TestWireGuardEgressModeRewriteRoundTrip(t *testing.T) {
+	orig := "[Interface]\nPrivateKey = K\nAddress = 10.8.0.6/32\n\n[Peer]\nPublicKey = P\nEndpoint = example.com:51820\nAllowedIPs = 10.8.0.0/24, 172.16.0.0/24\nPersistentKeepalive = 25\n"
+	if got := DetectWireGuardEgressMode(true, orig); got != "home" {
+		t.Fatalf("DetectWireGuardEgressMode=%q want home", got)
+	}
+	if got := DetectWireGuardEgressMode(false, orig); got != "off" {
+		t.Fatalf("DetectWireGuardEgressMode(inactive)=%q want off", got)
+	}
+
+	globalConf, gw := RewriteWireGuardAllowedIPs(orig, "global", nil)
+	if gw != "172.16.0.1" {
+		t.Fatalf("inferred gateway=%q want 172.16.0.1", gw)
+	}
+	if got := DetectWireGuardEgressMode(true, globalConf); got != "global" {
+		t.Fatalf("global Detect=%q want global; conf=\n%s", got, globalConf)
+	}
+	if !strings.Contains(globalConf, "AllowedIPs = 0.0.0.0/0") || !strings.Contains(globalConf, "Table = off") || !strings.Contains(globalConf, "fwmark 51820") {
+		t.Fatalf("missing global policy routing in globalConf:\n%s", globalConf)
+	}
+
+	restoredHome, _ := RewriteWireGuardAllowedIPs(globalConf, "home", nil)
+	if got := DetectWireGuardEgressMode(true, restoredHome); got != "home" {
+		t.Fatalf("restoredHome Detect=%q want home; conf=\n%s", got, restoredHome)
+	}
+	if !strings.Contains(restoredHome, "AllowedIPs = 10.8.0.0/24, 172.16.0.0/24") || strings.Contains(restoredHome, "Table = off") || strings.Contains(restoredHome, "fwmark 51820") {
+		t.Fatalf("failed to restore clean home config:\n%s", restoredHome)
+	}
+}
+
+func TestParseMMCLISMSAndCallJSON(t *testing.T) {
+	smsJSON := `{"sms":{"content":{"number":"10010","text":"第一行：测试\n第二行验证码 842910"},"properties":{"pdu-type":"deliver","state":"received","timestamp":"2026-12-15T01:12:00+08:00"}}}`
+	sms, ok := ParseMMCLISMSJSON("7", smsJSON)
+	if !ok || sms.ID != "7" || sms.Number != "10010" || !strings.Contains(sms.Text, "\n第二行") || sms.Timestamp != "2026-12-15T01:12:00+08:00" {
+		t.Fatalf("unexpected parsed SMS: %+v ok=%v", sms, ok)
+	}
+
+	callJSON := `{"call":{"properties":{"audio-port":"--","direction":"incoming","number":"10010","state":"ringing-in","state-reason":"--"}}}`
+	call, ok := ParseMMCLICallJSON("3", callJSON)
+	if !ok || call.ID != "3" || call.Direction != "incoming" || call.State != "ringing-in" || call.AudioPort != "" {
+		t.Fatalf("unexpected parsed call: %+v ok=%v", call, ok)
+	}
+
+	st := NewSMSStore(t.TempDir() + "/sms.json")
+	st.RecordSent("9", "10010", "CXLL")
+	if len(st.List()) != 1 || st.List()[0].State != "sent" {
+		t.Fatalf("RecordSent failed: %+v", st.List())
+	}
+	if !st.Delete("", "9") || len(st.List()) != 0 {
+		t.Fatalf("Delete failed: %+v", st.List())
+	}
+}

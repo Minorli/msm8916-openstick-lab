@@ -117,8 +117,16 @@ func StartZombieBearerWatchdog(ctx context.Context, coll *Collector, ctrl *Contr
 				continue
 			}
 
-			// Lightweight single-packet probe on wwan0 to detect silent GTP tunnel stalls
-			if _, err := ctrl.Runner.Run(ctx, "ping", "-I", "wwan0", "-c", "1", "-W", "3", "223.5.5.5"); err == nil {
+			// Lightweight single-packet probe to detect silent GTP tunnel stalls.
+			// In WireGuard global mode (AllowedIPs=0.0.0.0/0), wg-quick policy routing diverts -I wwan0 probes,
+			// so probe via normal routing table instead of forcing -I wwan0.
+			var probeErr error
+			if snap.WGEgressMode == "global" {
+				_, probeErr = ctrl.Runner.Run(ctx, "ping", "-c", "1", "-W", "3", "223.5.5.5")
+			} else {
+				_, probeErr = ctrl.Runner.Run(ctx, "ping", "-I", "wwan0", "-c", "1", "-W", "3", "223.5.5.5")
+			}
+			if probeErr == nil {
 				consecutiveFails = 0
 				backoff = 60 * time.Second
 				continue

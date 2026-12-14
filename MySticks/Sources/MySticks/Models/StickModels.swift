@@ -91,9 +91,85 @@ enum TransportChannel: String {
 }
 
 enum VoiceCapabilityState: String {
-    case untested = "待实机检测（OpenStick 主线 Linux 默认未启用 VoLTE IMS）"
-    case csFallbackOnly = "仅支持 2G/3G CS 语音回落（无内置声卡，需 PCM 音频桥接）"
-    case unavailable = "当前 SIM / 基带不支持语音呼叫"
+    case signalingReadyNoAudio = "通话信令已就绪（支持真实拨号、来电提醒、接听/挂断与 DTMF 按键）；当前内核无 ALSA q6voice 声卡，暂无法双向传输声音"
+    case csFallbackOnly = "已检测到音频通路与语音信令（支持语音通话）"
+    case untested = "待实机检测（请插入支持语音业务的 SIM 卡）"
+    case unavailable = "未检测到可用 SIM 卡（仅紧急呼叫模式）"
+}
+
+enum WireGuardEgressMode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case off = "直出 4G（关）"
+    case homeOnly = "仅回家内网"
+    case globalHome = "全局走家里（科学上网）"
+
+    var id: String { rawValue }
+
+    var apiValue: String {
+        switch self {
+        case .off: return "off"
+        case .homeOnly: return "home"
+        case .globalHome: return "global"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .off: return "直出 4G"
+        case .homeOnly: return "仅回家"
+        case .globalHome: return "全局回家"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .off:
+            return "关闭 WireGuard；全部公网流量直接走 4G，延迟最低、最省电（不访问家里内网）。"
+        case .homeOnly:
+            return "仅家里内网段（如 172.16.0.0/24）走 WireGuard 回家，其余公网直出 4G（是否科学上网由本机代理决定）。"
+        case .globalHome:
+            return "棒子、Mac 及连棒子热点的手机全部流量走家里 OpenWrt 出口（自动复用家里科学上网与内网访问，DNS 自动切家里防污染）。"
+        }
+    }
+
+    init(apiValue: String) {
+        switch apiValue.lowercased() {
+        case "global": self = .globalHome
+        case "home": self = .homeOnly
+        default: self = .off
+        }
+    }
+}
+
+struct LiveCallRecord: Identifiable, Hashable, Sendable {
+    let id: String
+    let number: String
+    let direction: String   // "incoming" | "outgoing"
+    let state: String       // "dialing" | "ringing-out" | "ringing-in" | "active" | "terminated"
+    let stateReason: String
+    let audioPort: String
+
+    var isIncoming: Bool { direction.lowercased() == "incoming" }
+    var isRingingIn: Bool { state.lowercased() == "ringing-in" }
+    var isTerminated: Bool { state.lowercased() == "terminated" }
+    var isActiveOrConnecting: Bool {
+        let s = state.lowercased()
+        return s == "dialing" || s == "ringing-out" || s == "ringing-in" || s == "active" || s == "held" || s == "waiting"
+    }
+
+    var stateDisplayName: String {
+        switch state.lowercased() {
+        case "dialing": return "正在拨号…"
+        case "ringing-out": return "对方振铃中…"
+        case "ringing-in": return "来电振铃"
+        case "active": return "通话中"
+        case "held": return "通话保持"
+        case "waiting": return "来电等待"
+        case "terminated":
+            return stateReason.isEmpty ? "已结束" : "已结束（\(stateReason)）"
+        default:
+            return state.isEmpty ? "未知状态" : state
+        }
+    }
 }
 
 struct TrafficSample: Identifiable, Hashable {
@@ -195,6 +271,8 @@ struct SMSMessage: Identifiable, Hashable {
     let date: Date
     let isIncoming: Bool
     var isRead: Bool
+    var storageKey: String = ""
+    var modemSMSID: String = ""
 
     var extractedOTP: String? {
         guard isIncoming else { return nil }
@@ -280,6 +358,9 @@ struct StickDevice: Identifiable, Hashable {
     var wgInstalled: Bool
     var wgConfigured: Bool
     var wgActive: Bool
+    var wgEgressMode: WireGuardEgressMode
+    var wgConfigPreview: String
+    var liveCalls: [LiveCallRecord]
     var mssClampingActive: Bool
     var flashGuardEnabled: Bool
     var sshWeakPasswordWarn: Bool
