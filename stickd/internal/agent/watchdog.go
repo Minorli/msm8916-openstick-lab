@@ -92,6 +92,100 @@ func ensureHotspotUp(ctx context.Context, ctrl *Controller) {
 	}
 	log.Printf("[watchdog] power-bank mode detected (UDC=%s) and WIFI AP is not active; bringing up WIFI hotspot", ReadUDCState())
 	_ = ctrl.SetHotspotEnabled(ctx, true)
+	// Also attempt pure-IP SNTP bootstrap when running standalone without a Mac host
+	_ = ctrl.BootstrapSNTP(ctx)
+}
+
+// StartZombieBearerWatchdog periodically checks cellular data-plane liveness ONLY when
+// a SIM is registered & connected, using exponential backoff (60s -> 120s -> 300s -> 600s)
+// so an empty/suspended SIM never causes thrashing.
+func StartZombieBearerWatchdog(ctx context.Context, coll *Collector, ctrl *Controller) {
+	go func() {
+		backoff := 60 * time.Second
+		consecutiveFails := 0
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+
+			snap := coll.Collect(ctx, false, 10808)
+			if snap.ModemState != "connected" || snap.WWANIP == "" || snap.WWANIP == "—" {
+				consecutiveFails = 0
+				backoff = 60 * time.Second
+				continue
+			}
+
+			// Lightweight single-packet probe on wwan0 to detect silent GTP tunnel stalls
+			if _, err := ctrl.Runner.Run(ctx, "ping", "-I", "wwan0", "-c", "1", "-W", "3", "223.5.5.5"); err == nil {
+				consecutiveFails = 0
+				backoff = 60 * time.Second
+				continue
+			}
+
+			consecutiveFails++
+			log.Printf("[bearer-watchdog] wwan0 probe failed (count=%d)", consecutiveFails)
+			switch consecutiveFails {
+			case 1:
+				_, _ = ctrl.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
+				backoff = 60 * time.Second
+			case 2:
+				_, _ = ctrl.Runner.Run(ctx, "mmcli", "-m", "any", "--simple-disconnect")
+				_, _ = ctrl.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
+				backoff = 120 * time.Second
+			default:
+				_, _ = ctrl.Runner.Run(ctx, "systemctl", "restart", "ModemManager")
+				if backoff < 600*time.Second {
+					backoff *= 2
+				}
+			}
+		}
+	}()
+}
+
+// StartSMSArchiver polls ModemManager for new SMS every 15s (only when modem is enabled),
+// persists them locally to /opt/mysticks/data/sms.json, optionally cleans old SIM slots,
+// and forwards newly arrived incoming messages to configured Webhook (Bark / Telegram / JSON).
+func StartSMSArchiver(ctx context.Context, coll *Collector, ctrl *Controller, cfgStore *ConfigStore, smsStore *SMSStore) {
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			if coll == nil || smsStore == nil {
+				continue
+			}
+			out, err := coll.Runner.Run(ctx, "mmcli", "-m", "any", "-K")
+			if err != nil || strings.Contains(out, "sim-missing") || strings.Contains(out, "state                             : failed") {
+				continue
+			}
+			live := coll.collectSMS(ctx)
+			if len(live) == 0 {
+				continue
+			}
+			newly := smsStore.MergeLive(live)
+			cfg := AgentConfig{}
+			if cfgStore != nil {
+				cfg = cfgStore.Get()
+			}
+			for _, msg := range newly {
+				if cfg.WebhookURL != "" {
+					_ = ForwardWebhook(ctx, cfg, msg)
+				}
+			}
+			// Optional SIM slot cleanup to prevent 20-50 slot overflow once archived safely on disk
+			if cfg.AutoCleanSIMSlots && len(live) >= 15 {
+				for _, item := range live[:len(live)-5] {
+					_, _ = ctrl.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-delete-sms="+item.ID)
+				}
+			}
+		}
+	}()
 }
 
 // IsAllowedLocalClient enforces strict private management access:

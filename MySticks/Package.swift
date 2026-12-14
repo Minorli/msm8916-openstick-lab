@@ -17,7 +17,9 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("Charts"),
-                .linkedFramework("IOKit")
+                .linkedFramework("IOKit"),
+                .linkedFramework("Network"),
+                .linkedFramework("UserNotifications")
             ]
         )
     ]

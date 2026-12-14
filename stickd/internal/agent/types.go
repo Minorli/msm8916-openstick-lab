@@ -4,7 +4,7 @@ import "time"
 
 // AgentVersion and ProtocolVersion are injected or bumped on release.
 var (
-	AgentVersion    = "0.4.0"
+	AgentVersion    = "0.5.0"
 	ProtocolVersion = 1
 	BinarySHA256    = "dev"
 )
@@ -33,6 +33,15 @@ func DefaultCapabilities() []string {
 		"diagnostics.readonly",
 		"powerbank.watchdog",
 		"web.ui",
+		"time.sync",
+		"flash.guard",
+		"auth.pin",
+		"mss.clamping",
+		"vpn.wireguard",
+		"sms.archive",
+		"sms.webhook",
+		"bearer.watchdog",
+		"euicc.lpac",
 	}
 }
 
@@ -116,4 +125,19 @@ type StatusSnapshot struct {
 	SMSItems            []LiveSMSItem     `json:"sms_items"`
 	SOCKS5Running       bool              `json:"socks5_running"`
 	SOCKS5Port          int               `json:"socks5_port"`
+	SystemTimeUnix      int64             `json:"system_time_unix"`
+	FlashGuardEnabled   bool              `json:"flash_guard_enabled"`
+	MSSClampingActive   bool              `json:"mss_clamping_active"`
+	WebPINConfigured    bool              `json:"web_pin_configured"`
+	SSHWeakPasswordWarn bool              `json:"ssh_weak_password_warning"`
+	WGInstalled         bool              `json:"wg_installed"`
+	WGConfigured        bool              `json:"wg_configured"`
+	WGActive            bool              `json:"wg_active"`
+	HomeDNSServer       string            `json:"home_dns_server"`
+	HomeDNSSuffixes     []string          `json:"home_dns_suffixes"`
+	MonthlyRxBytes      uint64            `json:"monthly_rx_bytes"`
+	MonthlyTxBytes      uint64            `json:"monthly_tx_bytes"`
+	SMSArchiveCount     int               `json:"sms_archive_count"`
+	WebhookConfigured   bool              `json:"webhook_configured"`
+	LPACInstalled       bool              `json:"lpac_installed"`
 }

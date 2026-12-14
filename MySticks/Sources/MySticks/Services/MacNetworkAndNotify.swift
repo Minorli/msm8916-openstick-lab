@@ -1,0 +1,80 @@
+import AppKit
+import Foundation
+import Network
+import UserNotifications
+
+/// Observes Mac's Wi-Fi network availability without touching any macOS system settings.
+final class MacWiFiPathWatcher: @unchecked Sendable {
+    private let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
+    private let queue = DispatchQueue(label: "com.opensticklab.mysticks.wifimonitor")
+    private var lastSatisfied: Bool?
+
+    func start(onChange: @escaping @Sendable (Bool) -> Void) {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = (path.status == .satisfied)
+            if self?.lastSatisfied != satisfied {
+                self?.lastSatisfied = satisfied
+                onChange(satisfied)
+            }
+        }
+        monitor.start(queue: queue)
+    }
+
+    func stop() {
+        monitor.cancel()
+    }
+}
+
+/// Native macOS notification publisher for incoming SMS with one-click "复制验证码" action.
+@MainActor
+final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = SMSNotifier()
+    private let copyActionID = "COPY_OTP_ACTION"
+    private let categoryID = "SMS_OTP_CATEGORY"
+    private var configured = false
+
+    private var isAppBundle: Bool {
+        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+    }
+
+    func setupIfPossible() {
+        guard isAppBundle, !configured else { return }
+        configured = true
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let copyAction = UNNotificationAction(identifier: copyActionID, title: "复制验证码", options: [])
+        let category = UNNotificationCategory(identifier: categoryID, actions: [copyAction], intentIdentifiers: [])
+        center.setNotificationCategories([category])
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    func postIncomingSMS(sender: String, body: String, otp: String?) {
+        guard isAppBundle else { return }
+        setupIfPossible()
+        let content = UNMutableNotificationContent()
+        content.title = otp != nil ? "验证码 \(otp!) · \(sender)" : "新短信 · \(sender)"
+        content.body = body
+        content.sound = .default
+        if let otp {
+            content.categoryIdentifier = categoryID
+            content.userInfo = ["otp": otp]
+        }
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        if response.actionIdentifier == copyActionID,
+           let otp = response.notification.request.content.userInfo["otp"] as? String {
+            Task { @MainActor in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(otp, forType: .string)
+            }
+        }
+        completionHandler()
+    }
+}

@@ -11,6 +11,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/minorli/msm8916-openstick-lab/stickd/internal/agent"
@@ -63,14 +65,35 @@ func main() {
 		return
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	runner := agent.OSRunner{}
+	cfgStore := agent.NewConfigStore(agent.ConfigFilePath)
+	smsStore := agent.NewSMSStore(agent.SMSArchivePath)
+	traffic := agent.NewTrafficTracker(agent.TrafficRecordPath)
 	socksServer := socks5.New(*socksAddr)
 	ctrl := agent.NewController(runner, socksServer)
-	agent.StartPowerBankWatchdog(context.Background(), ctrl)
+	coll := &agent.Collector{
+		Runner:  runner,
+		Config:  cfgStore,
+		SMS:     smsStore,
+		Traffic: traffic,
+	}
+
+	// Ensure TCP MSS clamping is active to prevent LTE + WireGuard PMTU blackholes
+	ctrl.EnsureMSSClamping(ctx)
+
+	// Start autonomous background guardians
+	agent.StartPowerBankWatchdog(ctx, ctrl)
+	agent.StartZombieBearerWatchdog(ctx, coll, ctrl)
+	agent.StartSMSArchiver(ctx, coll, ctrl, cfgStore, smsStore)
 
 	srv := &agent.Server{
-		Collector:  agent.NewCollector(runner),
+		Collector:  coll,
 		Controller: ctrl,
+		Config:     cfgStore,
+		SMS:        smsStore,
 		StartedAt:  time.Now(),
 		SOCKS5Port: 10808,
 	}
@@ -81,8 +104,17 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	// Graceful shutdown: flush traffic counters before exit
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		cancel()
+		_ = httpServer.Close()
+	}()
+
 	log.Printf("stickd %s listening on %s (sha256=%s)", agent.AgentVersion, *listenAddr, agent.BinarySHA256[:12])
-	if err := httpServer.ListenAndServe(); err != nil {
+	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("stickd exited: %v", err)
 	}
 }

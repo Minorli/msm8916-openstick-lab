@@ -4,11 +4,20 @@ struct LabDiagnosticsView: View {
     @Bindable var store: StickStore
     let stick: StickDevice
 
+    @State private var pinDraft: String = ""
+    @State private var webhookURLDraft: String = ""
+    @State private var webhookKindDraft: String = "bark"
+    @State private var autoCleanDraft: Bool = false
+    @State private var lpaCodeDraft: String = ""
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 agentSyncCard
+                safetyShieldCard
                 rfDetailCard
+                smsWebhookCard
+                euiccCard
                 liveProbeCard
                 hardwareRecoveryCard
                 eventLogCard
@@ -16,6 +25,9 @@ struct LabDiagnosticsView: View {
             .padding(22)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear { syncDrafts() }
+        .onChange(of: stick.id) { _, _ in syncDrafts() }
+        .onChange(of: stick.webhookURL) { _, v in if webhookURLDraft.isEmpty { webhookURLDraft = v } }
     }
 
     private var agentSyncCard: some View {
@@ -33,7 +45,7 @@ struct LabDiagnosticsView: View {
                             .foregroundStyle(stick.agentSyncState.needsAction ? .orange : .green)
                     }
                     if let bundled = store.bundledAgentManifest {
-                        Text("应用内置：v\(bundled.agentVersion) (\(bundled.arch) · sha256 \(bundled.sha256.prefix(10))) | 棒内运行：\(stick.installedAgentSHA.isEmpty ? "未安装" : String(stick.installedAgentSHA.prefix(10)))")
+                        Text("内置：v\(bundled.agentVersion) (bundle \(bundled.effectiveBundleSHA.prefix(8))) | 棒内运行：\(stick.installedAgentSHA.isEmpty ? "未安装" : String(stick.installedAgentSHA.prefix(10)))")
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                     }
@@ -76,6 +88,182 @@ struct LabDiagnosticsView: View {
         .background(NativeCardBackground())
     }
 
+    private var safetyShieldCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("防变砖护盾、闪存延寿与热点安全")
+                    .font(.headline)
+                Spacer()
+                if stick.sshWeakPasswordWarn {
+                    Label("SSH root 疑似弱口令", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                } else {
+                    Label("时间已自动对齐", systemImage: "clock.badge.checkmark")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.green)
+                }
+            }
+
+            // 1. Modem Calibration Cold Backup Vault
+            HStack(spacing: 12) {
+                Image(systemName: stick.backupStatus.isBackedUp ? "checkmark.shield.fill" : "shield.lefthalf.filled.badge.checkmark")
+                    .font(.title2)
+                    .foregroundStyle(stick.backupStatus.isBackedUp ? .green : .orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("基带射频校准分区冷备份（fsg / fsc / modemst1 / modemst2）")
+                        .font(.subheadline.weight(.medium))
+                    Text(stick.backupStatus.isBackedUp
+                         ? "已安全冷备份 \(stick.backupStatus.partitionCount) 个关键分区至本机 Application Support（不进 Git）。"
+                         : "尚未备份！建议立即导出至本机安全保险箱，防止意外掉电损坏基带校准分区。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if stick.backupStatus.isBackedUp {
+                    Button("打开目录") { store.revealBackupFolder(for: stick.id) }
+                        .controlSize(.small)
+                }
+                Button(stick.backupStatus.isBackedUp ? "重新备份" : "立即冷备份") {
+                    store.backupModemPartitions(for: stick.id)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(stick.backupStatus.isBackedUp ? .blue : .orange)
+                .controlSize(.small)
+                .disabled(!stick.isLiveHardware || store.isBusyAction)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.035)))
+
+            // 2. eMMC Flash-Guard Toggle
+            Toggle(isOn: Binding(
+                get: { stick.flashGuardEnabled },
+                set: { _ in store.toggleFlashGuard(for: stick.id) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("eMMC 闪存延寿模式（systemd-journald 仅写内存）")
+                        .font(.subheadline)
+                    Text("将系统日志限制在 16 MB 内存 tmpfs，杜绝 7×24 常驻或突然拔电磨损 eMMC。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.switch)
+
+            Divider()
+
+            // 3. Hotspot Web UI PIN (protects 10.42.0.1:17917 from Wi-Fi guests)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("热点 Web 管理台 PIN（保护 10.42.0.1:17917）")
+                        .font(.subheadline)
+                    Text("当前 PIN：\(stick.webPIN.isEmpty ? "待同步" : stick.webPIN)（本机 Mac 免输，手机连热点访问需输入）")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !stick.webPIN.isEmpty {
+                    Button("复制 PIN") { store.copyToClipboard(stick.webPIN, label: "已复制管理 PIN") }
+                        .controlSize(.small)
+                }
+                TextField("新 PIN (4~16位)", text: $pinDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 120)
+                Button("更新") {
+                    store.updateWebPIN(pinDraft, for: stick.id)
+                    pinDraft = ""
+                }
+                .controlSize(.small)
+                .disabled(pinDraft.count < 4 || !stick.isLiveHardware)
+            }
+        }
+        .padding(18)
+        .background(NativeCardBackground())
+    }
+
+    private var smsWebhookCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("短信本地归档、SIM 防满溢与远程转发")
+                        .font(.headline)
+                    Text("已本地持久化 \(stick.smsArchiveCount) 条短信（/opt/mysticks/data/sms.json），插充电宝或放家里时也可通过 Webhook 推验证码到手机。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            HStack(spacing: 10) {
+                Picker("类型", selection: $webhookKindDraft) {
+                    Text("Bark").tag("bark")
+                    Text("JSON POST").tag("json")
+                }
+                .labelsHidden()
+                .frame(width: 110)
+
+                TextField("例如 https://api.day.app/<你的Key> 或自定义 Webhook URL", text: $webhookURLDraft)
+                    .textFieldStyle(.roundedBorder)
+
+                Button("保存") {
+                    store.saveWebhook(url: webhookURLDraft, kind: webhookKindDraft, autoClean: autoCleanDraft, for: stick.id)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(!stick.isLiveHardware)
+            }
+
+            Toggle("本地归档后自动清理 SIM 卡旧短信槽位（防止 20~50 条存满拒收新验证码）", isOn: $autoCleanDraft)
+                .toggleStyle(.switch)
+                .font(.caption)
+        }
+        .padding(18)
+        .background(NativeCardBackground())
+    }
+
+    private var euiccCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text("消费级 eUICC / eSIM 写卡接口（lpac · QMI UIM 1.36）")
+                            .font(.headline)
+                        Text(stick.lpacInstalled ? "lpac 已就绪" : "待放入 lpac")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(stick.lpacInstalled ? Color.green.opacity(0.16) : Color.secondary.opacity(0.14)))
+                            .foregroundStyle(stick.lpacInstalled ? .green : .secondary)
+                    }
+                    Text(stick.euiccMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("刷新 eUICC") {
+                    store.refreshEUICCInfo(for: stick.id)
+                }
+                .controlSize(.small)
+                .disabled(!stick.isLiveHardware)
+            }
+
+            if stick.lpacInstalled {
+                HStack(spacing: 8) {
+                    TextField("粘贴 LPA:1$SM-DP+$MatchingID 激活码", text: $lpaCodeDraft)
+                        .textFieldStyle(.roundedBorder)
+                    Button("下载写卡") {
+                        store.downloadEUICCProfile(activationCode: lpaCodeDraft, for: stick.id)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(!lpaCodeDraft.hasPrefix("LPA:1$"))
+                }
+            }
+        }
+        .padding(18)
+        .background(NativeCardBackground())
+    }
+
     private var rfDetailCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -102,7 +290,7 @@ struct LabDiagnosticsView: View {
             ) {
                 metricCell("基带版本", stick.modemRevision, "ModemManager 上报")
                 metricCell("Modem 状态", stick.isSIMMissing ? "sim-missing" : stick.modemState, "支持频段 \(stick.supportedBands.joined(separator: "/"))")
-                metricCell("USB 功能", stick.activeUSBFunctions.isEmpty ? stick.usbProtocol.rawValue : stick.activeUSBFunctions.joined(separator: " + "), "configfs 当前激活")
+                metricCell("USB 功能", stick.activeUSBFunctions.isEmpty ? stick.usbProtocol.rawValue : stick.activeUSBFunctions.joined(separator: " + "), "供电模式：\(stick.powerSource)")
                 metricCell("RSRP / SINR", stick.isSIMMissing ? "无卡" : "\(stick.rf.rsrp) dBm / \(String(format: "%.1f", stick.rf.sinr)) dB", "蜂窝射频质量")
                 metricCell("音频通路", stick.hasSoundCard ? "检测到 ALSA 声卡" : "无 ALSA 声卡", stick.voiceEmergencyOnly ? "Voice: 仅紧急呼叫" : "Voice: 就绪")
                 metricCell("存储 / 内存", stick.diskSummary, "内存 \(stick.memoryUsedMB)/\(stick.memoryTotalMB) MB")
@@ -241,5 +429,11 @@ struct LabDiagnosticsView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.035)))
+    }
+
+    private func syncDrafts() {
+        webhookURLDraft = stick.webhookURL
+        webhookKindDraft = stick.webhookKind.isEmpty ? "bark" : stick.webhookKind
+        autoCleanDraft = stick.autoCleanSIMSlots
     }
 }

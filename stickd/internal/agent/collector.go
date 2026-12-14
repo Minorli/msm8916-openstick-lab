@@ -29,7 +29,10 @@ func (OSRunner) Run(ctx context.Context, name string, args ...string) (string, e
 }
 
 type Collector struct {
-	Runner CommandRunner
+	Runner  CommandRunner
+	Config  *ConfigStore
+	SMS     *SMSStore
+	Traffic *TrafficTracker
 }
 
 func NewCollector(r CommandRunner) *Collector {
@@ -70,6 +73,8 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		SMSItems:            []LiveSMSItem{},
 		SOCKS5Running:       socksRunning,
 		SOCKS5Port:          socksPort,
+		SystemTimeUnix:      time.Now().Unix(),
+		HomeDNSSuffixes:     []string{},
 	}
 
 	if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
@@ -225,11 +230,37 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		snap.ActiveSIMSlot = ParseSIMGPIOState(strings.TrimSpace(string(sel)), strings.TrimSpace(string(sel2)))
 	}
 
-	// Home split-routing Option 121
+	// Home split-routing Option 121 + Split-DNS
 	if data, err := os.ReadFile(Option121ConfPath); err == nil {
 		subnets, mode := ParseOption121Config(string(data))
 		snap.HomeSubnets = subnets
 		snap.HomeRoutingMode = mode
+		dnsSrv, dnsDomains := ParseSplitDNSConfig(string(data))
+		snap.HomeDNSServer = dnsSrv
+		snap.HomeDNSSuffixes = dnsDomains
+	}
+
+	// Hardening, WireGuard, SMS archive, traffic, eUICC
+	snap.FlashGuardEnabled = IsFlashGuardEnabled()
+	snap.SSHWeakPasswordWarn = CheckWeakRootPassword()
+	snap.WGInstalled, snap.WGConfigured, snap.WGActive = WireGuardState(ctx, c.Runner)
+	snap.LPACInstalled = FindLPAC() != ""
+	ctrlTmp := &Controller{Runner: c.Runner}
+	snap.MSSClampingActive = ctrlTmp.IsMSSClampingActive(ctx)
+	if c.Config != nil {
+		cfg := c.Config.Get()
+		snap.WebPINConfigured = cfg.WebPIN != ""
+		snap.WebhookConfigured = strings.TrimSpace(cfg.WebhookURL) != ""
+	}
+	if c.Traffic != nil {
+		wwanRx := readUint64File("/sys/class/net/wwan0/statistics/rx_bytes")
+		wwanTx := readUint64File("/sys/class/net/wwan0/statistics/tx_bytes")
+		rec := c.Traffic.Update(wwanRx, wwanTx, false)
+		snap.MonthlyRxBytes = rec.RxBytes
+		snap.MonthlyTxBytes = rec.TxBytes
+	}
+	if c.SMS != nil {
+		snap.SMSArchiveCount = len(c.SMS.List())
 	}
 
 	// VPN status
@@ -439,6 +470,10 @@ func ParseOption121Config(conf string) ([]string, string) {
 }
 
 func BuildOption121Config(subnets []string, mode string) string {
+	return BuildOption121AndDNSConfig(subnets, mode, "", nil)
+}
+
+func BuildOption121AndDNSConfig(subnets []string, mode, homeDNS string, domains []string) string {
 	var cleaned []string
 	for _, s := range subnets {
 		s = strings.TrimSpace(s)
@@ -451,23 +486,56 @@ func BuildOption121Config(subnets []string, mode string) string {
 		pairs = append(pairs, s+",192.168.68.1")
 	}
 
+	var lines []string
 	if mode == "split" {
-		lines := []string{
+		lines = append(lines,
 			"# Managed by stickd (Stick-Side Split-Routing: Home Only, No Default Gateway)",
 			"dhcp-option=usb0,3",
 			"dhcp-option=usb0,6",
-		}
+		)
 		if len(pairs) > 0 {
 			lines = append(lines, "dhcp-option=usb0,121,"+strings.Join(pairs, ","))
 		}
-		return strings.Join(lines, "\n") + "\n"
+	} else if len(pairs) > 0 {
+		lines = append(lines,
+			"# Managed by stickd (Stick-Side Full 4G + Home)",
+			"dhcp-option=usb0,121,"+strings.Join(pairs, ",")+",0.0.0.0/0,192.168.68.1",
+		)
 	}
 
-	// Full 4G + Home mode
-	if len(pairs) == 0 {
+	dnsSrv := strings.TrimSpace(homeDNS)
+	if dnsSrv != "" {
+		for _, dom := range domains {
+			dom = strings.Trim(strings.TrimSpace(dom), "/.")
+			if dom != "" {
+				lines = append(lines, "server=/"+dom+"/"+dnsSrv)
+			}
+		}
+	}
+
+	if len(lines) == 0 {
 		return ""
 	}
-	return "# Managed by stickd (Stick-Side Full 4G + Home)\ndhcp-option=usb0,121," + strings.Join(pairs, ",") + ",0.0.0.0/0,192.168.68.1\n"
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func ParseSplitDNSConfig(conf string) (string, []string) {
+	dnsSrv := ""
+	domains := []string{}
+	for _, raw := range nonEmptyLines(conf) {
+		if !strings.HasPrefix(raw, "server=/") {
+			continue
+		}
+		rest := strings.TrimPrefix(raw, "server=/")
+		parts := strings.SplitN(rest, "/", 2)
+		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+			domains = append(domains, parts[0])
+			if dnsSrv == "" {
+				dnsSrv = parts[1]
+			}
+		}
+	}
+	return dnsSrv, domains
 }
 
 func parseModemKV(raw string, snap *StatusSnapshot) {

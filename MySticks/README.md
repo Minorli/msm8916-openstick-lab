@@ -23,7 +23,9 @@
 | **SIM 通路软切** | 基于板载 `sim:{en,sel,en2,sel2}` GPIO 在外置实体卡槽与板载贴片卡间切换 | ✅ 已验证 |
 | **本地 SOCKS5 分流** | 通过 `stickd` 内建 Go SOCKS5 + `adb forward` 暴露 `127.0.0.1:10808` | ✅ RFC 1928 握手通过 |
 | **短信与通话** | 仿原生「信息」气泡界面 + 验证码自动提取一键复制；拨号盘与语音能力提示 | ⏳ 待插 SIM 卡实测 |
-| **Agent 生命周期** | SHA-256 握手、一键原子部署/升级、插棒自动静默更新开关、故障回滚、干净卸载 | ✅ 含异常回滚实测通过 |
+| **Agent 生命周期** | 三校验同步（`bundle_sha256` + 磁盘哈希 + 内存 `/healthz`）、自动静默升级、故障自动回滚、干净卸载 | ✅ 含异常回滚实测通过 |
+| **防变砖与安全护盾** | 无电池 RTC 自动对时、一键冷备份 `fsg/fsc/modemst1/modemst2` 至本机 Application Support、eMMC 闪存延寿（`journald` 内存模式）、热点 Web PIN 保护 | ✅ 1917 全部实机验收 |
+| **自动化与隧道闭环** | 优先 `stickd` HTTP 毫秒直连、Mac 休眠唤醒自恢复、随 Mac Wi-Fi 断网自动切换 4G 接管（`NWPathMonitor`，零改 Mac 设置）、TCP MSS 防黑洞、Split-DNS、WireGuard 管理、短信归档与 Bark/Webhook 推送、原生通知复制验证码、eUICC `lpac` 接口 | ✅ 已完成并验证 |
 
 ## 构建与运行
 

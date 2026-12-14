@@ -73,6 +73,7 @@ enum StickWorkMode: String, CaseIterable, Identifiable {
 }
 
 enum TransportChannel: String {
+    case stickdHTTP = "stickd 毫秒直连"
     case usbEthernet = "USB NCM 直连"
     case adbLive = "ADB 实时直连"
     case adbBridge = "ADB 兜底通道"
@@ -81,7 +82,7 @@ enum TransportChannel: String {
 
     var color: Color {
         switch self {
-        case .usbEthernet, .adbLive: return .green
+        case .stickdHTTP, .usbEthernet, .adbLive: return .green
         case .adbBridge: return .orange
         case .mock: return .blue
         case .disconnected: return .secondary
@@ -246,6 +247,7 @@ struct StickDevice: Identifiable, Hashable {
     var nickname: String
     var accentHex: String
     var adbSerial: String?
+    var boardID: String
     var isLiveHardware: Bool
     var boardHint: String
     var firmwareVersion: String
@@ -272,7 +274,25 @@ struct StickDevice: Identifiable, Hashable {
     var socks5Port: Int
     var homeSubnets: [String]
     var homeRoutingMode: HomeRoutingMode
+    var homeDNSServer: String
+    var homeDNSSuffixes: [String]
     var vpnStatusSummary: String
+    var wgInstalled: Bool
+    var wgConfigured: Bool
+    var wgActive: Bool
+    var mssClampingActive: Bool
+    var flashGuardEnabled: Bool
+    var sshWeakPasswordWarn: Bool
+    var webPIN: String
+    var powerSource: String
+    var systemTimeDriftSec: Int
+    var smsArchiveCount: Int
+    var webhookURL: String
+    var webhookKind: String
+    var autoCleanSIMSlots: Bool
+    var lpacInstalled: Bool
+    var euiccMessage: String
+    var backupStatus: ModemBackupStatus
     var wifiRole: WiFiRadioRole
     var connectedSTASSID: String
     var usbProtocol: USBProtocolMode

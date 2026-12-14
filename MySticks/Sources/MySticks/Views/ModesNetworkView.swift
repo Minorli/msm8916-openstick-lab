@@ -16,12 +16,17 @@ struct ModesNetworkView: View {
     @State private var subnetInput: String = ""
     @State private var draftSubnets: [String] = []
     @State private var draftRoutingMode: HomeRoutingMode = .splitHomeOnly
+    @State private var draftHomeDNS: String = ""
+    @State private var draftHomeSuffixes: String = ""
+    @State private var draftWGConfig: String = ""
+    @State private var showWGEditor: Bool = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 workModeSection
                 homeSplitRoutingSection
+                wireGuardSection
                 usbProtocolSection
                 wifiRadioSection
                 socks5Section
@@ -105,6 +110,14 @@ struct ModesNetworkView: View {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(.blue.opacity(0.14)))
                             .foregroundStyle(.blue)
+                        if stick.mssClampingActive {
+                            Text("MSS 防黑洞已启")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(.green.opacity(0.14)))
+                                .foregroundStyle(.green)
+                        }
                     }
                     Text("全部配置存在棒子内，无需改动任何 macOS 系统设置，换任意新 Mac 即插即用。")
                         .font(.caption)
@@ -112,11 +125,34 @@ struct ModesNetworkView: View {
                 }
                 Spacer()
                 Button("写入棒子 DHCP 生效") {
-                    store.applyHomeSubnets(draftSubnets, mode: draftRoutingMode, for: stick.id)
+                    let suffixes = draftHomeSuffixes
+                        .split(separator: ",")
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    store.applyHomeSubnets(
+                        draftSubnets,
+                        mode: draftRoutingMode,
+                        dnsServer: draftHomeDNS,
+                        suffixes: suffixes,
+                        for: stick.id
+                    )
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             }
+
+            // P1.5: Automatic failover watching Mac Wi-Fi (0 macOS settings touched!)
+            HStack {
+                Toggle("随 Mac Wi-Fi 断网自动切全量 4G（连回 Wi-Fi 自动恢复仅回家分流）", isOn: $store.autoSwitch4GOnWiFiLoss)
+                    .toggleStyle(.switch)
+                    .font(.subheadline)
+                Spacer()
+                Label(store.macWiFiOnline ? "Mac Wi-Fi 在线" : "Mac Wi-Fi 断开", systemImage: store.macWiFiOnline ? "wifi" : "wifi.slash")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(store.macWiFiOnline ? .green : .orange)
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.035)))
 
             // Stick-side DHCP mode selector
             Picker("棒内分流模式", selection: $draftRoutingMode) {
@@ -184,6 +220,27 @@ struct ModesNetworkView: View {
 
             Divider()
 
+            // P1.6: Split-DNS for internal home domains
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                GridRow {
+                    Text("回家内网 DNS")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 96, alignment: .trailing)
+                    TextField("例如 192.168.10.1（可选）", text: $draftHomeDNS)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 200)
+                    Text("内网域名后缀")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("例如 lan, home.arpa", text: $draftHomeSuffixes)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 220)
+                }
+            }
+
+            Divider()
+
             // macOS Service Order & Stick VPN summary
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -234,6 +291,68 @@ struct ModesNetworkView: View {
                         .foregroundStyle(.tertiary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(18)
+        .background(NativeCardBackground())
+    }
+
+    private var wireGuardSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text("棒内 WireGuard 回家隧道")
+                            .font(.headline)
+                        Text(stick.wgActive ? "隧道运行中" : (stick.wgConfigured ? "已导入配置" : "未配置"))
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(stick.wgActive ? Color.green.opacity(0.16) : Color.secondary.opacity(0.14)))
+                            .foregroundStyle(stick.wgActive ? .green : .secondary)
+                    }
+                    Text(stick.wgInstalled
+                         ? "内核 WireGuard + wg-quick 就绪，启动时自动开启 TCP MSS 防黑洞。"
+                         : "内核已原生编入 WireGuard 模块；联网后执行 apt install -y wireguard-tools 即可启用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(showWGEditor ? "收起配置" : "编辑配置") {
+                    showWGEditor.toggle()
+                }
+                .controlSize(.small)
+
+                if stick.wgConfigured {
+                    Button(stick.wgActive ? "停止隧道" : "启动隧道") {
+                        store.saveWireGuard(config: nil, enabled: !stick.wgActive, for: stick.id)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(stick.wgActive ? .orange : .green)
+                    .controlSize(.small)
+                }
+            }
+
+            if showWGEditor {
+                TextEditor(text: $draftWGConfig)
+                    .font(.system(.caption, design: .monospaced))
+                    .frame(height: 120)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.12), lineWidth: 0.75))
+
+                HStack {
+                    Text("粘贴标准 [Interface] / [Peer] 配置，将以 0600 权限保存至棒内 /opt/mysticks/wg/home.conf。")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                    Button("保存 WireGuard 配置") {
+                        store.saveWireGuard(config: draftWGConfig, enabled: nil, for: stick.id)
+                        showWGEditor = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
             }
         }
         .padding(18)
@@ -604,6 +723,8 @@ struct ModesNetworkView: View {
         passwordDraft = stick.hotspot.password
         draftSubnets = stick.homeSubnets
         draftRoutingMode = stick.homeRoutingMode
+        draftHomeDNS = stick.homeDNSServer
+        draftHomeSuffixes = stick.homeDNSSuffixes.joined(separator: ", ")
         wifiTab = (stick.wifiRole == .clientSTA) ? 1 : 0
     }
 }

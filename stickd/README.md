@@ -15,6 +15,16 @@
 - **充电宝自适应热点看门狗（`powerbank.watchdog`）**：监测 `/sys/class/udc/*/state`，当插在充电宝或电源适配器（非 `configured`）超过 15 秒时，自动拉起 2.4 GHz Wi-Fi 热点（`WIFI`），避免在电脑上关过热点或切过 STA 后出门失联。
 - **零依赖内嵌移动端 Web 管理台（`web.ui`，`http://10.42.0.1:17917/`）**：通过 Go `//go:embed` 内嵌单页原生 HTML/JS（约 10 KB，无需 Nginx/Node），仅放行回环、`wlan0`（`10.42.0.0/24`）与 `usb0`（`192.168.68.0/24`）私网访问，严禁 `wwan0` 公网侧访问；出门插充电宝时手机连 Wi-Fi 浏览器即可切 SIM、搜 Wi-Fi、改分流、看短信与诊断。
 - **只读诊断（`/api/v1/diagnostics`）**：按预设安全查询 `configfs`、`mmcli`、`qmicli` 与路由表。
+- **P0 防变砖与安全护盾（v0.5.0）**：
+  - `POST /api/v1/system/time` + 纯 IP SNTP 引导（解决无 RTC 电池时钟漂移导致的 WireGuard 握手与 TLS 证书失败）；
+  - `POST /api/v1/system/flash-guard`（一键 `journald Storage=volatile` 仅写 16 MB 内存，延缓 eMMC 磨损）；
+  - 热点共享保护 PIN 鉴权（`10.42.0.0/24` 访问 API 需携带 `X-MySticks-PIN`，回环与 USB 直连免输；`/opt/mysticks/config.json` `0600` 权限）。
+- **P1/P2 网络、短信持久化与 eUICC（v0.5.0）**：
+  - 自动幂等开启 `iptables -t mangle TCPMSS --clamp-mss-to-pmtu`，解决 4G + WireGuard PMTU 黑洞；
+  - 支持回家内网域名 Split-DNS 条件转发与棒内 WireGuard 配置管理（`/api/v1/vpn/wireguard`）；
+  - 后台短信归档（`/opt/mysticks/data/sms.json`）、可选自动清理 SIM 旧槽位防满溢、Bark / JSON Webhook 远程推送；
+  - 4G 假死自愈看门狗（带指数退避）+ 月度 `wwan0` 流量持久化（`/opt/mysticks/data/traffic.json`）；
+  - `lpac` QMI UIM 1.36 eUICC 读写接口（`/api/v1/euicc/*`）。
 
 ## 原子部署、版本握手与自动回滚
 

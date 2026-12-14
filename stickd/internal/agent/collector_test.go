@@ -177,3 +177,91 @@ func TestPowerSourceAndClientIPRules(t *testing.T) {
 		}
 	}
 }
+
+func TestPINAuthMiddlewareOnHotspotVsLoopback(t *testing.T) {
+	cfgPath := t.TempDir() + "/config.json"
+	cfg := NewConfigStore(cfgPath)
+	if err := cfg.Update(func(c *AgentConfig) { c.WebPIN = "246810" }); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{
+		Collector:  NewCollector(nil),
+		Controller: NewController(nil, nil),
+		Config:     cfg,
+		StartedAt:  time.Now(),
+		SOCKS5Port: 10808,
+	}
+
+	// Hotspot guest calling /api/v1/sms/archive without PIN -> 401
+	req1 := httptest.NewRequest(http.MethodGet, "/api/v1/sms/archive", nil)
+	req1.RemoteAddr = "10.42.0.25:44444"
+	rec1 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusUnauthorized {
+		t.Fatalf("hotspot guest without PIN expected 401, got %d", rec1.Code)
+	}
+
+	// Hotspot client with valid PIN -> 200
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/sms/archive", nil)
+	req2.RemoteAddr = "10.42.0.25:44444"
+	req2.Header.Set("X-MySticks-PIN", "246810")
+	rec2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("hotspot client with valid PIN expected 200, got %d", rec2.Code)
+	}
+
+	// Loopback (MySticks.app via ADB forward) without PIN -> 200
+	req3 := httptest.NewRequest(http.MethodGet, "/api/v1/sms/archive", nil)
+	req3.RemoteAddr = "127.0.0.1:44444"
+	rec3 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("loopback expected 200, got %d", rec3.Code)
+	}
+}
+
+func TestSplitDNSOption121AndSMSAndTrafficPersistence(t *testing.T) {
+	conf := BuildOption121AndDNSConfig([]string{"192.168.10.0/24"}, "split", "192.168.10.1", []string{"home.arpa", ".lan"})
+	srv, domains := ParseSplitDNSConfig(conf)
+	if srv != "192.168.10.1" || len(domains) != 2 || domains[0] != "home.arpa" || domains[1] != "lan" {
+		t.Fatalf("split-dns roundtrip failed: srv=%q domains=%v", srv, domains)
+	}
+
+	if got := ExtractOTP("【验证】您的验证码是 739104，5分钟内有效"); got != "739104" {
+		t.Fatalf("ExtractOTP=%q want 739104", got)
+	}
+	if got := ExtractOTP("本月已用流量 14620 MB"); got != "" {
+		t.Fatalf("expected empty OTP for non-OTP text, got %q", got)
+	}
+
+	smsPath := t.TempDir() + "/sms.json"
+	st := NewSMSStore(smsPath)
+	newly := st.MergeLive([]LiveSMSItem{{ID: "1", Number: "1069", Text: "验证码 123456", Timestamp: "t1", State: "received"}})
+	if len(newly) != 1 || newly[0].OTP != "123456" {
+		t.Fatalf("unexpected merge result: %+v", newly)
+	}
+	// Duplicate must not be returned again
+	if dup := st.MergeLive([]LiveSMSItem{{ID: "1", Number: "1069", Text: "验证码 123456", Timestamp: "t1", State: "received"}}); len(dup) != 0 {
+		t.Fatalf("expected 0 duplicates, got %d", len(dup))
+	}
+	// Reload from disk must retain archived SMS
+	st2 := NewSMSStore(smsPath)
+	if len(st2.List()) != 1 {
+		t.Fatalf("expected 1 persisted SMS after reload, got %d", len(st2.List()))
+	}
+
+	// Traffic tracker persists across counter resets & reloads
+	trPath := t.TempDir() + "/traffic.json"
+	tr := NewTrafficTracker(trPath)
+	_ = tr.Update(1000, 500, false)
+	rec := tr.Update(2500, 900, true)
+	if rec.RxBytes != 1500 || rec.TxBytes != 400 {
+		t.Fatalf("traffic delta wrong: %+v", rec)
+	}
+	// Simulate interface counter reset (wwan0 restarted -> smaller raw counter)
+	rec2 := tr.Update(300, 100, true)
+	if rec2.RxBytes != 1800 || rec2.TxBytes != 500 {
+		t.Fatalf("traffic after counter reset wrong: %+v", rec2)
+	}
+}

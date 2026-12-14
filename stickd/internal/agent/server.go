@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -14,6 +15,8 @@ var embeddedWebUI []byte
 type Server struct {
 	Collector  *Collector
 	Controller *Controller
+	Config     *ConfigStore
+	SMS        *SMSStore
 	StartedAt  time.Time
 	SOCKS5Port int
 }
@@ -23,19 +26,29 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", s.handleWebUI)
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/api/v1/version", s.handleHealth)
+	mux.HandleFunc("/api/v1/auth/verify", s.handleAuthVerify)
+	mux.HandleFunc("/api/v1/auth/pin", s.handleAuthPIN)
 	mux.HandleFunc("/api/v1/status", s.handleStatus)
+	mux.HandleFunc("/api/v1/system/time", s.handleSystemTime)
+	mux.HandleFunc("/api/v1/system/flash-guard", s.handleFlashGuard)
 	mux.HandleFunc("/api/v1/wifi/hotspot", s.handleHotspot)
 	mux.HandleFunc("/api/v1/wifi/scan", s.handleWiFiScan)
 	mux.HandleFunc("/api/v1/wifi/connect", s.handleWiFiConnect)
 	mux.HandleFunc("/api/v1/routes/home", s.handleHomeRoutes)
+	mux.HandleFunc("/api/v1/vpn/wireguard", s.handleWireGuard)
 	mux.HandleFunc("/api/v1/sim/switch", s.handleSIMSwitch)
 	mux.HandleFunc("/api/v1/usb/protocol", s.handleUSBProtocol)
 	mux.HandleFunc("/api/v1/modem/apn", s.handleAPN)
 	mux.HandleFunc("/api/v1/modem/airplane", s.handleAirplane)
 	mux.HandleFunc("/api/v1/sms/send", s.handleSendSMS)
+	mux.HandleFunc("/api/v1/sms/archive", s.handleSMSArchive)
+	mux.HandleFunc("/api/v1/sms/webhook", s.handleSMSWebhook)
+	mux.HandleFunc("/api/v1/euicc/info", s.handleEUICCInfo)
+	mux.HandleFunc("/api/v1/euicc/download", s.handleEUICCDownload)
+	mux.HandleFunc("/api/v1/euicc/profile", s.handleEUICCProfile)
 	mux.HandleFunc("/api/v1/socks5", s.handleSOCKS5)
 	mux.HandleFunc("/api/v1/diagnostics", s.handleDiagnostics)
-	return localOnlyMiddleware(mux)
+	return localOnlyMiddleware(s.pinAuthMiddleware(mux))
 }
 
 func (s *Server) handleWebUI(w http.ResponseWriter, r *http.Request) {
@@ -61,10 +74,98 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleAuthVerify(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PIN string `json:"pin"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	expected := ""
+	if s.Config != nil {
+		expected = s.Config.Get().WebPIN
+	}
+	if expected == "" || strings.TrimSpace(req.PIN) == expected {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	writeError(w, http.StatusUnauthorized, "PIN 码错误")
+}
+
+func (s *Server) handleAuthPIN(w http.ResponseWriter, r *http.Request) {
+	if s.Config == nil {
+		writeError(w, http.StatusInternalServerError, "配置存储未初始化")
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, map[string]any{"pin": s.Config.Get().WebPIN})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "GET/POST required")
+		return
+	}
+	var req struct {
+		PIN string `json:"pin"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	p := strings.TrimSpace(req.PIN)
+	if len(p) < 4 || len(p) > 16 {
+		writeError(w, http.StatusBadRequest, "PIN 长度需为 4~16 位")
+		return
+	}
+	if err := s.Config.Update(func(c *AgentConfig) { c.WebPIN = p }); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pin": p})
+}
+
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	socksRunning := s.Controller.Socks != nil && s.Controller.Socks.IsRunning()
 	snap := s.Collector.Collect(r.Context(), socksRunning, s.SOCKS5Port)
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleSystemTime(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		Unix  int64 `json:"unix"`
+		Force bool  `json:"force"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	drift, updated, err := s.Controller.SyncSystemTime(r.Context(), req.Unix, req.Force)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "drift_seconds": drift, "updated": updated, "now_unix": time.Now().Unix()})
+}
+
+func (s *Server) handleFlashGuard(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Controller.SetFlashGuard(r.Context(), req.Enabled); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": IsFlashGuardEnabled()})
 }
 
 func (s *Server) handleHotspot(w http.ResponseWriter, r *http.Request) {
@@ -131,18 +232,58 @@ func (s *Server) handleHomeRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Subnets []string `json:"subnets"`
-		Mode    string   `json:"mode"` // "split" | "full"
+		Subnets         []string `json:"subnets"`
+		Mode            string   `json:"mode"` // "split" | "full"
+		HomeDNSServer   string   `json:"home_dns_server"`
+		HomeDNSSuffixes []string `json:"home_dns_suffixes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.Controller.ApplyHomeRoutes(r.Context(), req.Subnets, req.Mode); err != nil {
+	if err := s.Controller.ApplyHomeRoutes(r.Context(), req.Subnets, req.Mode, req.HomeDNSServer, req.HomeDNSSuffixes); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleWireGuard(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		inst, conf, act := WireGuardState(r.Context(), s.Controller.Runner)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"installed":  inst,
+			"configured": conf,
+			"active":     act,
+		})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "GET/POST required")
+		return
+	}
+	var req struct {
+		Config  *string `json:"config"`
+		Enabled *bool   `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Config != nil {
+		if err := s.Controller.SaveWireGuardConfig(*req.Config); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if req.Enabled != nil {
+		if err := s.Controller.SetWireGuardEnabled(r.Context(), *req.Enabled); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	inst, conf, act := WireGuardState(r.Context(), s.Controller.Runner)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed": inst, "configured": conf, "active": act})
 }
 
 func (s *Server) handleSIMSwitch(w http.ResponseWriter, r *http.Request) {
@@ -227,6 +368,88 @@ func (s *Server) handleSendSMS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleSMSArchive(w http.ResponseWriter, r *http.Request) {
+	if s.SMS == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []ArchivedSMS{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": s.SMS.List()})
+}
+
+func (s *Server) handleSMSWebhook(w http.ResponseWriter, r *http.Request) {
+	if s.Config == nil {
+		writeError(w, http.StatusInternalServerError, "配置存储未初始化")
+		return
+	}
+	if r.Method == http.MethodGet {
+		cfg := s.Config.Get()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"webhook_url":          cfg.WebhookURL,
+			"webhook_kind":         cfg.WebhookKind,
+			"auto_clean_sim_slots": cfg.AutoCleanSIMSlots,
+		})
+		return
+	}
+	var req struct {
+		WebhookURL        string `json:"webhook_url"`
+		WebhookKind       string `json:"webhook_kind"`
+		AutoCleanSIMSlots bool   `json:"auto_clean_sim_slots"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	err := s.Config.Update(func(c *AgentConfig) {
+		c.WebhookURL = strings.TrimSpace(req.WebhookURL)
+		if req.WebhookKind != "" {
+			c.WebhookKind = req.WebhookKind
+		}
+		c.AutoCleanSIMSlots = req.AutoCleanSIMSlots
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleEUICCInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.Controller.GetEUICCInfo(r.Context()))
+}
+
+func (s *Server) handleEUICCDownload(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ActivationCode string `json:"activation_code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	out, err := s.Controller.DownloadEUICCProfile(r.Context(), req.ActivationCode)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error()+": "+out)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": out})
+}
+
+func (s *Server) handleEUICCProfile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+		ICCID  string `json:"iccid"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	out, err := s.Controller.ManageEUICCProfile(r.Context(), req.Action, req.ICCID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error()+": "+out)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": out})
 }
 
 func (s *Server) handleSOCKS5(w http.ResponseWriter, r *http.Request) {

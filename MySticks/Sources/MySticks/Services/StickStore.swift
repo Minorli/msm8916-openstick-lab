@@ -24,11 +24,17 @@ final class StickStore {
     var isScanningWiFi: Bool = false
     var macServiceOrder: [MacServiceOrderItem] = []
     var autoSyncAgentOnPlug: Bool = true
+    var autoSwitch4GOnWiFiLoss: Bool = false
+    var macWiFiOnline: Bool = true
     var bundledAgentManifest: AgentManifest?
 
     private let bridge = ADBStickBridge()
+    private let httpClient = StickHTTPClient()
+    private let wifiWatcher = MacWiFiPathWatcher()
     private var bundledPayload: BundledAgentPayload?
     private var autoSyncedBoardKeys: Set<String> = []
+    private var seenIncomingSMSKeys: Set<String> = []
+    private var wakeObserver: NSObjectProtocol?
     private var pollTask: Task<Void, Never>?
     private var callTimerTask: Task<Void, Never>?
     private var lastByteSample: [String: (rx: UInt64, tx: UInt64, date: Date)] = [:]
@@ -40,7 +46,56 @@ final class StickStore {
         self.adbAvailable = bridge.findADBPath() != nil
         self.bundledPayload = AgentPayloadLocator.locate()
         self.bundledAgentManifest = bundledPayload?.manifest
+        SMSNotifier.shared.setupIfPossible()
+        setupSleepWakeObserver()
+        setupMacWiFiWatcher()
         startPollingLoop()
+    }
+
+    private func setupSleepWakeObserver() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.appendLog(to: self.selectedStickID, level: .info, message: "检测到 Mac 从休眠唤醒，1.5 秒后自动重建 USB / ADB 控制通道…")
+                try? await Task.sleep(for: .milliseconds(1500))
+                if let serial = self.selectedStick.adbSerial {
+                    await self.bridge.ensureAgentForward(serial: serial)
+                }
+                await self.pollOnce(showSuccessToast: false)
+            }
+        }
+    }
+
+    private func setupMacWiFiWatcher() {
+        wifiWatcher.start { [weak self] wifiOnline in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.macWiFiOnline = wifiOnline
+                guard self.autoSwitch4GOnWiFiLoss, !self.demoModeEnabled else { return }
+                guard let stick = self.activeConnectedStick, stick.isLiveHardware else { return }
+                let targetMode: HomeRoutingMode = wifiOnline ? .splitHomeOnly : .full4GAndHome
+                if stick.homeRoutingMode != targetMode {
+                    self.appendLog(
+                        to: stick.id,
+                        level: .info,
+                        message: wifiOnline
+                            ? "Mac Wi-Fi 已恢复，自动切换棒内分流为「仅回家走 4G」"
+                            : "Mac Wi-Fi 已断开，自动切换棒内分流为「全量走 4G」"
+                    )
+                    self.applyHomeSubnets(
+                        stick.homeSubnets,
+                        mode: targetMode,
+                        dnsServer: stick.homeDNSServer,
+                        suffixes: stick.homeDNSSuffixes,
+                        for: stick.id
+                    )
+                }
+            }
+        }
     }
 
     var selectedStick: StickDevice {
@@ -172,6 +227,8 @@ final class StickStore {
         let wasDisconnected = !sticks[idx].isConnected || !sticks[idx].isLiveHardware
 
         sticks[idx].adbSerial = snap.serial
+        sticks[idx].boardID = snap.boardID
+        sticks[idx].backupStatus = ModemBackupVault.inspectStatus(boardID: snap.boardID)
         sticks[idx].isLiveHardware = true
         sticks[idx].isConnected = true
         sticks[idx].transport = .adbLive
@@ -216,7 +273,9 @@ final class StickStore {
                 if bundleMatches && diskMatches && runningMatches {
                     sticks[idx].agentSyncState = .upToDate(version: installed.agentVersion, shaPrefix: String(bundled.effectiveBundleSHA.prefix(8)))
                     Task { [weak self] in
-                        await self?.bridge.ensureAgentForward(serial: snap.serial)
+                        guard let self else { return }
+                        await self.bridge.ensureAgentForward(serial: snap.serial)
+                        await self.enrichFromStickdHTTP(stickID: snap.label)
                     }
                 } else {
                     sticks[idx].agentSyncState = .updateAvailable(installedVersion: installed.agentVersion, bundledVersion: bundled.agentVersion)
@@ -541,25 +600,192 @@ final class StickStore {
 
     // MARK: - Home Split-Routing (RFC 3442 Option 121)
 
-    func applyHomeSubnets(_ subnets: [String], mode: HomeRoutingMode, for id: String) {
+    func applyHomeSubnets(
+        _ subnets: [String],
+        mode: HomeRoutingMode,
+        dnsServer: String = "",
+        suffixes: [String] = [],
+        for id: String
+    ) {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
         let cleaned = subnets
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && $0.contains("/") && $0 != "0.0.0.0/0" }
+        let cleanedSuffixes = suffixes
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let modeKey = (mode == .splitHomeOnly) ? "split" : "full"
 
         if stick.isLiveHardware, let serial = stick.adbSerial, !demoModeEnabled {
             runHardwareAction(
                 stickID: id,
                 label: "应用棒内分流模式（\(mode.rawValue)，\(cleaned.count) 条回家网段）"
             ) {
-                try await self.bridge.applyHomeRoutesOption121(serial: serial, subnets: cleaned, mode: mode)
+                if (try? await self.httpClient.applyHomeRoutes(
+                    subnets: cleaned,
+                    mode: modeKey,
+                    dnsServer: dnsServer,
+                    suffixes: cleanedSuffixes
+                )) == nil {
+                    try await self.bridge.applyHomeRoutesOption121(serial: serial, subnets: cleaned, mode: mode)
+                }
             }
         } else {
             updateStick(id) { s in
                 s.homeSubnets = cleaned
                 s.homeRoutingMode = mode
+                s.homeDNSServer = dnsServer
+                s.homeDNSSuffixes = cleanedSuffixes
             }
             showToast("已更新棒内分流模式（演示）")
+        }
+    }
+
+    // MARK: - P0/P1/P2 Hardening, Backup Vault, WireGuard, Webhook & eUICC
+
+    private func enrichFromStickdHTTP(stickID: String) async {
+        do {
+            let (st, baseURL) = try await httpClient.fetchStatus()
+            let nowUnix = Int64(Date().timeIntervalSince1970)
+            let drift = Int(nowUnix - st.systemTimeUnix)
+
+            // P0.1: Auto-sync stick RTC clock whenever drift > 5 seconds (prevents WireGuard/TLS failures!)
+            if abs(drift) > 5 {
+                try? await httpClient.syncSystemTime(unix: nowUnix)
+                appendLog(to: stickID, level: .ok, message: "检测到棒内无电池时钟偏差 \(drift)s，已自动对齐至 Mac 标准时间")
+            }
+
+            let fetchedPIN = (try? await httpClient.fetchWebPIN()) ?? ""
+            let fetchedHook = try? await httpClient.fetchWebhookConfig()
+
+            updateStick(stickID) { s in
+                s.transport = baseURL.contains("192.168.68.1") ? .usbEthernet : .stickdHTTP
+                s.systemTimeDriftSec = abs(drift) > 5 ? 0 : drift
+                s.flashGuardEnabled = st.flashGuardEnabled
+                s.mssClampingActive = st.mssClampingActive
+                s.sshWeakPasswordWarn = st.sshWeakPasswordWarn
+                s.wgInstalled = st.wgInstalled
+                s.wgConfigured = st.wgConfigured
+                s.wgActive = st.wgActive
+                s.homeDNSServer = st.homeDNSServer
+                s.homeDNSSuffixes = st.homeDNSSuffixes
+                s.powerSource = st.powerSource
+                s.smsArchiveCount = st.smsArchiveCount
+                s.lpacInstalled = st.lpacInstalled
+                s.monthlyUsedGB = Double(st.monthlyRxBytes + st.monthlyTxBytes) / 1_073_741_824.0
+                if !fetchedPIN.isEmpty { s.webPIN = fetchedPIN }
+                if let h = fetchedHook {
+                    s.webhookURL = h.webhookURL
+                    s.webhookKind = h.webhookKind
+                    s.autoCleanSIMSlots = h.autoCleanSIMSlots
+                }
+            }
+
+            // Post native macOS notification for newly arrived real incoming SMS
+            for item in st.smsItems where item.state.lowercased() != "sent" {
+                let key = "\(stickID)|\(item.id)|\(item.number)|\(item.text)"
+                if seenIncomingSMSKeys.insert(key).inserted {
+                    let msg = SMSMessage(sender: item.number, body: item.text, date: Date(), isIncoming: true, isRead: false)
+                    SMSNotifier.shared.postIncomingSMS(sender: item.number, body: item.text, otp: msg.extractedOTP)
+                }
+            }
+        } catch {
+            // Silently keep ADB fallback if stickd HTTP isn't reachable yet
+        }
+    }
+
+    func backupModemPartitions(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }),
+              let serial = stick.adbSerial,
+              stick.isLiveHardware,
+              let adbPath = bridge.findADBPath() else {
+            showToast("请先连接真机棒子再执行基带冷备份")
+            return
+        }
+        let boardID = stick.boardID.isEmpty ? stick.label : stick.boardID
+        isBusyAction = true
+        appendLog(to: id, level: .info, message: "正在冷备份基带校准分区 (fsg/fsc/modemst1/modemst2) 至本机安全保险箱…")
+        Task.detached { [weak self] in
+            do {
+                let status = try ModemBackupVault.performColdBackup(adbPath: adbPath, serial: serial, boardID: boardID)
+                await MainActor.run {
+                    guard let self else { return }
+                    self.updateStick(id) { s in s.backupStatus = status }
+                    self.appendLog(to: id, level: .ok, message: "基带冷备份完成（\(status.partitionCount) 个关键分区 + SHA256SUMS.txt，保存在 Application Support）")
+                    self.showToast("基带校准分区已冷备份至本机保险箱")
+                    self.isBusyAction = false
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.appendLog(to: id, level: .warn, message: "基带冷备份失败：\(error.localizedDescription)")
+                    self.showToast("备份失败：\(error.localizedDescription)")
+                    self.isBusyAction = false
+                }
+            }
+        }
+    }
+
+    func revealBackupFolder(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }),
+              let dir = stick.backupStatus.directoryURL else { return }
+        NSWorkspace.shared.open(dir)
+    }
+
+    func toggleFlashGuard(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.flashGuardEnabled
+        if stick.isLiveHardware, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: target ? "开启 eMMC 闪存延寿（journald 仅写内存）" : "关闭 eMMC 闪存延寿") {
+                try await self.httpClient.setFlashGuard(enabled: target)
+            }
+        } else {
+            updateStick(id) { s in s.flashGuardEnabled = target }
+        }
+    }
+
+    func updateWebPIN(_ newPIN: String, for id: String) {
+        let trimmed = newPIN.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 4, trimmed.count <= 16 else {
+            showToast("管理 PIN 需为 4~16 位")
+            return
+        }
+        runHardwareAction(stickID: id, label: "更新热点 Web 管理台 PIN") {
+            _ = try await self.httpClient.setWebPIN(trimmed)
+        }
+    }
+
+    func saveWireGuard(config: String?, enabled: Bool?, for id: String) {
+        runHardwareAction(stickID: id, label: enabled == true ? "启动 WireGuard 回家隧道" : (enabled == false ? "停止 WireGuard 隧道" : "保存 WireGuard 配置")) {
+            try await self.httpClient.saveWireGuard(config: config, enabled: enabled)
+        }
+    }
+
+    func saveWebhook(url: String, kind: String, autoClean: Bool, for id: String) {
+        runHardwareAction(stickID: id, label: "保存短信远程转发与 SIM 自动清理设置") {
+            try await self.httpClient.saveWebhookConfig(url: url, kind: kind, autoClean: autoClean)
+        }
+    }
+
+    func refreshEUICCInfo(for id: String) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let info = try await self.httpClient.fetchEUICCInfo()
+                self.updateStick(id) { s in
+                    s.lpacInstalled = info.lpacInstalled
+                    s.euiccMessage = info.message
+                }
+                self.showToast(info.lpacInstalled ? "已刷新 eUICC 状态" : "基带 QMI 就绪，待安装 lpac")
+            } catch {
+                self.showToast("eUICC 查询失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func downloadEUICCProfile(activationCode: String, for id: String) {
+        runHardwareAction(stickID: id, label: "通过 QMI lpac 下载 eSIM Profile") {
+            _ = try await self.httpClient.downloadEUICC(activationCode: activationCode)
         }
     }
 
@@ -631,6 +857,7 @@ final class StickStore {
             }
             stick.logs.insert(DiagnosticLogEntry(date: Date(), level: .info, message: "模拟短信到达（提取验证码 \(code)）"), at: 0)
         }
+        SMSNotifier.shared.postIncomingSMS(sender: "10690999", body: body, otp: code)
         showToast("收到模拟验证码：\(code)")
     }
 
@@ -790,6 +1017,7 @@ final class StickStore {
             nickname: nickname,
             accentHex: accent,
             adbSerial: nil,
+            boardID: "",
             isLiveHardware: false,
             boardHint: "MSM8916 OpenStick（UFI103X / 512M RAM / 7.05G eMMC）",
             firmwareVersion: "Debian 12 arm64",
@@ -816,7 +1044,25 @@ final class StickStore {
             socks5Port: 10808,
             homeSubnets: [],
             homeRoutingMode: .splitHomeOnly,
+            homeDNSServer: "",
+            homeDNSSuffixes: [],
             vpnStatusSummary: "内核支持 WireGuard/TUN",
+            wgInstalled: false,
+            wgConfigured: false,
+            wgActive: false,
+            mssClampingActive: false,
+            flashGuardEnabled: false,
+            sshWeakPasswordWarn: false,
+            webPIN: "",
+            powerSource: "unknown",
+            systemTimeDriftSec: 0,
+            smsArchiveCount: 0,
+            webhookURL: "",
+            webhookKind: "bark",
+            autoCleanSIMSlots: false,
+            lpacInstalled: false,
+            euiccMessage: "基带 QMI UIM 1.36 已就绪，插外置 eUICC 卡（9eSIM/ESTKme）配合 lpac 即可写卡。",
+            backupStatus: ModemBackupStatus(isBackedUp: false, partitionCount: 0, directoryURL: nil, updatedAt: nil),
             wifiRole: .off,
             connectedSTASSID: "",
             usbProtocol: .rndis,

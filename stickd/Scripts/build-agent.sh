@@ -58,7 +58,16 @@ cat > "$OUT_DIR/manifest.json" <<EOF
     "socks5.builtin",
     "diagnostics.readonly",
     "powerbank.watchdog",
-    "web.ui"
+    "web.ui",
+    "time.sync",
+    "flash.guard",
+    "auth.pin",
+    "mss.clamping",
+    "vpn.wireguard",
+    "sms.archive",
+    "sms.webhook",
+    "bearer.watchdog",
+    "euicc.lpac"
   ],
   "built_at": "$BUILT_AT"
 }

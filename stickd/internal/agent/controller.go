@@ -130,8 +130,8 @@ func (c *Controller) ConnectWiFiSTA(ctx context.Context, ssid, password string) 
 	return nil
 }
 
-func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode string) error {
-	content := BuildOption121Config(subnets, mode)
+func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode, homeDNS string, domains []string) error {
+	content := BuildOption121AndDNSConfig(subnets, mode, homeDNS, domains)
 	if content == "" {
 		_ = os.Remove(Option121ConfPath)
 	} else {
@@ -142,6 +142,7 @@ func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode
 			return err
 		}
 	}
+	c.EnsureMSSClamping(ctx)
 	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "usb")
 	_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "down")
 	time.Sleep(800 * time.Millisecond)
