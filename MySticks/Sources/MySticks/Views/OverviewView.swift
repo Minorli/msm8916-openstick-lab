@@ -167,7 +167,7 @@ struct OverviewView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("实时蜂窝吞吐量")
                         .font(.headline)
-                    Text("近 1 分钟上下行速率（演示模拟数据）")
+                    Text(store.demoModeEnabled ? "近 1 分钟上下行速率（演示模拟数据）" : "近 1 分钟实时上下行速率")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -268,42 +268,52 @@ struct OverviewView: View {
             Text("快捷控制")
                 .font(.headline)
 
-            VStack(spacing: 10) {
-                Toggle(isOn: Binding(
-                    get: { stick.socks5Running },
-                    set: { _ in store.toggleSOCKS5Proxy(for: stick.id) }
-                )) {
-                    HStack(spacing: 6) {
-                        Label("本地 SOCKS5 代理（127.0.0.1:\(stick.socks5Port)）", systemImage: "arrow.triangle.branch")
-                            .font(.subheadline)
-                        if stick.socks5Running {
-                            Button("复制") {
-                                store.copyToClipboard("socks5://127.0.0.1:\(stick.socks5Port)", label: "已复制代理地址")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+            VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    Label("本地 SOCKS5 代理（127.0.0.1:\(String(stick.socks5Port))）", systemImage: "arrow.triangle.branch")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                    if stick.socks5Running {
+                        Button("复制") {
+                            store.copyToClipboard("socks5://127.0.0.1:\(stick.socks5Port)", label: "已复制代理地址")
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                     }
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: Binding(
+                        get: { stick.socks5Running },
+                        set: { _ in store.toggleSOCKS5Proxy(for: stick.id) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
                 }
-                .toggleStyle(.switch)
 
-                Toggle(isOn: Binding(
-                    get: { stick.hotspot.enabled },
-                    set: { _ in store.toggleHotspot(for: stick.id) }
-                )) {
+                HStack(spacing: 8) {
                     Label("开启 Wi-Fi 热点（\(stick.hotspot.ssid)）", systemImage: "personalhotspot")
                         .font(.subheadline)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: Binding(
+                        get: { stick.hotspot.enabled },
+                        set: { _ in store.toggleHotspot(for: stick.id) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
                 }
-                .toggleStyle(.switch)
 
-                Toggle(isOn: Binding(
-                    get: { stick.airplaneMode },
-                    set: { _ in store.toggleAirplaneMode(for: stick.id) }
-                )) {
+                HStack(spacing: 8) {
                     Label("飞行模式（断开蜂窝射频）", systemImage: "airplane")
                         .font(.subheadline)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: Binding(
+                        get: { stick.airplaneMode },
+                        set: { _ in store.toggleAirplaneMode(for: stick.id) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
                 }
-                .toggleStyle(.switch)
             }
         }
         .padding(18)

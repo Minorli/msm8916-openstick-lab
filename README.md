@@ -10,6 +10,25 @@
 
 ---
 
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="68%">
+      <img src="MySticks/Resources/screenshot-main.png" alt="MySticks 独立主窗口" />
+      <br />
+      <sub><b>独立主窗口</b>：多棒切换、实时遥测、吞吐曲线与快捷控制</sub>
+    </td>
+    <td align="center" width="32%">
+      <img src="MySticks/Resources/screenshot-menubar.png" alt="MySticks 菜单栏下拉控制中心" />
+      <br />
+      <sub><b>菜单栏下拉控制中心</b>：网速速览、一键切棒、热点 / SOCKS5 / 飞行模式 / USB 协议</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 核心组件与仓库结构
 
 ```text

@@ -60,47 +60,51 @@ struct MenuBarPopoverView: View {
                 )
             }
 
-            // Control Center style toggles
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                controlTile(
-                    title: "SOCKS5 代理",
-                    subtitle: stick.socks5Running ? "127.0.0.1:\(stick.socks5Port)" : "未启动",
-                    symbol: "arrow.triangle.branch",
-                    isActive: stick.isConnected && stick.socks5Running,
-                    activeColor: .blue
-                ) {
-                    store.toggleSOCKS5Proxy(for: stick.id)
+            // Control Center style toggles (eager 2x2 grid so MenuBarExtra always materializes tiles)
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    controlTile(
+                        title: "SOCKS5 代理",
+                        subtitle: stick.socks5Running ? "127.0.0.1:\(stick.socks5Port)" : "未启动",
+                        symbol: "arrow.triangle.branch",
+                        isActive: stick.isConnected && stick.socks5Running,
+                        activeColor: .blue
+                    ) {
+                        store.toggleSOCKS5Proxy(for: stick.id)
+                    }
+
+                    controlTile(
+                        title: "Wi-Fi 热点",
+                        subtitle: stick.hotspot.enabled ? stick.hotspot.ssid : "已关闭",
+                        symbol: "personalhotspot",
+                        isActive: stick.isConnected && stick.hotspot.enabled,
+                        activeColor: .green
+                    ) {
+                        store.toggleHotspot(for: stick.id)
+                    }
                 }
 
-                controlTile(
-                    title: "Wi-Fi 热点",
-                    subtitle: stick.hotspot.enabled ? stick.hotspot.ssid : "已关闭",
-                    symbol: "personalhotspot",
-                    isActive: stick.isConnected && stick.hotspot.enabled,
-                    activeColor: .green
-                ) {
-                    store.toggleHotspot(for: stick.id)
-                }
+                HStack(spacing: 8) {
+                    controlTile(
+                        title: "飞行模式",
+                        subtitle: stick.airplaneMode ? "射频关闭" : (stick.isSIMMissing ? "未插卡" : stick.rf.networkType),
+                        symbol: "airplane",
+                        isActive: stick.airplaneMode,
+                        activeColor: .orange
+                    ) {
+                        store.toggleAirplaneMode(for: stick.id)
+                    }
 
-                controlTile(
-                    title: "飞行模式",
-                    subtitle: stick.airplaneMode ? "射频关闭" : (stick.isSIMMissing ? "未插卡" : stick.rf.networkType),
-                    symbol: "airplane",
-                    isActive: stick.airplaneMode,
-                    activeColor: .orange
-                ) {
-                    store.toggleAirplaneMode(for: stick.id)
-                }
-
-                controlTile(
-                    title: "USB 协议",
-                    subtitle: stick.usbProtocol.rawValue,
-                    symbol: "cable.connector",
-                    isActive: stick.usbProtocol == .cdcNCM,
-                    activeColor: .indigo
-                ) {
-                    let next: USBProtocolMode = stick.usbProtocol == .cdcNCM ? .rndis : .cdcNCM
-                    store.setUSBProtocol(next, for: stick.id)
+                    controlTile(
+                        title: "USB 协议",
+                        subtitle: stick.usbProtocol.rawValue,
+                        symbol: "cable.connector",
+                        isActive: stick.usbProtocol == .cdcNCM,
+                        activeColor: .indigo
+                    ) {
+                        let next: USBProtocolMode = stick.usbProtocol == .cdcNCM ? .rndis : .cdcNCM
+                        store.setUSBProtocol(next, for: stick.id)
+                    }
                 }
             }
 
@@ -196,7 +200,7 @@ struct MenuBarPopoverView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.05)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
 
     private func controlTile(
@@ -230,6 +234,7 @@ struct MenuBarPopoverView: View {
                 Spacer(minLength: 0)
             }
             .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(isActive ? activeColor.opacity(0.14) : Color.primary.opacity(0.045))

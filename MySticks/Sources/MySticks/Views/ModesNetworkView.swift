@@ -616,7 +616,7 @@ struct ModesNetworkView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("本地 4G SOCKS5 分流代理（via ADB Forward）")
                         .font(.headline)
-                    Text("按域名 / 单个 App 分流出口：开启后即可在浏览器、Surge 或 Clash 中指向 127.0.0.1:\(stick.socks5Port)。")
+                    Text("按域名 / 单个 App 分流出口：开启后即可在浏览器、Surge 或 Clash 中指向 127.0.0.1:\(String(stick.socks5Port))。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -631,7 +631,7 @@ struct ModesNetworkView: View {
 
             if stick.socks5Running {
                 HStack(spacing: 10) {
-                    Label("socks5://127.0.0.1:\(stick.socks5Port)", systemImage: "checkmark.seal.fill")
+                    Label("socks5://127.0.0.1:\(String(stick.socks5Port))", systemImage: "checkmark.seal.fill")
                         .font(.system(.callout, design: .monospaced))
                         .foregroundStyle(.green)
                     Spacer()

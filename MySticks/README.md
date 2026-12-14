@@ -6,6 +6,23 @@
 
 面向 MSM8916 OpenStick 4G 随身棒（`1917` / `1679`）的纯原生 macOS 控制中心（SwiftUI + AppKit + Swift Charts），配套棒内轻量 Go Agent（[`stickd`](../stickd/README.md)）。
 
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="68%">
+      <img src="Resources/screenshot-main.png" alt="MySticks 独立主窗口" />
+      <br />
+      <sub><b>独立主窗口</b>：多棒管理、实时遥测、吞吐曲线与快捷开关</sub>
+    </td>
+    <td align="center" width="32%">
+      <img src="Resources/screenshot-menubar.png" alt="MySticks 菜单栏下拉控制中心" />
+      <br />
+      <sub><b>菜单栏下拉控制中心</b>：常驻状态栏，一键开关热点 / SOCKS5 / 飞行模式 / USB 协议</sub>
+    </td>
+  </tr>
+</table>
+
 ## 设计理念
 
 - **棒子完全自治，Mac 零系统配置**：免驱网卡（CDC NCM + ADB）、回家分流路由（DHCP Option 121）、Wi-Fi AP/STA、SIM 软切与内建 SOCKS5 代理全部沉淀在棒子端，换任何一台新 Mac 无需修改系统设置、无需安装驱动、无需弹窗 `sudo`。
