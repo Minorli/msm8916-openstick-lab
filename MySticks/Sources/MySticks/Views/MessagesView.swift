@@ -18,13 +18,16 @@ struct MessagesView: View {
     }
 
     var body: some View {
-        HSplitView {
+        HStack(spacing: 0) {
             threadListPane
-                .frame(minWidth: 220, idealWidth: 250, maxWidth: 300)
+                .frame(width: 220)
+
+            Divider()
 
             conversationPane
-                .frame(minWidth: 420)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             if selectedContact == nil {
@@ -109,10 +112,14 @@ struct MessagesView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(thread.displayName)
                             .font(.headline)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         Text(thread.contact)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
+                    .layoutPriority(1)
                 } else {
                     Text("暂无短信")
                         .font(.headline)
@@ -215,11 +222,13 @@ private struct MessageBubbleView: View {
 
     var body: some View {
         HStack {
-            if !message.isIncoming { Spacer(minLength: 80) }
+            if !message.isIncoming { Spacer(minLength: 44) }
 
             VStack(alignment: message.isIncoming ? .leading : .trailing, spacing: 6) {
                 Text(message.body)
                     .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
                     .textSelection(.enabled)
                     .foregroundStyle(message.isIncoming ? Color.primary : Color.white)
                     .padding(.horizontal, 13)
@@ -251,7 +260,8 @@ private struct MessageBubbleView: View {
                 }
             }
 
-            if message.isIncoming { Spacer(minLength: 80) }
+            if message.isIncoming { Spacer(minLength: 44) }
         }
+        .frame(maxWidth: .infinity)
     }
 }
