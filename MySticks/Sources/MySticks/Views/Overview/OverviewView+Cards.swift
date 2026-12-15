@@ -1,78 +1,8 @@
 import Charts
 import SwiftUI
 
-struct OverviewView: View {
-    @Bindable var store: StickStore
-    let stick: StickDevice
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if stick.isLiveHardware && stick.agentSyncState.showBanner {
-                    agentSyncBanner
-                }
-
-                heroCard
-
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
-                    spacing: 12
-                ) {
-                    kpiCard(
-                        title: "实时下行",
-                        value: stick.isConnected && !stick.airplaneMode && stick.dataEnabled
-                            ? String(format: "%.2f", stick.currentDownloadMbps)
-                            : "—",
-                        unit: "Mbps",
-                        footnote: "上行 \(String(format: "%.2f", stick.currentUploadMbps)) Mbps",
-                        symbol: "arrow.down.circle.fill",
-                        tint: .blue
-                    )
-                    kpiCard(
-                        title: "蜂窝信号",
-                        value: stick.isConnected
-                            ? (stick.isSIMMissing ? "无卡" : "\(stick.rf.rsrp)")
-                            : "—",
-                        unit: stick.isSIMMissing ? "" : "dBm",
-                        footnote: stick.isSIMMissing
-                            ? stick.supportedBands.joined(separator: " / ")
-                            : "\(stick.rf.band) · SINR \(String(format: "%.1f", stick.rf.sinr))",
-                        symbol: "cellularbars",
-                        tint: stick.isSIMMissing ? .orange : .green
-                    )
-                    kpiCard(
-                        title: "今日流量",
-                        value: stick.isConnected ? formattedNumberPart(mb: stick.todayUsedMB) : "—",
-                        unit: stick.isConnected ? formattedUnitPart(mb: stick.todayUsedMB) : "",
-                        footnote: "本月 \(StickDevice.formatDataAmount(gb: stick.monthlyUsedGB))",
-                        symbol: "arrow.up.arrow.down.circle.fill",
-                        tint: .indigo
-                    )
-                    kpiCard(
-                        title: "系统状态",
-                        value: stick.isConnected ? "\(stick.memoryUsedMB)" : "—",
-                        unit: "/ \(stick.memoryTotalMB) MB",
-                        footnote: stick.uptimeSeconds > 0
-                            ? "已运行 \(stick.formattedUptime)"
-                            : stick.diskSummary,
-                        symbol: "memorychip",
-                        tint: .teal
-                    )
-                }
-
-                throughputChartCard
-
-                HStack(alignment: .top, spacing: 14) {
-                    quotaCard
-                    quickActionsCard
-                }
-            }
-            .padding(20)
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private var agentSyncBanner: some View {
+extension OverviewView {
+    var agentSyncBanner: some View {
         HStack(spacing: 12) {
             Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                 .font(.title2)
@@ -99,7 +29,7 @@ struct OverviewView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.blue.opacity(0.2), lineWidth: 0.75))
     }
 
-    private var heroCard: some View {
+    var heroCard: some View {
         HStack(spacing: 16) {
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -157,11 +87,10 @@ struct OverviewView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(18)
-        .background(NativeCardBackground())
+        .cardStyle()
     }
 
-    private var primaryStatusText: String {
+    var primaryStatusText: String {
         if !stick.isConnected { return "离线" }
         if stick.airplaneMode { return "飞行模式" }
         if stick.isSIMMissing { return "未插卡" }
@@ -170,13 +99,13 @@ struct OverviewView: View {
         return stick.rf.networkType.isEmpty ? "已连接" : stick.rf.networkType
     }
 
-    private var primaryStatusColor: Color {
+    var primaryStatusColor: Color {
         if !stick.isConnected { return .secondary }
         if stick.airplaneMode || stick.isSIMMissing || !stick.dataEnabled { return .orange }
         return .green
     }
 
-    private var networkSummaryLine: String {
+    var networkSummaryLine: String {
         if !stick.isConnected { return "未检测到已连接的设备" }
         var parts = [stick.carrier]
         if !stick.isSIMMissing && !stick.rf.band.isEmpty && stick.rf.band != "—" {
@@ -188,7 +117,7 @@ struct OverviewView: View {
         return parts.joined(separator: " · ")
     }
 
-    private var throughputChartCard: some View {
+    var throughputChartCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("实时速率")
@@ -253,11 +182,10 @@ struct OverviewView: View {
             .chartXAxis(.hidden)
             .frame(height: 165)
         }
-        .padding(18)
-        .background(NativeCardBackground())
+        .cardStyle()
     }
 
-    private var quotaCard: some View {
+    var quotaCard: some View {
         let ratio = min(1.0, stick.monthlyUsedGB / max(1.0, stick.monthlyLimitGB))
 
         return VStack(alignment: .leading, spacing: 12) {
@@ -323,7 +251,7 @@ struct OverviewView: View {
         .background(NativeCardBackground())
     }
 
-    private var quickActionsCard: some View {
+    var quickActionsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("快捷控制")
                 .font(.headline)
@@ -392,133 +320,5 @@ struct OverviewView: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(NativeCardBackground())
-    }
-
-    private func kpiCard(
-        title: String,
-        value: String,
-        unit: String,
-        footnote: String,
-        symbol: String,
-        tint: Color
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Text(title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Image(systemName: symbol)
-                    .font(.subheadline)
-                    .foregroundStyle(tint)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value)
-                    .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
-                Text(unit)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Text(footnote)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(NativeCardBackground())
-    }
-
-    private func formattedNumberPart(mb: Double) -> String {
-        if mb < 0.1 { return "0" }
-        if mb >= 1024.0 { return String(format: "%.2f", mb / 1024.0) }
-        return String(format: "%.1f", mb)
-    }
-
-    private func formattedUnitPart(mb: Double) -> String {
-        mb >= 1024.0 ? "GB" : "MB"
-    }
-
-    private func statusBadge(text: String, color: Color) -> some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2.5)
-            .background(Capsule().fill(color.opacity(0.13)))
-            .foregroundStyle(color)
-    }
-
-    private func legendDot(color: Color, label: String) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(label).font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private func speedTestButton(title: String, region: String) -> some View {
-        let isRunning = (store.runningSpeedTestRegion == region)
-        return Button {
-            store.runSpeedTest(region: region, for: stick.id)
-        } label: {
-            if isRunning {
-                HStack(spacing: 4) {
-                    ProgressView().controlSize(.mini)
-                    Text("测速中")
-                }
-            } else {
-                Text(title)
-            }
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.mini)
-        .disabled(!stick.isConnected || store.runningSpeedTestRegion != nil || stick.airplaneMode || !stick.dataEnabled)
-    }
-
-    private func speedResultChip(title: String, result: HTTPSpeedTestResult, tint: Color) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(tint)
-            Text("\(result.latencyMs) ms")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Text("·")
-                .foregroundStyle(.tertiary)
-            Text(String(format: "%.1f Mbps", result.downloadMbps))
-                .font(.caption.weight(.semibold).monospacedDigit())
-            if result.egressMode == "global" {
-                Text("全局")
-                    .font(.caption2)
-                    .foregroundStyle(.purple)
-            }
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(tint.opacity(0.09)))
-    }
-}
-
-struct NativeCardBackground: View {
-    var body: some View {
-        RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .fill(Color(nsColor: .controlBackgroundColor))
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
-            )
-    }
-}
-
-struct SignalBarsView: View {
-    let bars: Int
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 3) {
-            ForEach(1...4, id: \.self) { idx in
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(idx <= bars ? Color.green : Color.primary.opacity(0.14))
-                    .frame(width: 4, height: CGFloat(5 + idx * 4))
-            }
-        }
     }
 }
