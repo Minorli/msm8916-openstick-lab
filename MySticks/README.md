@@ -68,6 +68,9 @@
 cd MySticks
 sh Scripts/build-app.sh release
 open /Applications/MySticks.app
+
+# 打包用于 GitHub Release 分发的压缩 DMG 与 SHA256SUMS.txt
+sh Scripts/package-dmg.sh
 ```
 
 构建脚本会自动完成：
