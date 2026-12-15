@@ -1,0 +1,62 @@
+// Run with node --test Scripts/test-web.cjs. Exercise the JS embedded in stickd.
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const vm = require('node:vm')
+const { readFileSync } = require('node:fs')
+const { webcrypto } = require('node:crypto')
+const html = readFileSync(__dirname + '/../internal/agent/web/index.html', 'utf8')
+const script = new vm.Script(html.split('<script>')[1].split('</script>')[0].replace(/\nrefresh\(\);\s*setInterval\(refresh, 5000\);/, ''))
+function page(fetch) {
+  const elements = {}
+  const field = id => elements[id] ??= { style: {}, value: '' }
+  const context = vm.createContext({
+    window: {}, localStorage: { removeItem() {} }, document: { getElementById: field },
+    setTimeout() {}, clearTimeout() {}, crypto: webcrypto, fetch
+  })
+  script.runInContext(context)
+  field('smsNum').value = '123'
+  field('smsTxt').value = 'draft'
+  return { field, context }
+}
+
+for (const [status, message, expected] of [
+  [400, '号码格式无效', '号码格式无效'], [401, '需要 PIN', '需要 PIN'],
+  [409, '请重新连接并验证设备', '请重新连接并验证设备'], [403, null, 'HTTP 403'],
+  [408, 'timeout'], [500, 'failed'], [0], [200, null], [200, 'ok', '已发送']
+]) {
+  test('SMS ' + status + ' ' + message, async () => {
+    let sent = 0
+    const { field, context } = page(async () => {
+      sent++
+      if (!status) throw new TypeError('network error')
+      return { status, ok: status === 200, async json() {
+        if (message === null) throw new SyntaxError()
+        return { error: message, pin_required: status === 401, ok: status === 200 }
+      } }
+    })
+    await Promise.all([context.sendSms(), context.sendSms()])
+    assert.equal(sent, 1)
+    assert.equal(field('toast').textContent, expected || '结果待确认，请检查设备记录，勿重复提交')
+    assert.equal(field('smsTxt').value, expected === '已发送' ? '' : 'draft')
+    if (status === 401) assert.equal(field('pinModal').style.display, 'flex')
+  })
+}
+
+test('work and WG changes share the same client token, route presets remain separate', async () => {
+  const requests = []
+  const { context } = page(async (url, opt) => {
+    requests.push(JSON.parse(opt.body))
+    return { ok: true, async json() { return { ok: true } } }
+  })
+  context.refresh = async () => {}
+  await context.setWorkMode('hybrid')
+  vm.runInContext('lastStatus = {trial_until: 123}', context)
+  await context.setWG('global')
+  await context.setRouteMode('split')
+  assert.equal(requests[0].action, 'start')
+  assert.ok(requests[0].edit_token.length >= 16)
+  assert.equal(requests[1].action, 'adjust')
+  assert.equal(requests[1].edit_token, requests[0].edit_token)
+  assert.equal(requests[2].action, 'start')
+  assert.equal(requests[2].edit_token, undefined)
+})

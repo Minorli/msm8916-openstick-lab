@@ -353,7 +353,7 @@ struct DiagnosticLogEntry: Identifiable, Hashable {
 }
 
 struct StickDevice: Identifiable, Hashable {
-    let id: String              // "1917" / "1679"
+    let id: String              // Built-in tag or local pairing identifier
     var label: String           // Physical tag
     var nickname: String
     var accentHex: String
@@ -382,6 +382,7 @@ struct StickDevice: Identifiable, Hashable {
     var ipAddress: String
     var managementIP: String
     var wifiIP: String
+    var hotspotFingerprint = ""
     var latencyMs: Int
     var airplaneMode: Bool
     var preferAsMacPrimaryRoute: Bool

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -18,6 +19,7 @@ const (
 	WGGlobalDNSConfPath       = "/etc/NetworkManager/dnsmasq-shared.d/mysticks-wg-global-dns.conf"
 	WireGuardKeepPrivSentinel = "<KEEP_EXISTING_PRIVATE_KEY>"
 	WireGuardKeepPSKSentinel  = "<KEEP_EXISTING_PRESHARED_KEY>"
+	wgRoutingMark             = 51820
 	wgSavedHomeAllowedPrefix  = "# MySticks-Home-AllowedIPs:"
 )
 
@@ -335,11 +337,53 @@ func (c *Controller) applyWGGlobalDNS(ctx context.Context, enable bool, dnsIP st
 	} else if err := restoreFile(WGGlobalDNSConfPath, nil, 0644); err != nil {
 		return err
 	}
-	if c.usbActive(ctx) {
-		_, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "usb")
-		return err
+	return c.reloadSharedDNS(ctx, true)
+}
+
+// NetworkManager starts one dnsmasq per shared connection. Only reactivate
+// live profiles. A station or disabled cable must stay as it was.
+func (c *Controller) reloadSharedDNS(ctx context.Context, includeUSB bool) error {
+	out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION,CON-UUID", "dev", "status")
+	if err != nil {
+		return fmt.Errorf("无法读取共享网络状态: %w", err)
 	}
-	return nil
+	var errs []error
+	for _, line := range nonEmptyLines(out) {
+		fields := SplitNMCLITerse(line, 4)
+		if len(fields) != 4 || fields[1] != "connected" {
+			continue
+		}
+		device, profile, uuid := fields[0], fields[2], fields[3]
+		switch {
+		case device == "usb0" && includeUSB && profile == "usb":
+		case device == "wlan0" && profile == "WIFI":
+			ap, err := sharedHotspot(ctx, c.Runner, uuid)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if !ap {
+				continue
+			}
+		default:
+			continue
+		}
+		if _, e := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "uuid", uuid, "ifname", device); e != nil {
+			errs = append(errs, fmt.Errorf("重载 %s DNS 失败: %w", device, e))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func sharedHotspot(ctx context.Context, r CommandRunner, uuid string) (bool, error) {
+	if uuid == "" || uuid == "--" {
+		return false, fmt.Errorf("无法确认热点配置")
+	}
+	out, err := r.Run(ctx, "nmcli", "-c", "no", "-g", "802-11-wireless.mode,ipv4.method", "con", "show", "uuid", uuid)
+	if err != nil {
+		return false, fmt.Errorf("无法确认热点模式: %w", err)
+	}
+	return strings.TrimSpace(out) == "ap\nshared", nil
 }
 
 // SetWireGuardEgressMode switches between "off", "home" (split home subnets), and "global" (full tunnel via home gateway).

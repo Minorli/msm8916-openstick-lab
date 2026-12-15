@@ -40,17 +40,20 @@ func validateRoutes(subnets []string, mode, dns string, domains []string) error 
 const trialFile = "/opt/mysticks/data/network-trial.json"
 
 type previousNetwork struct {
+	ChangedHotspot                                       bool
+	HotspotAddress                                       string
 	WG, Routes, DNS                                      []byte
 	Active, USB                                          bool
 	WLAN, Mode, Standalone, Address                      string
 	ChangedWG, ChangedRoute, ChangedWiFi, ChangedAddress bool
 }
 type TrialManager struct {
-	path     string
-	duration time.Duration
-	state    *previousNetwork // serialized by Controller.ops
-	deadline atomic.Int64
-	timer    *time.Timer
+	path      string
+	duration  time.Duration
+	state     *previousNetwork // serialized by Controller.ops
+	editToken string           // scoped to the initiating UI, never persisted
+	deadline  atomic.Int64
+	timer     *time.Timer
 }
 
 func (t *TrialManager) file() string {
@@ -78,12 +81,30 @@ func (t *TrialManager) begin(ctx context.Context, c *Controller, x previousNetwo
 		}
 	}
 	_, _, x.Active = WireGuardState(ctx, c.Runner)
-	x.USB = c.usbActive(ctx)
+	status, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE", "dev", "status")
+	if err != nil {
+		return fmt.Errorf("无法保存 USB 状态")
+	}
+	x.USB = strings.Contains(status, "usb0:connected")
 	raw, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-g", "GENERAL.CON-UUID", "device", "show", "wlan0")
-	if err != nil && x.ChangedWiFi {
+	if err != nil && (x.ChangedWiFi || x.ChangedWG) {
 		return fmt.Errorf("无法确认无线状态")
 	}
 	x.WLAN = strings.TrimSpace(raw)
+	if x.ChangedHotspot {
+		if x.WLAN == "" || x.WLAN == "--" {
+			return fmt.Errorf("请先开启热点")
+		}
+		ap, err := sharedHotspot(ctx, c.Runner, x.WLAN)
+		if err != nil || !ap {
+			return fmt.Errorf("仅可调整正在共享的热点")
+		}
+		addr, err := c.Runner.Run(ctx, "nmcli", "-g", "ipv4.addresses", "con", "show", "uuid", x.WLAN)
+		if err != nil {
+			return fmt.Errorf("无法保存热点旧网段")
+		}
+		x.HotspotAddress = strings.TrimSpace(addr)
+	}
 	if x.ChangedAddress {
 		addr, err := c.Runner.Run(ctx, "nmcli", "-g", "ipv4.addresses", "con", "show", "usb")
 		if err != nil || strings.TrimSpace(addr) == "" {
@@ -163,17 +184,29 @@ func (t *TrialManager) finish(c *Controller, keep bool) error {
 		if x.ChangedAddress {
 			run("nmcli", "con", "modify", "usb", "ipv4.addresses", x.Address)
 		}
+		// Restore the cable before taking away the recovery hotspot.
+		reloadUSB := x.ChangedAddress || x.ChangedRoute || x.ChangedWG
+		if x.USB && (reloadUSB || x.ChangedWiFi) {
+			if err := c.activateUSB(ctx, reloadUSB); err != nil {
+				t.deadline.Store(1)
+				c.timeline.add("USB 未恢复，保留当前无线连接，等待重试")
+				return errors.Join(append(errs, err)...)
+			}
+		}
+		if x.ChangedHotspot {
+			run("nmcli", "con", "modify", "uuid", x.WLAN, "ipv4.addresses", x.HotspotAddress)
+		}
 		if x.ChangedWiFi {
 			if x.WLAN != "" && x.WLAN != "--" {
 				run("nmcli", "con", "up", "uuid", x.WLAN)
 			} else {
 				errs = append(errs, c.SetHotspotEnabled(ctx, false))
 			}
-		}
-		if x.USB && (x.ChangedRoute || x.ChangedWG || x.ChangedAddress || (x.ChangedWiFi && !c.usbActive(ctx))) {
-			run("nmcli", "con", "up", "usb")
-		} else if !x.USB && x.ChangedWiFi && c.usbActive(ctx) {
-			run("nmcli", "con", "down", "usb")
+			if !x.USB && c.usbActive(ctx) && errors.Join(errs...) == nil {
+				run("nmcli", "con", "down", "usb")
+			}
+		} else if x.ChangedWG {
+			errs = append(errs, c.reloadSharedDNS(ctx, false))
 		}
 		if cfg := c.policy(); cfg.WGMode != x.Mode || cfg.Standalone != x.Standalone {
 			errs = append(errs, c.changePolicy(func(p *AgentConfig) { p.WGMode = x.Mode; p.Standalone = x.Standalone }))
@@ -191,35 +224,38 @@ func (t *TrialManager) finish(c *Controller, keep bool) error {
 		t.deadline.Store(1)
 		return err
 	}
+	t.editToken = ""
 	t.state = nil
 	t.deadline.Store(0)
 	return nil
 }
 
 type NetworkPlan struct {
-	Route      string `json:"route"`
-	Work       string `json:"work"`
-	WG         string `json:"wg"`
-	Standalone string `json:"standalone"`
-	Gateway    string `json:"gateway"`
-	SSID       string `json:"ssid"`
-	Password   string `json:"password"`
+	HotspotGateway string `json:"hotspot_gateway"`
+	Route          string `json:"route"`
+	Work           string `json:"work"`
+	WG             string `json:"wg"`
+	Standalone     string `json:"standalone"`
+	Gateway        string `json:"gateway"`
+	SSID           string `json:"ssid"`
+	Password       string `json:"password"`
 }
 
 func (c *Controller) applyPlan(ctx context.Context, p NetworkPlan) error {
+	if p.HotspotGateway != "" {
+		if c.trial.state == nil || !c.trial.state.ChangedHotspot {
+			return fmt.Errorf("请先保存热点配置")
+		}
+		uuid := c.trial.state.WLAN
+		if _, err := c.Runner.Run(ctx, "nmcli", "con", "modify", "uuid", uuid, "ipv4.addresses", p.HotspotGateway); err != nil {
+			return err
+		}
+		_, err := c.Runner.Run(ctx, "nmcli", "con", "up", "uuid", uuid, "ifname", "wlan0")
+		return err
+	}
 	if p.Gateway != "" {
-		ip, n, e := net.ParseCIDR(p.Gateway)
-		if e != nil || ip.To4() == nil || !ip.IsPrivate() || !strings.HasSuffix(p.Gateway, ".1/24") || n.Contains(net.ParseIP("10.42.0.1")) {
-			return fmt.Errorf("USB 网关需为独立私网的 .1/24 地址")
-		}
 		raw, _ := os.ReadFile(Option121ConfPath)
-		subnets, mode := ParseOption121Config(string(raw))
-		for _, s := range subnets {
-			_, home, _ := net.ParseCIDR(s)
-			if home != nil && (home.Contains(ip) || n.Contains(home.IP)) {
-				return fmt.Errorf("与家庭网段冲突")
-			}
-		}
+		_, mode := ParseOption121Config(string(raw))
 		if _, err := c.Runner.Run(ctx, "nmcli", "con", "modify", "usb", "ipv4.addresses", p.Gateway); err != nil {
 			return err
 		}
@@ -278,11 +314,37 @@ func (c *Controller) tryNetwork(ctx context.Context, previous previousNetwork, a
 	return nil
 }
 
+func (p NetworkPlan) editable() bool {
+	return (p.Work != "" || p.WG != "") && p == (NetworkPlan{Work: p.Work, WG: p.WG})
+}
+
+// Extend the original undo record before touching another subsystem. The timer
+// holds the original pointer, so update it in place without moving the deadline.
+func (c *Controller) adjustTrial(token string, change previousNetwork, apply func() error) error {
+	t := &c.trial
+	if t.state == nil || token == "" || token != t.editToken || t.until() <= time.Now().Unix() {
+		return fmt.Errorf("请先确认或回退原网络试用")
+	}
+	next := *t.state
+	next.ChangedWiFi = next.ChangedWiFi || change.ChangedWiFi
+	next.ChangedWG = next.ChangedWG || change.ChangedWG
+	if err := persistJSON(t.file(), next); err != nil {
+		return err
+	}
+	*t.state = next
+	if err := apply(); err != nil {
+		return errors.Join(err, t.finish(c, false))
+	}
+	c.timeline.add("已调整本次试用，原倒计时不变")
+	return nil
+}
+
 func (s *Server) handleTrial(w http.ResponseWriter, r *http.Request) {
 	c := s.Controller
 	var req struct {
 		NetworkPlan
-		Action string `json:"action"`
+		Action    string `json:"action"`
+		EditToken string `json:"edit_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, 400, "无效请求")
@@ -292,16 +354,45 @@ func (s *Server) handleTrial(w http.ResponseWriter, r *http.Request) {
 	switch req.Action {
 	case "confirm", "rollback":
 		err = c.trial.finish(c, req.Action == "confirm")
-	case "start":
+	case "start", "adjust":
 		p := req.NetworkPlan
+		if p.HotspotGateway != "" && (!isLoopback(r) || p != (NetworkPlan{HotspotGateway: p.HotspotGateway})) {
+			writeError(w, 403, "请使用已连接的 Mac 单独试用热点网段")
+			return
+		}
 		if p == (NetworkPlan{}) || (p.SSID != "" && p.Work != "") {
 			writeError(w, 400, "请指定一种有效的网络试用方案")
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 		defer cancel()
-		x := previousNetwork{ChangedWG: p.WG != "", ChangedRoute: p.Route != "" || p.Gateway != "", ChangedWiFi: p.Work != "" || p.SSID != "", ChangedAddress: p.Gateway != ""}
-		err = c.tryNetwork(ctx, x, func() error { return c.applyPlan(ctx, p) })
+		if p.HotspotGateway != "" {
+			err = c.checkGateway(ctx, p.HotspotGateway, "usb")
+		} else if p.Gateway != "" {
+			err = c.checkGateway(ctx, p.Gateway, "WIFI")
+		}
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		x := previousNetwork{
+			ChangedWG: p.WG != "", ChangedRoute: p.Route != "" || p.Gateway != "",
+			ChangedWiFi:    p.Work != "" || p.SSID != "" || p.HotspotGateway != "",
+			ChangedHotspot: p.HotspotGateway != "", ChangedAddress: p.Gateway != "",
+		}
+		apply := func() error { return c.applyPlan(ctx, p) }
+		if req.Action == "adjust" {
+			if !p.editable() {
+				writeError(w, 400, "仅可继续调整工作模式和出口")
+				return
+			}
+			err = c.adjustTrial(req.EditToken, x, apply)
+		} else {
+			err = c.tryNetwork(ctx, x, apply)
+			if err == nil && p.editable() && len(req.EditToken) >= 16 && len(req.EditToken) <= 128 {
+				c.trial.editToken = req.EditToken
+			}
+		}
 	default:
 		err = fmt.Errorf("未知操作")
 	}

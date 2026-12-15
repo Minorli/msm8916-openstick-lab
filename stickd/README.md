@@ -2,7 +2,9 @@
 
 面向 MSM8916 OpenStick 的常驻控制服务，使用 Go 标准库，交叉编译为 Linux arm64 可执行文件，systemd 内存上限为 64 MB。
 
-## 核心能力（v1.0.0）
+## 核心能力（v1.0.1）
+
+[1.0.1 审查修复与实机验收](../docs/RELEASE_1.0.1.md)说明蜂窝和隧道探测、热点 DNS、短信投递、连续试用及动态证书。
 
 [1.0 安装校验与实机验收](../docs/RELEASE_1.0.md)。Mac 应用与棒端均检查版本、程序摘要及安装脚本组合摘要，拒绝降级。
 
@@ -15,7 +17,7 @@
   - `full` 模式：下发回家子网与 `0.0.0.0/0` 默认网关，无 Wi-Fi 时全量走 4G；
   - 支持条件 DNS 转发（`server=/domain/dns`）与自动幂等开启 `iptables -t mangle TCPMSS --clamp-mss-to-pmtu`，解决 4G + WireGuard PMTU 黑洞。
 - **充电宝自适应热点看门狗（`powerbank.watchdog`）**：监测 `/sys/class/udc/*/state`，当插在充电宝或电源适配器（非 `configured`）超过 15 秒时自动拉起 2.4 GHz Wi-Fi 热点并尝试纯 IP SNTP 对时，杜绝出门失联。
-- **零依赖内嵌移动端 Web 管理台（`web.ui`，`https://10.42.0.1:17943/`）**：通过 Go `//go:embed` 内嵌单页原生 HTML/JS（使用棒端自签名证书），严禁 `wwan0` 公网侧访问（`403`），并对 `10.42.0.0/24` 热点客户端强制开启 **6 位 PIN 鉴权**（`401` 拦截，回环与 USB 直连免输）。
+- **内嵌移动端 Web 管理台**使用设备自签证书和管理 PIN。默认入口为 `https://10.42.0.1:17943/`，地址和 IP SAN 随实际热点网关变化。可在 Mac 网络页核对 SHA-256 指纹。
 - **防变砖与安全护盾**：
   - 无电池 RTC 对时（`POST /api/v1/system/time`）+ 纯 IP SNTP 引导，防止 WireGuard 握手与 TLS 证书失败；
   - eMMC 闪存延寿（`POST /api/v1/system/flash-guard`，`journald Storage=volatile` 仅写 16 MB 内存）；
@@ -26,7 +28,7 @@
 
 ## HTTP REST API 一览
 
-所有接口均受私网白名单中间件保护（仅放行 `127.0.0.0/8`、`::1`、`10.42.0.0/24`、`192.168.68.0/24`）；来自 `10.42.0.0/24` 的 `/api/v1/*` 请求另需携带 `X-MySticks-PIN` 请求头。
+管理接口允许本地回环、USB 同网段直连和已验证的热点同网段客户端访问。热点客户端需使用 HTTPS，除 PIN 验证接口外，访问 API 请携带 `X-MySticks-PIN` 请求头。部分敏感操作仅限 Mac 通过 ADB 转发执行。
 
 | 方法与路径 | 说明 |
 | :--- | :--- |

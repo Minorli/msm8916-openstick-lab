@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MainWindowView: View {
     @Bindable var store: StickStore
+    @State private var pairing = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
@@ -19,6 +20,7 @@ struct MainWindowView: View {
                     }
                 }
         }
+        .sheet(isPresented: $pairing) { DevicePairingView(store: store) }
         .navigationTitle(store.selectedSection.rawValue)
         .navigationSubtitle("\(store.selectedStick.label) · \(store.selectedStick.nickname)")
         .toolbar {
@@ -60,6 +62,9 @@ struct MainWindowView: View {
                     .buttonStyle(.plain)
                     .listRowInsets(EdgeInsets(top: 3, leading: 6, bottom: 3, trailing: 6))
                 }
+                Button { pairing = true } label: {
+                    Label("配对 USB 设备", systemImage: "plus.circle")
+                }.buttonStyle(.plain).disabled(store.demoModeEnabled || store.isBusyAction)
             }
 
             Section("功能") {

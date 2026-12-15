@@ -4,6 +4,8 @@
 
 # MySticks
 
+> [v1.0.1 审查修复与实机验收](../docs/RELEASE_1.0.1.md) · 侧栏可配对更多 USB 棒，网络页可核对证书指纹，出行助手可试用热点网段。
+
 > [v1.0.0 发布与验收](../docs/RELEASE_1.0.md) · 已验证 1917 更新流程，包含混包检测、降级保护与更新后实机核验。[出行助手使用说明](../docs/ITERATION_0.8.md)。下方截图和双棒历史实测保留作参考。
 
 面向 MSM8916 OpenStick 4G 随身棒（`1917` / `1679`）的纯原生 macOS 控制中心（SwiftUI + AppKit + Swift Charts），配套棒内轻量 Go Agent（[`stickd`](../stickd/README.md)）。

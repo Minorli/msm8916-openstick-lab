@@ -405,7 +405,7 @@ struct LabDiagnosticsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("热点管理页 PIN")
                         .font(.subheadline)
-                    Text("当前：\(stick.webPIN.isEmpty ? "—" : stick.webPIN)（连接热点访问 10.42.0.1:17917 时使用）")
+                    Text("当前 PIN  \(stick.webPIN.isEmpty ? "—" : stick.webPIN)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }

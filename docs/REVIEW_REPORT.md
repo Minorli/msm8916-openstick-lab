@@ -1,5 +1,7 @@
 # MySticks & stickd 项目技术审查报告
 
+> 本文保留原始审查基线。最新进展见 [1.0.1 逐项复核与实机验收](RELEASE_1.0.1.md)。
+
 - **仓库**：`msm8916-openstick-lab`（分支 `main`，最新提交 `738ccb1`）
 - **目标硬件**：高通 MSM8916 OpenStick（实测板型 `UFI103_CT`，512 MB RAM / 7 GB eMMC，Debian 12 arm64，内核 `6.4.0-rc4-jsbsbxjxh66-compile+`）
 - **代码规模**：总计约 **12,749 行**（Go 后端 `stickd` + 嵌入式 Web UI + macOS 原生 SwiftUI 客户端 `MySticks.app`）

@@ -4,7 +4,7 @@ import "time"
 
 // AgentVersion and ProtocolVersion are injected or bumped on release.
 var (
-	AgentVersion    = "1.0.0"
+	AgentVersion    = "1.0.1"
 	ProtocolVersion = 1
 	BinarySHA256    = "dev"
 )
@@ -132,6 +132,7 @@ type StatusSnapshot struct {
 	PowerSource         string              `json:"power_source"` // "usb_host" | "power_bank" | "unknown"
 	USBIP               string              `json:"usb_ip"`
 	WiFiIP              string              `json:"wifi_ip"`
+	HotspotFingerprint  string              `json:"hotspot_fingerprint,omitempty"`
 	WWANIP              string              `json:"wwan_ip"`
 	RxBytesTotal        uint64              `json:"rx_bytes_total"`
 	TxBytesTotal        uint64              `json:"tx_bytes_total"`

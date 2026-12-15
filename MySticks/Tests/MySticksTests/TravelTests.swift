@@ -60,7 +60,8 @@ import Testing
     await bridge.ensureAgentForward(serial: serial, localPort: port)
     let http = StickHTTPClient()
     let (st, _) = try await http.fetchStatus(for: snapshot.label, localPort: port, boardID: snapshot.boardID)
-    #expect(st.label == snapshot.label)
+    let expected = DeviceRegistry().records.first { $0.id == snapshot.label }?.remoteLabel ?? snapshot.label
+    #expect(st.label == expected)
     #expect(st.smsItems.isEmpty)
     let messages = try await http.fetchSMSArchive(for: snapshot.label)
     #expect(messages.count == st.smsArchiveCount)

@@ -91,9 +91,8 @@ func generateRandomPIN(digits int) string {
 	return sb.String()
 }
 
-// RequiresPIN returns true when a request arrives from a shared Wi-Fi hotspot client
-// (10.42.0.0/24) targeting an API endpoint, protecting SMS & stick settings from Wi-Fi guests.
-// Loopback (ADB forward) and USB NCM direct (192.168.68.0/24) remain seamless for MySticks.app.
+// RequiresPIN supports address-only legacy tests. The live access middleware
+// identifies hotspot clients by ingress address and verified AP role.
 func RequiresPIN(remoteAddr, path string) bool {
 	if path == "/" || path == "/healthz" || path == "/api/v1/version" || path == "/api/v1/auth/verify" {
 		return false
@@ -111,7 +110,7 @@ func RequiresPIN(remoteAddr, path string) bool {
 
 func (s *Server) pinAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !RequiresPIN(r.RemoteAddr, r.URL.Path) && !(r.Context().Value(apContext{}) == true && strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/v1/auth/verify") {
+		if !(s.feed == nil && RequiresPIN(r.RemoteAddr, r.URL.Path)) && !(r.Context().Value(apContext{}) == true && strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/v1/auth/verify") {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -7,6 +7,7 @@ struct TravelView: View {
     @State private var preset: TravelPreset = .hotel
     @State private var location = ""
     @State private var gateway = ""
+    @State private var hotspotGateway = ""
     @AppStorage("mysticks.menuOnly") private var menuOnly = false
     @State private var domain = ""
     @State private var login = SMAppService.mainApp.status == .enabled
@@ -34,7 +35,7 @@ struct TravelView: View {
                     }
             }.padding(20)
         }
-        .onChange(of:stick.id) { _,_ in store.dnsResult = ""; gateway = ""; domain = "" }
+        .onChange(of:stick.id) { _,_ in store.dnsResult = ""; gateway = ""; hotspotGateway = ""; domain = "" }
     }
     private func panel<Content: View>(_ title:String, _ icon:String,@ViewBuilder content:()->Content)->some View {
         VStack(alignment:.leading,spacing:12) {
@@ -135,6 +136,14 @@ struct TravelView: View {
                 TextField("USB 网关，如 10.167.9.1/24",text:$gateway)
                 Button("试用新网段") { store.startPlan(NetworkPlan(gateway:gateway),id:stick.id) }.disabled(gateway.isEmpty)
             }
+            HStack {
+                TextField("热点网关，如 10.43.0.1/24", text: $hotspotGateway)
+                Button("试用热点网段") {
+                    store.startPlan(NetworkPlan(hotspot_gateway: hotspotGateway), id: stick.id)
+                }.disabled(hotspotGateway.isEmpty || stick.wifiRole != .hotspotAP)
+            }
+            Text("通过 USB 调整已开启的热点。连接会短暂中断，请重新连接并核对新地址和证书指纹。")
+                .font(.caption).foregroundStyle(.secondary)
         }.disabled(!stick.isConnected || store.demoModeEnabled || store.isBusyAction || stick.trialUntil != 0)
     }
     private var failover: some View {

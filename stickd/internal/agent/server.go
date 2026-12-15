@@ -655,7 +655,16 @@ func (s *Server) handleSendSMS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	smsID, err := s.once(r.Header.Get("Idempotency-Key"), "sms", req, func() (string, error) {
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" || len(key) > 128 {
+		writeError(w, 400, "缺少有效操作编号，请更新客户端")
+		return
+	}
+	if strings.TrimSpace(strings.ReplaceAll(req.Number, "'", "")) == "" || strings.TrimSpace(req.Text) == "" {
+		writeError(w, 400, "号码和短信内容不能为空")
+		return
+	}
+	smsID, err := s.once(key, "sms", req, func() (string, error) {
 		id, err := s.Controller.SendSMS(r.Context(), req.Number, req.Text)
 		if err != nil {
 			return "", err

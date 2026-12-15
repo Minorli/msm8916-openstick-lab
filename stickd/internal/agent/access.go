@@ -2,14 +2,8 @@ package agent
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
-	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -105,11 +99,12 @@ func (s *Server) access(next http.Handler) http.Handler {
 			return
 		}
 		if in == "wlan0" && s.feed != nil {
-			if s.feed.get().WiFiRole != "ap" || !clientIP(r.Context().Value(http.LocalAddrContextKey).(net.Addr).String()).Equal(net.ParseIP("10.42.0.1")) {
+			ip := hotspotIP(s.feed.get())
+			if ip == nil || !clientIP(r.Context().Value(http.LocalAddrContextKey).(net.Addr).String()).Equal(ip) {
 				http.Error(w, "Forbidden", 403)
 				return
 			}
-			dst := clientIP(r.Context().Value(http.LocalAddrContextKey).(net.Addr).String()).String()
+			dst := ip.String()
 			if r.TLS == nil {
 				if r.Method == "GET" && r.URL.Path == "/" {
 					http.Redirect(w, r, "https://"+net.JoinHostPort(dst, "17943")+"/", 307)
@@ -146,6 +141,18 @@ func (s *Server) access(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Only commands independent of the rollback snapshot may run during a trial.
+// New mutations default to blocked until their interaction with rollback is known.
+func allowedDuringTrial(path string) bool {
+	switch path {
+	case "/api/v1/network/trial", "/api/v1/system/leds", "/api/v1/traffic/reset",
+		"/api/v1/sms/send", "/api/v1/sms/delete", "/api/v1/sms/webhook",
+		"/api/v1/voice/hangup", "/api/v1/voice/accept", "/api/v1/voice/dtmf", "/api/v1/voice/clear":
+		return true
+	}
+	return false
 }
 
 func (s *Server) commandGate(next http.Handler) http.Handler {
@@ -198,7 +205,7 @@ func (s *Server) commandGate(next http.Handler) http.Handler {
 		if r.Context().Err() != nil {
 			return
 		}
-		if c.trial.until() != 0 && path != "/api/v1/network/trial" {
+		if c.trial.until() != 0 && !allowedDuringTrial(path) {
 			writeError(w, 409, "请先确认或回退试用配置")
 			return
 		}
@@ -213,38 +220,14 @@ func (s *Server) StartHotspotTLS(ctx context.Context) error {
 	if runtime.GOOS != "linux" {
 		return nil
 	}
-	const cert = "/opt/mysticks/data/hotspot.crt"
-	const key = "/opt/mysticks/data/hotspot.key"
-	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
-		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			return err
-		}
-		serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 125))
-		if err != nil {
-			return err
-		}
-		tmpl := &x509.Certificate{SerialNumber: serial, NotBefore: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), NotAfter: time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC), IPAddresses: []net.IP{net.ParseIP("10.42.0.1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
-		if err != nil {
-			return err
-		}
-		priv, _ := x509.MarshalECPrivateKey(k)
-		if err = writeAtomic(key, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: priv}), 0600); err != nil {
-			return err
-		}
-		if err = writeAtomic(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600); err != nil {
-			return err
-		}
-	}
-	srv := &http.Server{Handler: s.Handler(), ReadTimeout: 15 * time.Second, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 45 * time.Second, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	srv := &http.Server{Handler: s.Handler(), ReadTimeout: 15 * time.Second, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 45 * time.Second, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: s.feed.getCertificate}}
 	listener, err := net.Listen("tcp4", ":17943")
 	if err != nil {
 		return err
 	}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	go func() {
-		if e := srv.ServeTLS(listener, cert, key); e != nil && e != http.ErrServerClosed {
+		if e := srv.ServeTLS(listener, "", ""); e != nil && e != http.ErrServerClosed {
 			fmt.Fprintln(os.Stderr, "hotspot HTTPS stopped")
 		}
 	}()

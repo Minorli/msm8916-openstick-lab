@@ -570,6 +570,16 @@ struct ModesNetworkView: View {
                     .foregroundStyle(.secondary)
             }
 
+            if stick.isConnected && stick.wifiRole == .hotspotAP && !stick.hotspotFingerprint.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("热点管理   https://\(stick.wifiIP):17943", systemImage: "lock.shield")
+                        .textSelection(.enabled)
+                    Text("自签名证书 SHA-256  ·  输入 PIN 前核对指纹")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(stick.hotspotFingerprint).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
+
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
                 GridRow {
                     Text("网络名称")

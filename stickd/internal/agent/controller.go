@@ -492,15 +492,24 @@ func (c *Controller) SoftResetModem(ctx context.Context) error {
 }
 
 func (c *Controller) ensureUSBUp(ctx context.Context) error {
-	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE", "dev", "status"); err == nil {
-		for _, line := range nonEmptyLines(out) {
-			if line == "usb0:connected" {
-				return nil
-			}
+	return c.activateUSB(ctx, false)
+}
+
+// A disconnected usb0 may have been administratively disabled. An active
+// connection still needs reactivation after changing DHCP or DNS files.
+func (c *Controller) activateUSB(ctx context.Context, reload bool) error {
+	if !c.usbActive(ctx) {
+		if _, err := c.Runner.Run(ctx, "ip", "link", "set", "usb0", "up"); err != nil {
+			return fmt.Errorf("无法启用 usb0: %w", err)
 		}
+		select {
+		case <-time.After(300 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	} else if !reload {
+		return nil
 	}
-	_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "up")
-	time.Sleep(300 * time.Millisecond)
 	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "usb"); err != nil {
 		return fmt.Errorf("启用 USB 网卡失败: %s", strings.TrimSpace(out))
 	}

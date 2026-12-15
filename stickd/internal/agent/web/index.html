@@ -203,13 +203,18 @@ async function api(path, body){
   if(savedPin) headers['X-MySticks-PIN'] = savedPin;
   if(body) headers['Content-Type'] = 'application/json';
   const opt = body ? {method:'POST',headers,body:JSON.stringify(body)} : {headers};
+  if(path.endsWith('/sms/send') && globalThis.AbortSignal?.timeout) opt.signal=AbortSignal.timeout(90000);
   const r = await fetch(path, opt);
-  const d = await r.json();
-  if(r.status === 401 && d.pin_required){
-    document.getElementById('pinModal').style.display='flex';
-    throw new Error(d.error || '需要 PIN');
+  let d;
+  try { d = await r.json(); }
+  catch(e) { if(r.ok) throw e; }
+  if(!r.ok){
+    if(r.status === 401 && d?.pin_required){
+      savedPin = '';
+      document.getElementById('pinModal').style.display='flex';
+    }
+    throw Object.assign(new Error(d?.error || ('HTTP '+r.status)), {status:r.status});
   }
-  if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
   return d;
 }
 async function submitPin(){
@@ -335,10 +340,13 @@ function renderSMS(){
   if(matches.length>pageSize)button(box,'更多短信',()=>{pageSize+=20;renderSMS();});
 }
 function copyText(txt){navigator.clipboard?.writeText(txt).then(()=>toast('已复制')).catch(()=>toast('无法复制，请手动选择'));}
+const editToken = crypto.getRandomValues(new Uint32Array(4)).join('-');
 async function plan(fields,action='start'){
+  const editable = action==='start' && (fields.work || fields.wg);
+  if(editable && lastStatus?.trial_until) action='adjust';
   try{
-    await api('/api/v1/network/trial',{action,...fields});
-    toast(action==='start'?'请在 90 秒内确认，超时自动恢复':'已处理');
+    await api('/api/v1/network/trial',{action,...fields,edit_token:editable ? editToken : undefined});
+    toast(action==='start'?'请在 90 秒内确认，超时自动恢复':action==='adjust'?'已加入本次试用，倒计时不变':'已处理');
     await refresh();
   }catch(e){toast(e.message);}
 }
@@ -385,7 +393,16 @@ async function sendSms(){
   if(!number||!text){toast('请填写号码和内容');return;}
   if(sending)return;
   sending=true;
-  try{await api('/api/v1/sms/send',{number,text});document.getElementById('smsTxt').value='';toast('已发送');setTimeout(loadSmsArchive,1000);}catch(e){toast('结果待确认，请检查设备记录，勿重复提交');}finally{sending=false;}
+  try{
+    const result = await api('/api/v1/sms/send',{number,text});
+    if(result?.ok !== true) throw new Error('未收到发送确认');
+    document.getElementById('smsTxt').value='';
+    toast('已发送');
+    setTimeout(loadSmsArchive,1000);
+  }catch(e){
+    const rejected = e.status>=400 && e.status<500 && e.status!==408;
+    toast(rejected ? e.message : '结果待确认，请检查设备记录，勿重复提交');
+  }finally{sending=false;}
 }
 async function delSms(key,id){if(!confirm(id?'同时删除设备短信和归档？':'仅删除归档？设备中的短信可能重新出现。'))return;try{await api('/api/v1/sms/delete',{key,id});loadSmsArchive();}catch(e){toast(e.message);}}
 async function softReset(){if(!confirm('重置基带会短暂中断 4G 连接，是否继续？'))return;try{toast('正在重置基带…');await api('/api/v1/modem/reset',{});toast('已重置');setTimeout(refresh,3000);}catch(e){toast(e.message);}}

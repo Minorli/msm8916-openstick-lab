@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -44,10 +46,12 @@ func (t *Timeline) list() []Event {
 }
 
 type snapshotFeed struct {
+	hotspotCert    *tls.Certificate
 	mu             sync.RWMutex
 	value          StatusSnapshot
 	ready          chan struct{}
 	refresh        chan struct{}
+	bearerReady    chan struct{}
 	cellular, home *bool
 	archiveErr     string
 }
@@ -75,7 +79,7 @@ func (s *Server) Start(ctx context.Context) error {
 	} else if cfg.UserDisabledData {
 		_ = c.applyData(ctx, false)
 	}
-	f := &snapshotFeed{ready: make(chan struct{}), refresh: make(chan struct{}, 1)}
+	f := &snapshotFeed{ready: make(chan struct{}), refresh: make(chan struct{}, 1), bearerReady: make(chan struct{}, 1)}
 	s.feed = f
 	go func() {
 		for ctx.Err() == nil {
@@ -87,7 +91,14 @@ func (s *Server) Start(ctx context.Context) error {
 				v.WGHandshake = latestHandshake(out)
 			}
 			cancel()
+			cached, _ := f.getCertificate(nil)
+			pair, err := hotspotPair("/opt/mysticks/data", hotspotIP(v), cached)
+			if err != nil && cached != nil {
+				c.timeline.add("热点证书不可用，请检查设备存储")
+			}
+			v.HotspotFingerprint = fingerprint(pair)
 			f.mu.Lock()
+			f.hotspotCert = pair
 			old := f.value
 			if old.SIMKey != v.SIMKey || !v.DataEnabled || !v.DataAllowed || v.Airplane {
 				f.cellular = nil
@@ -102,6 +113,12 @@ func (s *Server) Start(ctx context.Context) error {
 				close(f.ready)
 			}
 			f.mu.Unlock()
+			if v.DataEnabled && (!old.DataEnabled || old.SIMKey != v.SIMKey) {
+				select {
+				case f.bearerReady <- struct{}{}:
+				default:
+				}
+			}
 			if old.ModemState != v.ModemState {
 				c.timeline.add("蜂窝状态 · " + v.ModemState)
 			}
@@ -207,13 +224,40 @@ func homeTarget() string {
 	}
 	return ""
 }
-func (c *Controller) probe(ctx context.Context, iface, addr string) bool {
+
+// nil means the probe could not run reliably. Never count tool/mark failures as outages.
+func (c *Controller) probe(ctx context.Context, iface, addr string) *bool {
 	if addr == "" {
-		return false
+		return nil
 	}
 	args := []string{"-I", iface, "-c", "1", "-W", "2", addr}
-	_, err := c.Runner.Run(ctx, "ping", args...)
-	return err == nil
+	if iface == "wwan0" {
+		args = append([]string{"-m", strconv.Itoa(wgRoutingMark)}, args...)
+	}
+	out, err := c.Runner.Run(ctx, "ping", args...)
+	var exit interface{ ExitCode() int }
+	if ctx.Err() != nil || strings.Contains(out, "SO_MARK") || strings.Contains(strings.ToLower(out), "failed to set mark") ||
+		(err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1)) {
+		return nil
+	}
+	ok := err == nil
+	return &ok
+}
+
+func (c *Controller) cellularProbe(ctx context.Context, enabled bool) *bool {
+	offline := false
+	if !enabled {
+		return &offline
+	}
+	first := c.probe(ctx, "wwan0", "223.5.5.5")
+	if first != nil && *first {
+		return first
+	}
+	second := c.probe(ctx, "wwan0", "1.1.1.1")
+	if first == nil && second != nil && !*second {
+		return nil
+	}
+	return second
 }
 
 func (c *Controller) refreshEndpoint(ctx context.Context) bool {

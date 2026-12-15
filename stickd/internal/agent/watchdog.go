@@ -107,6 +107,11 @@ func ensureHotspotUp(ctx context.Context, ctrl *Controller) {
 
 }
 
+func dmsUIMUnavailable(out string, err error) bool {
+	// qmicli emits protocol error 37 on stderr and exits non-zero.
+	return strings.Contains(out, "UimUninitialized") || (err == nil && strings.Contains(out, "not-present"))
+}
+
 // healStuckModem recovers MSM8916 baseband when cold/soft boot leaves QMI DMS in
 // "shutting-down"/"low-power"/"offline", or leaves DMS UIM stuck in "not-present"/"UimUninitialized"
 // even though QMI UIM sees the SIM present (which causes ModemManager to fail with sim-missing).
@@ -129,10 +134,10 @@ func healStuckModem(ctx context.Context, ctrl *Controller) bool {
 	simPresent := (uimErr == nil && strings.Contains(uimOut, "Card state: 'present'"))
 
 	dmsUIMOut, dmsUIMErr := ctrl.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-uim-get-state")
-	dmsUIMUninitialized := dmsUIMErr == nil && (strings.Contains(dmsUIMOut, "not-present") || strings.Contains(dmsUIMOut, "UimUninitialized"))
+	dmsUIMUninitialized := dmsUIMUnavailable(dmsUIMOut, dmsUIMErr)
 
-	mmOut, _ := ctrl.Runner.Run(ctx, "mmcli", "-m", "any", "-K")
-	mmSimMissing := strings.Contains(mmOut, "sim-missing")
+	mmOut, mmErr := ctrl.Runner.Run(ctx, "mmcli", "-m", "any", "-K")
+	mmSimMissing := mmErr == nil && strings.Contains(mmOut, "sim-missing")
 
 	if !dmsStuck && !(simPresent && (dmsUIMUninitialized || mmSimMissing)) {
 		return false
@@ -152,6 +157,45 @@ func healStuckModem(ctx context.Context, ctrl *Controller) bool {
 	return true
 }
 
+// A fresh handshake through a cellular-only uplink is positive evidence
+// when both public ICMP targets time out. Avoid redialing a working tunnel.
+func recentGlobalHandshake(st StatusSnapshot, now time.Time) bool {
+	age := now.Unix() - st.WGHandshake
+	return st.DataEnabled && st.WGActive && st.WGEgressMode == "global" && st.WiFiRole != "sta" &&
+		st.WGHandshake > 0 && age >= 0 && age < 150
+}
+
+func (s *Server) recoverHome(ctx context.Context, homeFailures int) time.Duration {
+	c := s.Controller
+	c.ops.Lock()
+	defer c.ops.Unlock()
+	current, snap := c.policy(), s.feed.get()
+	if ctx.Err() != nil || !snap.DataEnabled || len(snap.ActiveCalls) > 0 || time.Since(snap.CollectedAt) > 40*time.Second ||
+		current.WGMode == "off" || current.AirplaneMode || current.UserDisabledData || c.trial.until() != 0 {
+		return 0
+	}
+	if snap.WGConfigured && !snap.WGActive {
+		if _, err := os.Stat("/opt/mysticks/.legacy-wg-home"); current.WGMode == "" && err != nil {
+			return 0
+		}
+		if _, _, active := WireGuardState(ctx, c.Runner); active {
+			return 0
+		}
+		if err := c.SetWireGuardEnabled(ctx, true); err == nil {
+			c.timeline.add("已恢复回家隧道")
+			s.kick()
+		}
+		return 3 * time.Minute
+	}
+	if snap.WGActive && homeFailures >= 2 && time.Now().Unix()-snap.WGHandshake > 180 {
+		if c.refreshEndpoint(ctx) {
+			c.timeline.add("家庭探测失败，已刷新对端地址")
+		}
+		return 5 * time.Minute
+	}
+	return 0
+}
+
 // Run one recovery decision at a time. Never reset the modem because home is down.
 func (s *Server) guard(ctx context.Context) {
 	c := s.Controller
@@ -164,6 +208,10 @@ func (s *Server) guard(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-s.feed.bearerReady:
+			// A newly established bearer need not wait for the last registered-state probe.
+			probe = time.Time{}
+			failures, homeFailures = 0, 0
 		}
 		snap := s.feed.get()
 		cfg := c.policy()
@@ -192,19 +240,29 @@ func (s *Server) guard(ctx context.Context) {
 			continue
 		}
 		probe = time.Now().Add(60 * time.Second)
-		online := snap.DataEnabled && (c.probe(ctx, "wwan0", "223.5.5.5") || c.probe(ctx, "wwan0", "1.1.1.1"))
+		online := c.cellularProbe(ctx, snap.DataEnabled)
 		var home *bool
-		target := homeTarget()
-		if online && snap.WGActive && target != "" {
-			ok := c.probe(ctx, "home", target)
-			home = &ok
+		if online != nil && *online && snap.WGActive {
+			home = c.probe(ctx, "home", homeTarget())
 		}
 		s.feed.mu.Lock()
+		currentSnap := s.feed.value
+		if currentSnap.SIMKey != snap.SIMKey || currentSnap.DataEnabled != snap.DataEnabled || currentSnap.WGActive != snap.WGActive {
+			s.feed.mu.Unlock()
+			continue
+		}
+		if online != nil && !*online && recentGlobalHandshake(currentSnap, time.Now()) {
+			online = nil
+		}
 		old := s.feed.cellular
-		s.feed.cellular = &online
+		s.feed.cellular = online
 		s.feed.home = home
 		s.feed.mu.Unlock()
-		if online {
+		if online == nil {
+			failures = 0
+			continue
+		}
+		if *online {
 			if old != nil && !*old {
 				c.timeline.add("蜂窝直连恢复")
 			}
@@ -217,23 +275,8 @@ func (s *Server) guard(ctx context.Context) {
 			if homeFailures == 1 {
 				c.timeline.add("蜂窝正常，家庭探测未响应")
 			}
-			if time.Now().After(refresh) && c.ops.TryLock() {
-				current := c.policy()
-				if current.WGMode != "off" && !current.AirplaneMode && !current.UserDisabledData && c.trial.until() == 0 {
-					_, legacy := os.Stat("/opt/mysticks/.legacy-wg-home")
-					if snap.WGConfigured && !snap.WGActive && (current.WGMode != "" || legacy == nil) {
-						if err := c.SetWireGuardEnabled(ctx, true); err == nil {
-							c.timeline.add("已恢复回家隧道")
-						}
-						refresh = time.Now().Add(3 * time.Minute)
-					} else if homeFailures >= 2 && time.Now().Unix()-snap.WGHandshake > 180 {
-						if c.refreshEndpoint(ctx) {
-							c.timeline.add("家庭探测失败，已刷新对端地址")
-						}
-						refresh = time.Now().Add(5 * time.Minute)
-					}
-				}
-				c.ops.Unlock()
+			if time.Now().After(refresh) && ((snap.WGConfigured && !snap.WGActive) || homeFailures >= 2) {
+				refresh = time.Now().Add(s.recoverHome(ctx, homeFailures))
 			}
 			continue
 		}

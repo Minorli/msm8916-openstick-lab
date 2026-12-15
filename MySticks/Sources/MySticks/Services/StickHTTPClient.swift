@@ -8,11 +8,13 @@ struct NetworkEvent: Codable, Hashable, Sendable {
 
 struct NetworkPlan: Encodable, Sendable {
     var action = "start"
+    var edit_token: String?
     var route = ""
     var work = ""
     var wg = ""
     var standalone = ""
     var gateway = ""
+    var hotspot_gateway: String?
     var ssid = ""
     var password = ""
 }
@@ -66,6 +68,7 @@ struct StickHTTPStatus: Codable, Sendable {
     let powerSource: String
     let usbIP: String
     let wifiIP: String
+    let hotspotFingerprint: String?
     let wwanIP: String
     let rxBytesTotal: UInt64
     let txBytesTotal: UInt64
@@ -170,6 +173,7 @@ struct StickHTTPStatus: Codable, Sendable {
         case powerSource = "power_source"
         case usbIP = "usb_ip"
         case wifiIP = "wifi_ip"
+        case hotspotFingerprint = "hotspot_fingerprint"
         case wwanIP = "wwan_ip"
         case rxBytesTotal = "rx_bytes_total"
         case txBytesTotal = "tx_bytes_total"
@@ -365,6 +369,7 @@ struct HTTPSpeedTestResult: Codable, Sendable, Equatable {
 
 /// Fast per-stick HTTP transport to stickd (uses dedicated per-stick ADB forward 127.0.0.1:<port>, with verified USB NCM fallback).
 actor StickHTTPClient {
+    private let trialEditToken = UUID().uuidString
     private let session: URLSession
     private var devices: [String: String] = [:]
     private var baseURLs: [String: String] = [:]
@@ -377,13 +382,18 @@ actor StickHTTPClient {
         self.session = URLSession(configuration: cfg)
     }
 
+    func forget(_ id: String) {
+        devices[id] = nil
+        baseURLs[id] = nil
+    }
+
     func setBaseURL(_ baseURL: String, for stickID: String) {
         baseURLs[stickID] = baseURL
     }
 
     private func baseURL(for stickID: String, fallbackPort: Int? = nil) -> String {
         if let cached = baseURLs[stickID] { return cached }
-        let port = fallbackPort ?? (stickID == "1679" ? 17918 : 17917)
+        let port = fallbackPort ?? DeviceRegistry().slot(for: stickID).map { 17917 + $0 } ?? 0
         return "http://127.0.0.1:\(port)"
     }
 
@@ -398,7 +408,9 @@ actor StickHTTPClient {
                 let data = try await get(base + "/api/v1/status", timeout: 2.5)
                 let decoded = try JSONDecoder().decode(StickHTTPStatus.self, from: data)
                 // Guard against cross-talk when multiple sticks are attached simultaneously.
-                if decoded.label != stickID || decoded.deviceID != DeviceIdentity.board(boardID) {
+                let paired = DeviceRegistry().records.first { $0.id == stickID }
+                if decoded.label != (paired?.remoteLabel ?? stickID) || decoded.deviceID != DeviceIdentity.board(boardID) ||
+                    (stickID.hasPrefix("usb-") && paired?.boardDigest != decoded.deviceID) {
                     continue
                 }
                 devices[stickID] = decoded.deviceID
@@ -577,6 +589,13 @@ actor StickHTTPClient {
     func downloadEUICC(activationCode: String, for stickID: String) async throws -> String {
         let data = try await post("/api/v1/euicc/download", body: ["activation_code": activationCode], for: stickID)
         return String(data: data, encoding: .utf8) ?? "ok"
+    }
+
+    func tryMode(_ plan: NetworkPlan, adjusting: Bool, for id: String) async throws {
+        var edit = plan
+        edit.edit_token = trialEditToken
+        edit.action = adjusting ? "adjust" : "start"
+        try await trial(edit, for: id)
     }
 
     func trial(_ plan: NetworkPlan, for id: String) async throws {

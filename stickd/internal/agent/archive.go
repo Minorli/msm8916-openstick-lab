@@ -123,7 +123,8 @@ func (s *SMSStore) deliver(ctx context.Context, cfg AgentConfig) error {
 		return nil
 	}
 	now := time.Now()
-	for _, item := range s.List() {
+	for _, original := range s.List() {
+		item := original
 		if item.Delivery != "pending" || item.RetryAt > now.Unix() {
 			continue
 		}
@@ -141,17 +142,25 @@ func (s *SMSStore) deliver(ctx context.Context, cfg AgentConfig) error {
 				item.RetryAt = now.Add((1 << item.Attempts) * 10 * time.Second).Unix()
 			}
 		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		next := append([]ArchivedSMS(nil), s.items...)
-		for i, m := range next {
-			if m.Key == item.Key {
-				next[i].Delivery = item.Delivery
-				next[i].RetryAt = item.RetryAt
-				next[i].Attempts = item.Attempts
-				return s.commit(next)
-			}
+		// At most one attempt per tick. The message may have been removed during HTTP.
+		return s.recordDelivery(original, item)
+	}
+	return nil
+}
+
+func (s *SMSStore) recordDelivery(before, after ArchivedSMS) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, current := range s.items {
+		if current.Key != before.Key || current.Destination != before.Destination ||
+			current.Delivery != "pending" || current.Attempts != before.Attempts || current.SavedAt != before.SavedAt {
+			continue
 		}
+		next := append([]ArchivedSMS(nil), s.items...)
+		next[i].Delivery = after.Delivery
+		next[i].RetryAt = after.RetryAt
+		next[i].Attempts = after.Attempts
+		return s.commit(next)
 	}
 	return nil
 }

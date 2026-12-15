@@ -211,20 +211,22 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		snap.SessionTxBytes = snap.TxBytesTotal
 	}
 
-	// Wi-Fi AP/STA state & config
-	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION", "dev", "status"); err == nil {
+	// A station can also be named WIFI. Verify the active UUID and profile mode.
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION,CON-UUID", "dev", "status"); err == nil {
 		for _, line := range nonEmptyLines(out) {
-			parts := SplitNMCLITerse(line, 3)
-			if len(parts) == 3 && parts[0] == "wlan0" && parts[1] == "connected" {
-				if parts[2] == "WIFI" {
+			parts := SplitNMCLITerse(line, 4)
+			if len(parts) != 4 || parts[0] != "wlan0" || parts[1] != "connected" {
+				continue
+			}
+			if parts[2] == "WIFI" {
+				if ap, err := sharedHotspot(ctx, c.Runner, parts[3]); err == nil && ap {
 					snap.WiFiEnabled = true
 					snap.WiFiRole = "ap"
-				} else if parts[2] != "" {
-					snap.WiFiEnabled = false
-					snap.WiFiRole = "sta"
-					snap.ConnectedSTASSID = parts[2]
+					continue
 				}
 			}
+			snap.WiFiRole = "sta"
+			snap.ConnectedSTASSID = parts[2]
 		}
 	}
 	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "802-11-wireless.ssid,802-11-wireless.channel", "con", "show", "WIFI"); err == nil {

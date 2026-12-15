@@ -118,24 +118,56 @@ actor ADBStickBridge {
         return nil
     }
 
-    func listDevices() async throws -> [ADBDeviceSummary] {
+    private func usbDevices() throws -> [ADBDeviceSummary] {
         let out = try runLocal(executable: try requireADB(), arguments: ["devices", "-l"], timeout: 5)
-        var result: [ADBDeviceSummary] = []
-        for rawLine in out.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("List of devices") || line.hasPrefix("*") {
-                continue
-            }
-            let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
-            guard parts.count >= 2 else { continue }
-            let serial = parts[0]
-            let state = parts[1]
-            let model = parts.first(where: { $0.hasPrefix("model:") })?.replacingOccurrences(of: "model:", with: "") ?? "OpenStick"
-            if state == "device", ["openstick-1917", "openstick-1679"].contains(serial) {
-                result.append(ADBDeviceSummary(serial: serial, state: state, model: model))
+        return DeviceRegistry.usbDevices(out)
+    }
+
+    func listDevices() async throws -> [ADBDeviceSummary] {
+        let registry = DeviceRegistry()
+        return try usbDevices().filter { registry.id(for: $0.serial) != nil }
+    }
+
+    func unpairedDevices() throws -> [ADBDeviceSummary] {
+        let registry = DeviceRegistry()
+        return try usbDevices().filter { registry.id(for: $0.serial) == nil }
+    }
+
+    private func identity(_ serial: String) throws -> (label: String, board: String) {
+        guard try usbDevices().contains(where: { $0.serial == serial }) else {
+            throw ADBError.commandFailed("请仅连接一台具有该序列号的 USB 设备")
+        }
+        let command = #"""
+        grep -aqi ufi /sys/firmware/devicetree/base/model && [ "$(uname -m)" = aarch64 ] &&
+        hostname && cat /sys/block/mmcblk0/device/serial && echo VERIFIED
+        """#
+        let values = lines(try runADB(serial: serial, shellCommand: command, timeout: 5))
+        guard values.count == 3, values[2] == "VERIFIED", DeviceRegistry.validBoard(values[1]) else {
+            throw ADBError.commandFailed("无法确认 UFI 板型、arm64 架构和 eMMC 板号")
+        }
+        return (extractLabel(from: values[0], fallback: serial), values[1])
+    }
+
+    func pairingCandidate(_ serial: String) throws -> PairedStick {
+        let target = try identity(serial)
+        return try DeviceRegistry().candidate(serial: serial, label: target.label, boardID: target.board)
+    }
+
+    func pair(_ item: PairedStick) throws {
+        guard try pairingCandidate(item.serial) == item else { throw ADBError.commandFailed("目标已变更，请重新核验") }
+        var registry = DeviceRegistry()
+        try registry.save(item)
+    }
+
+    func forget(_ item: PairedStick) throws {
+        var registry = DeviceRegistry()
+        guard registry.records.contains(item) else { return }
+        try registry.forget(item)
+        if let adb = findADBPath() {
+            for port in [17917 + item.slot, 10808 + item.slot] {
+                _ = try? runLocal(executable: adb, arguments: ["-s", item.serial, "forward", "--remove", "tcp:\(port)"], timeout: 4)
             }
         }
-        return result
     }
 
     func fetchMacServiceOrder() async -> [MacServiceOrderItem] {
@@ -171,6 +203,15 @@ actor ADBStickBridge {
     }
 
     func probeStick(serial: String) async throws -> LiveStickSnapshot {
+        let registry = DeviceRegistry()
+        guard let id = registry.id(for: serial) else { throw ADBError.commandFailed("设备尚未配对") }
+        // A factory serial can be reused. Check the board before a full telemetry read.
+        if id.hasPrefix("usb-") {
+            let target = try identity(serial)
+            guard registry.verifiedID(serial: serial, label: target.label, boardID: target.board) == id else {
+                throw ADBError.commandFailed("配对板号不匹配")
+            }
+        }
         let script = #"""
 export LC_ALL=C.UTF-8
 grep -aqi ufi /sys/firmware/devicetree/base/model && [ "$(uname -m)" = aarch64 ] && echo "@@VERIFIED@@" && echo yes
@@ -258,9 +299,9 @@ echo "@@END@@"
 
         let hostname = firstLine(sections["HOST"]) ?? "openstick"
         let boardID = firstLine(sections["BOARDID"]) ?? serial
-        let label = extractLabel(from: hostname, fallback: serial)
-        guard firstLine(sections["VERIFIED"]) == "yes", serial == "openstick-"+label,
-              boardID.hasPrefix("0x"), boardID.count >= 6 else {
+        let remoteLabel = extractLabel(from: hostname, fallback: serial)
+        guard firstLine(sections["VERIFIED"]) == "yes",
+              let label = registry.verifiedID(serial: serial, label: remoteLabel, boardID: boardID), label == id else {
             throw ADBError.commandFailed("板型、USB 序列号或板号未通过核验")
         }
         let kernel = firstLine(sections["KERNEL"]) ?? "Linux"
@@ -495,17 +536,14 @@ echo "@@END@@"
     // MARK: - Embedded stickd Agent Atomic Deploy / Upgrade / Uninstall
 
     nonisolated func localAgentPort(for stickID: String, serial: String) -> Int {
-        if stickID == "1917" { return 17917 }
-        if stickID == "1679" { return 17918 }
-        let key = stickID.isEmpty ? serial : stickID
-        let hash = key.utf8.reduce(0) { ($0 &* 31) &+ Int($1) }
-        return 17919 + abs(hash % 80)
+        guard let slot = DeviceRegistry().slot(for: stickID) else { return 0 }
+        return 17917 + slot
     }
 
     private func checkTarget(serial: String, boardID: String) throws {
-        let expected = try runADB(serial: serial, shellCommand: "cat /sys/block/mmcblk0/device/serial", timeout: 5)
-        guard serial == "openstick-1917" || serial == "openstick-1679",
-              expected.trimmingCharacters(in: .whitespacesAndNewlines) == boardID, boardID.hasPrefix("0x") else {
+        let live = try identity(serial)
+        guard live.board == boardID,
+              DeviceRegistry().verifiedID(serial: serial, label: live.label, boardID: boardID) != nil else {
             throw ADBError.commandFailed("设备已更换，请刷新后重试")
         }
     }
@@ -559,7 +597,7 @@ echo "@@END@@"
     }
 
     func ensureAgentForward(serial: String, localPort: Int = 17917) async {
-        guard let adb = findADBPath() else { return }
+        guard localPort > 0, let adb = findADBPath() else { return }
         _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "tcp:\(localPort)", "tcp:17917"], timeout: 4)
     }
 

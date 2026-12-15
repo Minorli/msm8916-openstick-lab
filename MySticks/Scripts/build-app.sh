@@ -89,7 +89,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key>
     <string>GENERATED</string>
     <key>CFBundleVersion</key>
-    <string>100</string>
+    <string>101</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>NSPrincipalClass</key>
