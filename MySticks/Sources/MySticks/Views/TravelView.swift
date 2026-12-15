@@ -176,7 +176,7 @@ struct TravelView: View {
         panel("故障接管","arrow.triangle.swap") {
             Toggle("Mac 断开 Wi-Fi 后自动使用 4G",isOn:$store.autoSwitch4GOnWiFiLoss)
             Stepper("本次自动接管预算  \(store.autoBudgetMB) MB",value:$store.autoBudgetMB,in:100...10000,step:100)
-            Toggle("1917 离线时尝试切换至 1679",isOn:$store.enableStandby)
+            Toggle("主棒离线或蜂窝失效时切换至备用棒",isOn:$store.enableStandby)
             Text("备用棒需先应用“备用宽带”预设，并通过蜂窝和家庭探测。漫游时不自动接管。预算由 Mac 运行期间检查，可能延迟，不能作为运营商硬限额。")
                 .font(.caption).foregroundStyle(.secondary)
             if !store.assistantNote.isEmpty { Text(store.assistantNote).foregroundStyle(.blue) }
