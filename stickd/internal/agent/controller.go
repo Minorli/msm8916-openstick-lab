@@ -15,9 +15,10 @@ import (
 )
 
 type Controller struct {
-	Runner       CommandRunner
-	Socks        *socks5.Server
-	AirplaneMode bool
+	Runner           CommandRunner
+	Socks            *socks5.Server
+	AirplaneMode     bool
+	UserDisabledData bool
 }
 
 func NewController(r CommandRunner, s *socks5.Server) *Controller {
@@ -482,6 +483,7 @@ func (c *Controller) SetWorkMode(ctx context.Context, mode string) error {
 
 // SetCellularData connects or disconnects the cellular data bearer without disabling SMS/voice radio.
 func (c *Controller) SetCellularData(ctx context.Context, enabled bool) error {
+	c.UserDisabledData = !enabled
 	if enabled {
 		if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem"); err != nil {
 			return fmt.Errorf("开启蜂窝数据失败: %s", strings.TrimSpace(out))

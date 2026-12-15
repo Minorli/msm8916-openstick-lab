@@ -185,13 +185,20 @@ func StartZombieBearerWatchdog(ctx context.Context, coll *Collector, ctrl *Contr
 			snap := coll.Collect(ctx, false, 10808)
 			if snap.ModemState == "failed" || snap.ModemState == "unknown" {
 				if healStuckModem(ctx, ctrl) {
-					backoff = 60 * time.Second
+					backoff = 30 * time.Second
 					continue
 				}
 			}
+			// Auto-redial if carrier/CSFB dropped wwan0 back to "registered" (and user didn't disable data or airplane mode)
+			if snap.ModemState == "registered" && !ctrl.AirplaneMode && !ctrl.UserDisabledData {
+				log.Printf("[bearer-watchdog] modem registered without data bearer (likely CSFB/tower drop); reconnecting modem")
+				_, _ = ctrl.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
+				backoff = 30 * time.Second
+				continue
+			}
 			if snap.ModemState != "connected" || snap.WWANIP == "" || snap.WWANIP == "—" {
 				consecutiveFails = 0
-				backoff = 60 * time.Second
+				backoff = 30 * time.Second
 				continue
 			}
 
