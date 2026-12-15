@@ -71,6 +71,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/socks5", s.handleSOCKS5)
 	mux.HandleFunc("/api/v1/diagnostics", s.handleDiagnostics)
 	mux.HandleFunc("/api/v1/logs", s.handleSystemLogs)
+	mux.HandleFunc("/api/v1/preflight", s.handlePreflight)
 	return s.access(s.requestLogMiddleware(s.pinAuthMiddleware(s.commandGate(mux))))
 }
 

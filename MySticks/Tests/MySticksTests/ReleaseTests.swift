@@ -32,3 +32,34 @@ import Testing
         try ProcessRunner.run("/bin/sleep", ["5"], timeout: 0.3)
     }
 }
+
+@Test func preflightReportDecodesAndSummarizes() throws {
+    let json = #"{"checked_at":1765756800,"ready":false,"items":[{"id":"hotspot","title":"热点加密","status":"fail","detail":"open","offline":true},{"id":"clock","title":"时钟","status":"warn","detail":"x","offline":true}]}"#
+    let report = try JSONDecoder().decode(PreflightReport.self, from: Data(json.utf8))
+    #expect(!report.ready)
+    #expect(report.verdict == "1 项需处理")
+    #expect(report.items.map(\.id) == ["hotspot", "clock"])
+}
+
+@Test func standbyGatewayIsPerSlot() {
+    #expect(FailoverPair.standbyGateway(slot: 1) == "10.167.9.1/24")
+    #expect(FailoverPair.standbyGateway(slot: 0) != FailoverPair.standbyGateway(slot: 2))
+}
+
+@MainActor @Test func failoverWorksForAnyPairedBoards() {
+    func live(_ id: String, connected: Bool = true, standby: Bool = false, full: Bool = false) -> StickDevice {
+        var s = StickStore.makePlaceholderStick(id: id, nickname: id)
+        s.isLiveHardware = true
+        s.isConnected = connected
+        s.standby = standby
+        if full { s.homeRoutingMode = .full4GAndHome }
+        return s
+    }
+    #expect(FailoverPair.choose([live("1917"), live("1679")], previous: nil) == nil)
+    let pair = FailoverPair.choose([live("a1"), live("b2", full: true), live("c3", standby: true)], previous: nil)
+    #expect(pair?.primary.id == "b2" && pair?.standby.id == "c3")
+    // The unplugged primary stays watched so its loss triggers the handover.
+    let kept = FailoverPair.choose([live("b2", connected: false), live("c3", standby: true)], previous: "b2")
+    #expect(kept?.primary.id == "b2" && kept?.primary.isConnected == false)
+    #expect(FailoverPair.choose([live("b2", connected: false), live("c3", standby: true)], previous: nil) == nil)
+}

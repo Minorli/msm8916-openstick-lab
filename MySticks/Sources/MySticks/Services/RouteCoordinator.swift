@@ -10,6 +10,7 @@ final class RouteCoordinator {
     private var autoStartMB: Double = 0
     private var healthFailures = 0
     private var lastPrimarySequence: UInt64 = 0
+    private var lastPrimary: String?
 
     func linkChanged() { linkChange = Date() }
 
@@ -19,6 +20,7 @@ final class RouteCoordinator {
         healthFailures = 0
         lastRouteChange = .distantPast
         autoStartMB = 0
+        lastPrimary = nil
         linkChanged()
     }
 
@@ -29,9 +31,10 @@ final class RouteCoordinator {
             store.assistantNote = "检测到 Mac 虚拟隧道，暂停自动接管"
             return
         }
-        if store.enableStandby, let primary = store.sticks.first(where: {$0.id == "1917"}),
-           let secondary = store.sticks.first(where: {$0.id == "1679" && $0.isConnected && $0.standby}),
-           primary.dataAllowed && !primary.airplaneMode && !primary.standby {
+        if store.enableStandby, let pair = FailoverPair.choose(store.sticks, previous: lastPrimary) {
+            let (primary, secondary) = (pair.primary, pair.standby)
+            if primary.id != lastPrimary { lastPrimary = primary.id; healthFailures = 0; lastPrimarySequence = 0 }
+            guard primary.dataAllowed && !primary.airplaneMode else { return evaluateSingle(in: store) }
             if primary.sequence != lastPrimarySequence {
                 lastPrimarySequence = primary.sequence
                 healthFailures = primary.cellularReachable == false || !primary.dataEnabled ? healthFailures + 1 : 0
@@ -44,6 +47,10 @@ final class RouteCoordinator {
                 return
             }
         }
+        evaluateSingle(in: store)
+    }
+
+    private func evaluateSingle(in store: StickStore) {
         guard let device = store.activeConnectedStick, device.isLiveHardware, !device.standby else { return }
         if let owner = autoRouteOwner, let current = store.sticks.first(where: {$0.id == owner && $0.isConnected}) {
             if current.standby || current.homeRoutingMode != .full4GAndHome { autoRouteOwner = nil; return }
@@ -119,5 +126,30 @@ final class RouteCoordinator {
                 store.assistantNote = "已切换到备用棒，请确认后再切回"
             }
         }
+    }
+}
+
+/// Chooses which live stick carries traffic and which connected stick stands by.
+/// Works for any pair of paired sticks, not only the two built-in boards.
+struct FailoverPair {
+    let primary: StickDevice
+    let standby: StickDevice
+
+    static func choose(_ sticks: [StickDevice], previous: String?) -> FailoverPair? {
+        guard let standby = sticks.first(where: { $0.isConnected && $0.isLiveHardware && $0.standby }) else { return nil }
+        let candidates = sticks.filter { $0.id != standby.id && !$0.standby && $0.isLiveHardware }
+        // Keep the stick we were watching while it is unplugged: its loss is what triggers the handover.
+        if let previous, let kept = candidates.first(where: { $0.id == previous }) {
+            return FailoverPair(primary: kept, standby: standby)
+        }
+        let connected = candidates.filter(\.isConnected)
+        guard let primary = connected.first(where: { $0.homeRoutingMode == .full4GAndHome }) ?? connected.first else { return nil }
+        return FailoverPair(primary: primary, standby: standby)
+    }
+
+    /// A USB subnet per pairing slot so two sticks never share a gateway. Slot 1 keeps 10.167.9.1.
+    static func standbyGateway(slot: Int?) -> String {
+        let third = 8 + min(max(slot ?? 1, 0), 200)
+        return "10.167.\(third).1/24"
     }
 }

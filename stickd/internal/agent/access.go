@@ -230,7 +230,7 @@ func (s *Server) commandGate(next http.Handler) http.Handler {
 		}
 		if r.Method == "GET" {
 			switch path {
-			case "/api/v1/status", "/api/v1/version", "/api/v1/sms/archive", "/api/v1/auth/pin", "/api/v1/sms/webhook", "/api/v1/vpn/wireguard", "/api/v1/euicc/info", "/api/v1/diagnostics", "/api/v1/logs":
+			case "/api/v1/status", "/api/v1/preflight", "/api/v1/version", "/api/v1/sms/archive", "/api/v1/auth/pin", "/api/v1/sms/webhook", "/api/v1/vpn/wireguard", "/api/v1/euicc/info", "/api/v1/diagnostics", "/api/v1/logs":
 				next.ServeHTTP(w, r)
 				return
 			default:

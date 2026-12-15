@@ -154,3 +154,35 @@ enum EUICCActivation {
         return parts.count == 5 && parts[4] == "1"
     }
 }
+
+/// The stick's read-only pre-departure checklist (GET /api/v1/preflight).
+struct PreflightReport: Decodable, Equatable {
+    struct Item: Decodable, Equatable, Identifiable {
+        let id: String
+        let title: String
+        let status: String
+        let detail: String
+        let offline: Bool
+    }
+    let checkedAt: Int64
+    let ready: Bool
+    let items: [Item]
+
+    enum CodingKeys: String, CodingKey { case checkedAt = "checked_at", ready, items }
+
+    var verdict: String {
+        let fails = items.filter { $0.status == "fail" }.count
+        let warns = items.filter { $0.status == "warn" }.count
+        if fails > 0 { return "\(fails) 项需处理" }
+        return warns > 0 ? "可出发 · \(warns) 项注意" : "可出发"
+    }
+
+    static func symbol(_ status: String) -> String {
+        switch status {
+        case "ok": return "checkmark.circle.fill"
+        case "warn": return "exclamationmark.triangle.fill"
+        case "fail": return "xmark.octagon.fill"
+        default: return "questionmark.circle"
+        }
+    }
+}

@@ -45,6 +45,8 @@ final class StickStore {
     var speedTestGlobal: HTTPSpeedTestResult?
     var runningSpeedTestRegion: String?
     var stickSystemLogsOutput: String = ""
+    var preflight: [String: PreflightReport] = [:]
+    var preflightRunning: String?
     var isLoadingStickLogs: Bool = false
 
     let bridge = ADBStickBridge()
@@ -1542,6 +1544,21 @@ final class StickStore {
                         self?.bannerMessage = nil
                     }
                 }
+            }
+        }
+    }
+
+    func runPreflight(for id: String) {
+        guard !demoModeEnabled, preflightRunning == nil else { return }
+        preflightRunning = id
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.preflightRunning = nil }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                self.preflight[id] = try await self.httpClient.fetchPreflight(for: id)
+            } catch {
+                self.showToast("自检失败：\(error.localizedDescription)")
             }
         }
     }

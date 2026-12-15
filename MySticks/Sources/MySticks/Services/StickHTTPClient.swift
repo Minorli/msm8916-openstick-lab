@@ -543,6 +543,11 @@ actor StickHTTPClient {
         return try JSONDecoder().decode(HTTPSpeedTestResult.self, from: data)
     }
 
+    func fetchPreflight(for stickID: String) async throws -> PreflightReport {
+        let data = try await get(baseURL(for: stickID) + "/api/v1/preflight", timeout: 10.0, for: stickID)
+        return try JSONDecoder().decode(PreflightReport.self, from: data)
+    }
+
     func fetchSystemLogs(for stickID: String) async throws -> String {
         let data = try await get(baseURL(for: stickID) + "/api/v1/logs", timeout: 6.0, for: stickID)
         struct Resp: Decodable { let output: String }
