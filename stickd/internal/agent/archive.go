@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -10,24 +11,36 @@ import (
 )
 
 func (c *Collector) currentSIM(ctx context.Context) string {
+	sim, _ := c.currentSession(ctx)
+	return sim
+}
+
+// currentSession returns the SIM key and the ModemManager modem object path.
+// The path changes when ModemManager restarts, which also renumbers messages.
+func (c *Collector) currentSession(ctx context.Context) (sim, modem string) {
 	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "-K")
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	var st StatusSnapshot
 	path := parseModemKV(out, &st)
 	if path == "" || st.ModemState == "failed" {
-		return ""
+		return "", ""
 	}
-	sim, err := c.Runner.Run(ctx, "mmcli", "-i", path, "-K")
+	for _, line := range nonEmptyLines(out) {
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "modem.dbus-path" {
+			modem = strings.TrimSpace(v)
+		}
+	}
+	raw, err := c.Runner.Run(ctx, "mmcli", "-i", path, "-K")
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	ParseMMCLISIMKV(sim, &st)
+	ParseMMCLISIMKV(raw, &st)
 	if st.ICCID == "" {
-		return ""
+		return "", ""
 	}
-	return digest("sim", st.ICCID)[:20]
+	return digest("sim", st.ICCID)[:20], modem
 }
 
 // A modem object path is transient. Never delete a different message that reused it.
@@ -46,23 +59,27 @@ func (c *Collector) deleteVerified(ctx context.Context, ctrl *Controller, item A
 	return ctrl.DeleteModemSMS(ctx, item.ID)
 }
 
+// archiveOnce reads without the command lock, so a full inbox never delays user
+// commands. Only slot cleanup, which deletes from the modem, takes the lock.
 func (c *Collector) archiveOnce(ctx context.Context, ctrl *Controller, cfg AgentConfig, s *SMSStore) error {
-	ctrl.ops.Lock()
-	defer ctrl.ops.Unlock()
 	if ctrl.Config != nil {
 		cfg = ctrl.policy()
 	}
 	if err := s.migrate(); err != nil {
 		return err
 	}
-	if ctrl.policy().AirplaneMode {
+	if cfg.AirplaneMode {
 		return nil
 	}
-	sim := c.currentSIM(ctx)
+	sim, modem := c.currentSession(ctx)
 	if sim == "" {
 		return nil
 	}
-	live := c.collectSMS(ctx)
+	owner := ""
+	if modem != "" {
+		owner = modem + "|" + sim
+	}
+	live := c.collectSMS(ctx, owner)
 	if len(live) == 0 || sim != c.currentSIM(ctx) {
 		return nil
 	}
@@ -70,6 +87,11 @@ func (c *Collector) archiveOnce(ctx context.Context, ctrl *Controller, cfg Agent
 		return err
 	}
 	if !cfg.AutoCleanSIMSlots || len(live) < 15 {
+		return nil
+	}
+	ctrl.ops.Lock()
+	defer ctrl.ops.Unlock()
+	if ctrl.policy().AirplaneMode || ctrl.trial.until() != 0 {
 		return nil
 	}
 	saved := map[string]ArchivedSMS{}
@@ -174,6 +196,17 @@ func (s *SMSStore) find(key string) (ArchivedSMS, bool) {
 	return ArchivedSMS{}, false
 }
 
+// definiteError marks a failure that happened before anything was sent, so a
+// retry with the same operation key is safe.
+type definiteError struct{ error }
+
+func definite(err error) error {
+	if err == nil {
+		return nil
+	}
+	return definiteError{err}
+}
+
 type operation struct {
 	ID          string `json:"id"`
 	Fingerprint string `json:"fingerprint"`
@@ -213,6 +246,15 @@ func (s *Server) once(key, kind string, args any, fn func() (string, error)) (st
 		return "", err
 	}
 	result, err := fn()
+	var sure definiteError
+	if errors.As(err, &sure) {
+		// Nothing reached the network. Free the key and report the real cause.
+		recent = recent[:len(recent)-1]
+		if e := persistJSON(path, recent); e != nil {
+			return "", errors.Join(sure.error, e)
+		}
+		return "", sure.error
+	}
 	if err != nil {
 		return "", fmt.Errorf("结果待确认，请检查设备记录，勿重复提交")
 	}

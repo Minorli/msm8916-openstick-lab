@@ -31,19 +31,8 @@ struct PathReport: Hashable, Sendable {
 
 actor PathInspector {
     private func read(_ file: String, _ args: [String]) -> String {
-        let proc = Process()
-        let pipe = Pipe()
-        proc.executableURL = URL(fileURLWithPath: file)
-        proc.arguments = args
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
-        do { try proc.run() } catch { return "" }
-        let deadline = Date().addingTimeInterval(3)
-        while proc.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        if proc.isRunning { proc.terminate(); return "" }
-        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        guard let result = try? ProcessRunner.run(file, args, timeout: 3) else { return "" }
+        return String(decoding: result.stdout, as: UTF8.self)
     }
 
     func route(_ ip: String) -> String {
@@ -139,6 +128,61 @@ enum TravelPreset: String, CaseIterable, Identifiable {
         case .power: return NetworkPlan(work:"hybrid",standalone:"auto")
         case .inbox: return NetworkPlan(work:"usb_direct",standalone:"inbox")
         case .reserve: return NetworkPlan(route:"reserve",standalone:"auto")
+        }
+    }
+}
+
+/// Mirrors stickd's hotspot validation so a short password is refused before it is sent.
+enum HotspotRules {
+    static func problem(ssid: String, password: String) -> String? {
+        if ssid.isEmpty || ssid.utf8.count > 32 { return "SSID 需为 1~32 字节" }
+        if password.isEmpty { return nil }
+        let hexDigits = CharacterSet(charactersIn: "0123456789abcdefABCDEF")
+        if password.count == 64, password.unicodeScalars.allSatisfy({ hexDigits.contains($0) }) { return nil }
+        guard (8...63).contains(password.count) else { return "热点密码需为 8~63 位" }
+        guard password.unicodeScalars.allSatisfy({ (0x20...0x7e).contains($0.value) }) else {
+            return "热点密码仅支持英文字母、数字和常见符号"
+        }
+        return nil
+    }
+}
+
+/// SGP.22 activation code: LPA:1$<SM-DP+>$<MatchingID>[$<OID>[$<ConfirmationCodeRequired>]].
+enum EUICCActivation {
+    static func needsConfirmation(_ code: String) -> Bool {
+        let parts = code.trimmingCharacters(in: .whitespaces).split(separator: "$", omittingEmptySubsequences: false)
+        return parts.count == 5 && parts[4] == "1"
+    }
+}
+
+/// The stick's read-only pre-departure checklist (GET /api/v1/preflight).
+struct PreflightReport: Decodable, Equatable {
+    struct Item: Decodable, Equatable, Identifiable {
+        let id: String
+        let title: String
+        let status: String
+        let detail: String
+        let offline: Bool
+    }
+    let checkedAt: Int64
+    let ready: Bool
+    let items: [Item]
+
+    enum CodingKeys: String, CodingKey { case checkedAt = "checked_at", ready, items }
+
+    var verdict: String {
+        let fails = items.filter { $0.status == "fail" }.count
+        let warns = items.filter { $0.status == "warn" }.count
+        if fails > 0 { return "\(fails) 项需处理" }
+        return warns > 0 ? "可出发 · \(warns) 项注意" : "可出发"
+    }
+
+    static func symbol(_ status: String) -> String {
+        switch status {
+        case "ok": return "checkmark.circle.fill"
+        case "warn": return "exclamationmark.triangle.fill"
+        case "fail": return "xmark.octagon.fill"
+        default: return "questionmark.circle"
         }
     }
 }

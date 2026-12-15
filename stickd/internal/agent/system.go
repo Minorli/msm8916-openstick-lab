@@ -292,8 +292,10 @@ func RewriteWireGuardAllowedIPs(confText, mode string, fallbackHomeSubnets []str
 		targetAllowed = "0.0.0.0/0"
 	}
 
-	const globalPolicyPostUp = "PostUp = wg set %i fwmark 51820; ip -4 route replace default dev %i table 51820; ip -4 rule del not fwmark 51820 table 51820 2>/dev/null || true; ip -4 rule del table main suppress_prefixlength 0 2>/dev/null || true; ip -4 rule add not fwmark 51820 table 51820; ip -4 rule add table main suppress_prefixlength 0"
-	const globalPolicyPostDown = "PostDown = ip -4 rule del not fwmark 51820 table 51820 2>/dev/null || true; ip -4 rule del table main suppress_prefixlength 0 2>/dev/null || true; ip -4 route flush table 51820 2>/dev/null || true"
+	// The tunnel carries IPv4 only. Disable IPv6 on the cellular link while it is
+	// up so global mode cannot leak native IPv6 traffic past the home gateway.
+	const globalPolicyPostUp = "PostUp = wg set %i fwmark 51820; ip -4 route replace default dev %i table 51820; ip -4 rule del not fwmark 51820 table 51820 2>/dev/null || true; ip -4 rule del table main suppress_prefixlength 0 2>/dev/null || true; ip -4 rule add not fwmark 51820 table 51820; ip -4 rule add table main suppress_prefixlength 0; sysctl -qw net.ipv6.conf.wwan0.disable_ipv6=1 || true"
+	const globalPolicyPostDown = "PostDown = ip -4 rule del not fwmark 51820 table 51820 2>/dev/null || true; ip -4 rule del table main suppress_prefixlength 0 2>/dev/null || true; ip -4 route flush table 51820 2>/dev/null || true; sysctl -qw net.ipv6.conf.wwan0.disable_ipv6=0 || true"
 
 	var out []string
 	out = append(out, wgSavedHomeAllowedPrefix+" "+savedHome)

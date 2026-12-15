@@ -60,3 +60,20 @@ test('work and WG changes share the same client token, route presets remain sepa
   assert.equal(requests[2].action, 'start')
   assert.equal(requests[2].edit_token, undefined)
 })
+
+test('preflight renders verdict with text only', async () => {
+  const { field, context } = page(async () => ({ status: 200, ok: true, async json() {
+    return { ready: false, items: [
+      { id: 'hotspot', title: '热点加密', status: 'fail', detail: '<img src=x onerror=alert(1)>' },
+      { id: 'clock', title: '时钟', status: 'warn', detail: '未同步' },
+      { id: 'sim', title: 'SIM', status: 'ok', detail: '已注册' }
+    ] }
+  } }))
+  const appended = []
+  context.document.createElement = () => ({ style: {}, set textContent(v) { this.text = v } })
+  field('pfList').append = row => appended.push(row)
+  await context.runPreflight()
+  assert.equal(field('pfBadge').textContent, '1 项需处理')
+  assert.equal(appended.length, 3)
+  assert.equal(appended[0].text, '需处理 · 热点加密：<img src=x onerror=alert(1)>')
+})

@@ -181,6 +181,13 @@ ExecStart=/opt/mysticks/bin/stickd --listen :17917 --socks-addr 127.0.0.1:10808
 Restart=on-failure
 RestartSec=2
 MemoryMax=64M
+Environment=GOMEMLIMIT=48MiB
+RuntimeDirectory=mysticks
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+PrivateTmp=yes
+ProtectHome=read-only
+NoNewPrivileges=yes
 StandardOutput=journal
 StandardError=journal
 

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -40,13 +41,139 @@ type Collector struct {
 	Traffic         *TrafficTracker
 	sigMu           sync.Mutex
 	signalSetupDone bool
+
+	sshAt   time.Time
+	sshWarn bool
+
+	tierMu sync.Mutex
+	slow   slowFacts
+	stale  atomic.Bool
+
+	smsMu    sync.Mutex
+	smsOwner string                 // modem object path + SIM; message IDs restart with ModemManager
+	smsCache map[string]LiveSMSItem // final-state messages only
 }
+
+// maxModemSMS bounds one listing. Modem and SIM storage hold far fewer.
+const maxModemSMS = 255
 
 func NewCollector(r CommandRunner) *Collector {
 	if r == nil {
 		r = OSRunner{}
 	}
 	return &Collector{Runner: r}
+}
+
+// Tiers of the status snapshot. Facts that change only with a user command or a
+// reboot are read every slowTier, or right after any command (see invalidate).
+// The fast tier keeps what the watchdogs and the radio views need.
+const slowTier = 30 * time.Second
+
+type slowFacts struct {
+	at                 time.Time
+	kernel, osName     string
+	memTotal, memUsed  int
+	disk               string
+	wifiSSID           string
+	wifiChannel        int
+	apn                string
+	roaming            bool
+	clients            []ConnectedClient
+	wgInstalled, lpac  bool
+	mss                bool
+	tailscale          string
+	voiceEmergencyOnly bool
+	soundCard          bool
+	apProfiles         map[string]bool
+	simPath            string
+	iccid, imsi, simOp string
+}
+
+// invalidate makes the next Collect re-read every slow fact.
+func (c *Collector) invalidate() { c.stale.Store(true) }
+
+func (c *Collector) refreshSlow(ctx context.Context, f *slowFacts) {
+	*f = slowFacts{at: time.Now(), kernel: "Linux", osName: "Debian Linux", disk: "—", wifiSSID: "4G-WIFI", wifiChannel: 4,
+		apn: "未配置", roaming: true, voiceEmergencyOnly: true, apProfiles: map[string]bool{}, clients: []ConnectedClient{}}
+	if out, err := c.Runner.Run(ctx, "uname", "-srm"); err == nil {
+		if line := firstNonEmptyLine(out); line != "" {
+			f.kernel = line
+		}
+	}
+	if data, err := os.ReadFile("/etc/os-release"); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "PRETTY_NAME=") {
+				if val := strings.Trim(strings.TrimPrefix(line, "PRETTY_NAME="), "\"' \r"); val != "" {
+					f.osName = val
+				}
+				break
+			}
+		}
+	}
+	if out, err := c.Runner.Run(ctx, "free", "-m"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			if fields := strings.Fields(line); strings.HasPrefix(line, "Mem:") && len(fields) >= 3 {
+				f.memTotal, _ = strconv.Atoi(fields[1])
+				f.memUsed, _ = strconv.Atoi(fields[2])
+			}
+		}
+	}
+	if out, err := c.Runner.Run(ctx, "df", "-h", "/"); err == nil {
+		if lines := nonEmptyLines(out); len(lines) >= 2 {
+			if fields := strings.Fields(lines[1]); len(fields) >= 5 {
+				f.disk = fields[2] + " / " + fields[1] + " (" + fields[4] + ")"
+			}
+		}
+	}
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "802-11-wireless.ssid,802-11-wireless.channel", "con", "show", "WIFI"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			parts := SplitNMCLITerse(line, 2)
+			if len(parts) != 2 {
+				continue
+			}
+			if parts[0] == "802-11-wireless.ssid" && parts[1] != "" {
+				f.wifiSSID = parts[1]
+			}
+			if ch, err := strconv.Atoi(parts[1]); parts[0] == "802-11-wireless.channel" && err == nil && ch > 0 {
+				f.wifiChannel = ch
+			}
+		}
+	}
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "gsm.apn,gsm.home-only", "con", "show", "modem"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			parts := SplitNMCLITerse(line, 2)
+			if len(parts) != 2 {
+				continue
+			}
+			switch parts[0] {
+			case "gsm.apn":
+				if v := strings.TrimSpace(parts[1]); v != "" {
+					f.apn = v
+				}
+			case "gsm.home-only":
+				f.roaming = strings.TrimSpace(strings.ToLower(parts[1])) != "yes"
+			}
+		}
+	}
+	f.clients = c.collectWiFiClients(ctx)
+	_, err := c.Runner.Run(ctx, "which", "wg")
+	f.wgInstalled = err == nil
+	f.lpac = FindLPAC() != ""
+	f.mss = (&Controller{Runner: c.Runner}).IsMSSClampingActive(ctx)
+	if out, err := c.Runner.Run(ctx, "tailscale", "status", "--peers=false"); err == nil {
+		f.tailscale = firstNonEmptyLine(out)
+	}
+	if out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--voice-status", "-K"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			if strings.HasPrefix(line, "modem.voice.emergency-only") {
+				f.voiceEmergencyOnly = strings.Contains(line, "yes")
+			}
+		}
+	}
+	if data, err := os.ReadFile("/proc/asound/cards"); err == nil {
+		text := strings.TrimSpace(string(data))
+		f.soundCard = text != "" && !strings.Contains(text, "no soundcards")
+	}
 }
 
 func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort int) StatusSnapshot {
@@ -56,19 +183,12 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		AgentSHA256:         BinarySHA256,
 		Capabilities:        DefaultCapabilities(),
 		Hostname:            "openstick",
-		Kernel:              "Linux",
-		OSName:              "Debian Linux",
-		DiskSummary:         "—",
 		ActiveUSBFunctions:  []string{},
 		DetectedUSBProtocol: "RNDIS",
 		USBIP:               "—",
 		WiFiIP:              "—",
 		WWANIP:              "—",
 		WiFiRole:            "off",
-		WiFiSSID:            "4G-WIFI",
-		WiFiChannel:         4,
-		WiFiClients:         []ConnectedClient{},
-		APN:                 "未配置",
 		ActiveSIMSlot:       1,
 		HomeSubnets:         []string{},
 		HomeRoutingMode:     "full",
@@ -77,7 +197,6 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		ModemRevision:       "—",
 		SupportedBands:      []string{},
 		CurrentBands:        []string{},
-		VoiceEmergencyOnly:  true,
 		SMSItems:            []LiveSMSItem{},
 		ActiveCalls:         []LiveCallItem{},
 		SOCKS5Running:       socksRunning,
@@ -87,31 +206,30 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		WGEgressMode:        "off",
 		DailyTraffic:        []DailyTrafficEntry{},
 	}
-
 	if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
 		snap.Hostname = strings.TrimSpace(h)
 	}
 	snap.Label = ExtractLabel(snap.Hostname)
 
-	if out, err := c.Runner.Run(ctx, "uname", "-srm"); err == nil {
-		if line := firstNonEmptyLine(out); line != "" {
-			snap.Kernel = line
-		}
+	c.tierMu.Lock()
+	defer c.tierMu.Unlock()
+	slow := &c.slow
+	if c.stale.Swap(false) || time.Since(slow.at) > slowTier {
+		simPath := slow.simPath
+		iccid, imsi, simOp := slow.iccid, slow.imsi, slow.simOp
+		c.refreshSlow(ctx, slow)
+		slow.simPath, slow.iccid, slow.imsi, slow.simOp = simPath, iccid, imsi, simOp
 	}
-	if data, err := os.ReadFile("/etc/os-release"); err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			if strings.HasPrefix(line, "PRETTY_NAME=") {
-				val := strings.Trim(strings.TrimPrefix(line, "PRETTY_NAME="), "\"' \r")
-				if val != "" {
-					snap.OSName = val
-				}
-				break
-			}
-		}
-	}
+	snap.Kernel, snap.OSName = slow.kernel, slow.osName
+	snap.MemTotalMB, snap.MemUsedMB, snap.DiskSummary = slow.memTotal, slow.memUsed, slow.disk
+	snap.WiFiSSID, snap.WiFiChannel = slow.wifiSSID, slow.wifiChannel
+	snap.APN, snap.DataRoaming = slow.apn, slow.roaming
+	snap.WiFiClients = slow.clients
+	snap.WGInstalled, snap.LPACInstalled, snap.MSSClampingActive = slow.wgInstalled, slow.lpac, slow.mss
+	snap.VoiceEmergencyOnly, snap.HasSoundCard = slow.voiceEmergencyOnly, slow.soundCard
+
 	if data, err := os.ReadFile("/proc/uptime"); err == nil {
-		fields := strings.Fields(string(data))
-		if len(fields) > 0 {
+		if fields := strings.Fields(string(data)); len(fields) > 0 {
 			if f, err := strconv.ParseFloat(fields[0], 64); err == nil {
 				snap.UptimeSeconds = int(f)
 			}
@@ -122,27 +240,6 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 			snap.CPUMHz = khz / 1000
 		}
 	}
-	if out, err := c.Runner.Run(ctx, "free", "-m"); err == nil {
-		for _, line := range strings.Split(out, "\n") {
-			if strings.HasPrefix(line, "Mem:") {
-				f := strings.Fields(line)
-				if len(f) >= 3 {
-					snap.MemTotalMB, _ = strconv.Atoi(f[1])
-					snap.MemUsedMB, _ = strconv.Atoi(f[2])
-				}
-			}
-		}
-	}
-	if out, err := c.Runner.Run(ctx, "df", "-h", "/"); err == nil {
-		lines := nonEmptyLines(out)
-		if len(lines) >= 2 {
-			f := strings.Fields(lines[1])
-			if len(f) >= 5 {
-				snap.DiskSummary = f[2] + " / " + f[1] + " (" + f[4] + ")"
-			}
-		}
-	}
-
 	snap.Temperature = readSensor("/sys/class/thermal/thermal_zone*/temp", 1000, -40, 150)
 	snap.Voltage = readSensor("/sys/class/power_supply/*/voltage_now", 1e6, 0, 30)
 	snap.Current = readSensor("/sys/class/power_supply/*/current_now", 1e6, -20, 20)
@@ -160,7 +257,6 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		snap.DetectedUSBProtocol = DetectUSBProtocol(snap.ActiveUSBFunctions)
 	}
 
-	// Network IPs & byte statistics
 	if out, err := c.Runner.Run(ctx, "ip", "-br", "addr"); err == nil {
 		for _, line := range nonEmptyLines(out) {
 			f := strings.Fields(line)
@@ -190,26 +286,18 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 			}
 		}
 	}
-	// Cellular hardware byte counters (MSM8916 bam_dmux wwan0 sysfs is always 0, so read QMI WDS first)
+	// MSM8916 bam_dmux wwan0 sysfs counters stay at 0, so read QMI WDS first.
 	cellRx, cellTx, okQMI := c.collectCellularBytes(ctx)
 	if okQMI {
 		snap.TrafficSource = "qmi"
-		snap.RxBytesTotal = cellRx
-		snap.TxBytesTotal = cellTx
-		snap.SessionRxBytes = cellRx
-		snap.SessionTxBytes = cellTx
+		snap.RxBytesTotal, snap.TxBytesTotal = cellRx, cellTx
 	} else {
 		snap.TrafficSource = "estimate"
-		// Fallback when QMI WDS is unavailable: sum host-facing interfaces (usb0/wlan0 tx = download)
-		usbRx := readUint64File("/sys/class/net/usb0/statistics/rx_bytes")
-		usbTx := readUint64File("/sys/class/net/usb0/statistics/tx_bytes")
-		wlanRx := readUint64File("/sys/class/net/wlan0/statistics/rx_bytes")
-		wlanTx := readUint64File("/sys/class/net/wlan0/statistics/tx_bytes")
-		snap.RxBytesTotal = usbTx + wlanTx
-		snap.TxBytesTotal = usbRx + wlanRx
-		snap.SessionRxBytes = snap.RxBytesTotal
-		snap.SessionTxBytes = snap.TxBytesTotal
+		// Host-facing interfaces: their tx is the clients' download.
+		snap.RxBytesTotal = readUint64File("/sys/class/net/usb0/statistics/tx_bytes") + readUint64File("/sys/class/net/wlan0/statistics/tx_bytes")
+		snap.TxBytesTotal = readUint64File("/sys/class/net/usb0/statistics/rx_bytes") + readUint64File("/sys/class/net/wlan0/statistics/rx_bytes")
 	}
+	snap.SessionRxBytes, snap.SessionTxBytes = snap.RxBytesTotal, snap.TxBytesTotal
 
 	// A station can also be named WIFI. Verify the active UUID and profile mode.
 	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION,CON-UUID", "dev", "status"); err == nil {
@@ -219,7 +307,14 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 				continue
 			}
 			if parts[2] == "WIFI" {
-				if ap, err := sharedHotspot(ctx, c.Runner, parts[3]); err == nil && ap {
+				ap, known := slow.apProfiles[parts[3]]
+				if !known {
+					var err error
+					if ap, err = sharedHotspot(ctx, c.Runner, parts[3]); err == nil {
+						slow.apProfiles[parts[3]] = ap
+					}
+				}
+				if ap {
 					snap.WiFiEnabled = true
 					snap.WiFiRole = "ap"
 					continue
@@ -227,44 +322,6 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 			}
 			snap.WiFiRole = "sta"
 			snap.ConnectedSTASSID = parts[2]
-		}
-	}
-	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "802-11-wireless.ssid,802-11-wireless.channel", "con", "show", "WIFI"); err == nil {
-		for _, line := range nonEmptyLines(out) {
-			parts := SplitNMCLITerse(line, 2)
-			if len(parts) != 2 {
-				continue
-			}
-			if parts[0] == "802-11-wireless.ssid" && parts[1] != "" {
-				snap.WiFiSSID = parts[1]
-			}
-			if parts[0] == "802-11-wireless.channel" {
-				if ch, err := strconv.Atoi(parts[1]); err == nil && ch > 0 {
-					snap.WiFiChannel = ch
-				}
-			}
-		}
-	}
-
-	// Connected clients via dnsmasq leases + ARP
-	snap.WiFiClients = c.collectWiFiClients(ctx)
-
-	// APN, roaming policy & cellular data connection state
-	snap.DataRoaming = true
-	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "gsm.apn,gsm.home-only", "con", "show", "modem"); err == nil {
-		for _, line := range nonEmptyLines(out) {
-			parts := SplitNMCLITerse(line, 2)
-			if len(parts) != 2 {
-				continue
-			}
-			switch parts[0] {
-			case "gsm.apn":
-				if v := strings.TrimSpace(parts[1]); v != "" {
-					snap.APN = v
-				}
-			case "gsm.home-only":
-				snap.DataRoaming = (strings.TrimSpace(strings.ToLower(parts[1])) != "yes")
-			}
 		}
 	}
 
@@ -278,22 +335,40 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 
 	// Home split-routing Option 121 + Split-DNS
 	if data, err := os.ReadFile(Option121ConfPath); err == nil {
-		subnets, mode := ParseOption121Config(string(data))
-		snap.HomeSubnets = subnets
-		snap.HomeRoutingMode = mode
-		dnsSrv, dnsDomains := ParseSplitDNSConfig(string(data))
-		snap.HomeDNSServer = dnsSrv
-		snap.HomeDNSSuffixes = dnsDomains
+		snap.HomeSubnets, snap.HomeRoutingMode = ParseOption121Config(string(data))
+		snap.HomeDNSServer, snap.HomeDNSSuffixes = ParseSplitDNSConfig(string(data))
 	}
 
-	// Hardening, WireGuard, SMS archive, traffic, eUICC
 	snap.FlashGuardEnabled = IsFlashGuardEnabled()
-	snap.SSHWeakPasswordWarn = CheckWeakRootPassword()
-	snap.WGInstalled, snap.WGConfigured, snap.WGActive = WireGuardState(ctx, c.Runner)
+	if time.Since(c.sshAt) > 10*time.Minute {
+		c.sshWarn = CheckWeakRootPassword() || SSHRootPasswordLogin(ctx, c.Runner)
+		c.sshAt = time.Now()
+	}
+	snap.SSHWeakPasswordWarn = c.sshWarn
+	_, err := os.Stat(WireGuardConfPath)
+	snap.WGConfigured = err == nil
+	wgInterfaces := ""
+	if slow.wgInstalled {
+		if out, err := c.Runner.Run(ctx, "wg", "show", "interfaces"); err == nil {
+			wgInterfaces = out
+			for _, iface := range strings.Fields(out) {
+				snap.WGActive = snap.WGActive || iface == "home"
+			}
+		}
+	}
 	snap.WGEgressMode = ReadWireGuardEgressMode(snap.WGActive)
-	snap.LPACInstalled = FindLPAC() != ""
-	ctrlTmp := &Controller{Runner: c.Runner}
-	snap.MSSClampingActive = ctrlTmp.IsMSSClampingActive(ctx)
+	switch {
+	case slow.tailscale != "":
+		snap.VPNStatusSummary = "Tailscale: " + slow.tailscale
+	case slow.wgInstalled:
+		if line := firstNonEmptyLine(wgInterfaces); line == "" {
+			snap.VPNStatusSummary = "WireGuard 未启用"
+		} else if snap.WGEgressMode == "global" {
+			snap.VPNStatusSummary = "WireGuard · 全局 (" + line + ")"
+		} else {
+			snap.VPNStatusSummary = "WireGuard · 仅内网 (" + line + ")"
+		}
+	}
 	if c.Config != nil {
 		cfg := c.Config.Get()
 		snap.Airplane = cfg.AirplaneMode
@@ -307,33 +382,25 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		snap.ArchiveRevision, snap.SMSArchiveCount = c.SMS.stats()
 	}
 
-	// VPN status
-	if out, err := c.Runner.Run(ctx, "tailscale", "status", "--peers=false"); err == nil {
-		if line := firstNonEmptyLine(out); line != "" {
-			snap.VPNStatusSummary = "Tailscale: " + line
-		}
-	} else if out, err := c.Runner.Run(ctx, "wg", "show", "interfaces"); err == nil {
-		if line := firstNonEmptyLine(out); line != "" {
-			if snap.WGEgressMode == "global" {
-				snap.VPNStatusSummary = "WireGuard · 全局 (" + line + ")"
-			} else {
-				snap.VPNStatusSummary = "WireGuard · 仅内网 (" + line + ")"
-			}
-		} else {
-			snap.VPNStatusSummary = "WireGuard 未启用"
-		}
-	}
-
-	// ModemManager status + SIM identity + real RF/Cell telemetry
+	// ModemManager status, SIM identity and RF/cell telemetry
 	simPath := ""
 	if out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "-K"); err == nil {
 		simPath = parseModemKV(out, &snap)
 	}
-	snap.DataEnabled = (snap.ModemState == "connected" && snap.WWANIP != "" && snap.WWANIP != "—")
+	snap.DataEnabled = snap.ModemState == "connected" && snap.WWANIP != "" && snap.WWANIP != "—"
 	if simPath != "" && simPath != "--" {
-		if simOut, err := c.Runner.Run(ctx, "mmcli", "-i", simPath, "-K"); err == nil {
-			ParseMMCLISIMKV(simOut, &snap)
+		// The SIM object path changes with the card and with ModemManager restarts.
+		if simPath != slow.simPath || slow.iccid == "" {
+			slow.simPath, slow.iccid, slow.imsi, slow.simOp = simPath, "", "", ""
+			if simOut, err := c.Runner.Run(ctx, "mmcli", "-i", simPath, "-K"); err == nil {
+				var sim StatusSnapshot
+				ParseMMCLISIMKV(simOut, &sim)
+				slow.iccid, slow.imsi, slow.simOp = sim.ICCID, sim.IMSI, sim.SIMOperatorName
+			}
 		}
+		snap.ICCID, snap.IMSI, snap.SIMOperatorName = slow.iccid, slow.imsi, slow.simOp
+	} else {
+		slow.simPath, slow.iccid, slow.imsi, slow.simOp = "", "", "", ""
 	}
 	if snap.ModemState != "failed" && snap.ModemState != "unknown" {
 		c.sigMu.Lock()
@@ -376,21 +443,7 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 				snap.RSSI = rssi
 			}
 		}
-	}
-	if out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--voice-status", "-K"); err == nil {
-		for _, line := range nonEmptyLines(out) {
-			if strings.HasPrefix(line, "modem.voice.emergency-only") {
-				snap.VoiceEmergencyOnly = strings.Contains(line, "yes")
-			}
-		}
-	}
-	if data, err := os.ReadFile("/proc/asound/cards"); err == nil {
-		s := strings.TrimSpace(string(data))
-		snap.HasSoundCard = s != "" && !strings.Contains(s, "no soundcards")
-	}
-
-	if snap.ModemState != "failed" && snap.ModemState != "unknown" {
-		// SMS is read once by the archive worker, independent of viewer count.
+		// SMS is read by the archive worker, independent of viewer count.
 		snap.ActiveCalls = c.collectCalls(ctx)
 	}
 
@@ -555,7 +608,9 @@ func ParseMMCLICallJSON(id, raw string) (LiveCallItem, bool) {
 	return item, true
 }
 
-func (c *Collector) collectSMS(ctx context.Context) []LiveSMSItem {
+// collectSMS lists every message on the modem. Messages in a final state are
+// cached per modem session, so an unchanged inbox costs one command per tick.
+func (c *Collector) collectSMS(ctx context.Context, owner string) []LiveSMSItem {
 	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-list-sms", "-J")
 	if err != nil {
 		out, err = c.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-list-sms")
@@ -563,7 +618,15 @@ func (c *Collector) collectSMS(ctx context.Context) []LiveSMSItem {
 			return []LiveSMSItem{}
 		}
 	}
-	matches := smsIDRegex.FindAllStringSubmatch(out, 40)
+	c.smsMu.Lock()
+	if owner == "" || owner != c.smsOwner {
+		c.smsCache = map[string]LiveSMSItem{}
+		c.smsOwner = owner
+	}
+	cache := c.smsCache
+	c.smsMu.Unlock()
+
+	matches := smsIDRegex.FindAllStringSubmatch(out, maxModemSMS)
 	seen := map[string]bool{}
 	items := make([]LiveSMSItem, 0, len(matches))
 	for _, m := range matches {
@@ -572,40 +635,65 @@ func (c *Collector) collectSMS(ctx context.Context) []LiveSMSItem {
 			continue
 		}
 		seen[id] = true
-		if rawJSON, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-J"); err == nil {
-			if item, ok := ParseMMCLISMSJSON(id, rawJSON); ok {
-				items = append(items, item)
-				continue
-			}
-		}
-		detail, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-K")
-		if err != nil {
+		if item, ok := cache[id]; ok && owner != "" {
+			items = append(items, item)
 			continue
 		}
-		item := LiveSMSItem{ID: id, Number: "未知", State: "received"}
-		for _, line := range nonEmptyLines(detail) {
-			idx := strings.IndexByte(line, ':')
-			if idx < 0 {
-				continue
-			}
-			k := strings.TrimSpace(line[:idx])
-			v := strings.TrimSpace(line[idx+1:])
-			switch k {
-			case "sms.content.number":
-				item.Number = v
-			case "sms.content.text":
-				item.Text = v
-			case "sms.properties.timestamp":
-				item.Timestamp = v
-			case "sms.properties.state":
-				item.State = v
-			}
+		item, ok := c.readSMS(ctx, id)
+		if !ok {
+			continue
 		}
-		if item.Text != "" {
-			items = append(items, item)
+		items = append(items, item)
+		if owner != "" && (item.State == "received" || item.State == "sent") {
+			c.smsMu.Lock()
+			if c.smsOwner == owner {
+				c.smsCache[id] = item
+			}
+			c.smsMu.Unlock()
 		}
 	}
+	c.smsMu.Lock()
+	if c.smsOwner == owner {
+		for id := range c.smsCache {
+			if !seen[id] {
+				delete(c.smsCache, id)
+			}
+		}
+	}
+	c.smsMu.Unlock()
 	return items
+}
+
+func (c *Collector) readSMS(ctx context.Context, id string) (LiveSMSItem, bool) {
+	if rawJSON, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-J"); err == nil {
+		if item, ok := ParseMMCLISMSJSON(id, rawJSON); ok {
+			return item, true
+		}
+	}
+	detail, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-K")
+	if err != nil {
+		return LiveSMSItem{}, false
+	}
+	item := LiveSMSItem{ID: id, Number: "未知", State: "received"}
+	for _, line := range nonEmptyLines(detail) {
+		idx := strings.IndexByte(line, ':')
+		if idx < 0 {
+			continue
+		}
+		k := strings.TrimSpace(line[:idx])
+		v := strings.TrimSpace(line[idx+1:])
+		switch k {
+		case "sms.content.number":
+			item.Number = v
+		case "sms.content.text":
+			item.Text = v
+		case "sms.properties.timestamp":
+			item.Timestamp = v
+		case "sms.properties.state":
+			item.State = v
+		}
+	}
+	return item, item.Text != ""
 }
 
 func (c *Collector) collectCalls(ctx context.Context) []LiveCallItem {

@@ -115,6 +115,18 @@ pre{background:var(--fill);padding:10px 12px;border-radius:10px;font-size:11px;o
 
   <div class="card">
     <div class="card-hd">
+      <h2>出发前自检</h2>
+      <span class="badge muted" id="pfBadge">未检查</span>
+    </div>
+    <div class="row" style="margin-bottom:8px">
+      <button class="sm" onclick="runPreflight()">开始自检</button>
+      <span class="sub" style="margin:0">只读检查，不改变设备</span>
+    </div>
+    <div id="pfList"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">
       <h2>网络测速</h2>
       <span class="sub" id="stMeta" style="margin:0">测试当前出口延迟与速率</span>
     </div>
@@ -365,6 +377,26 @@ async function runSpeed(region){
     const tag = d.egress_mode==='global' ? ' · 全局出口' : (d.egress_mode==='home' ? ' · 4G 直出' : '');
     out.textContent = `${d.target} · ${d.latency_ms} ms · ${d.download_mbps} Mbps${tag}`;
   }catch(e){out.textContent='测速失败: '+e.message;}
+}
+const PF_LABEL={ok:'通过',warn:'注意',fail:'需处理',unknown:'未验证'};
+async function runPreflight(){
+  const badge=document.getElementById('pfBadge'), box=document.getElementById('pfList');
+  badge.textContent='检查中…'; badge.className='badge muted';
+  try{
+    const d=await api('/api/v1/preflight');
+    const items=d.items||[];
+    const fails=items.filter(i=>i.status==='fail').length, warns=items.filter(i=>i.status==='warn').length;
+    badge.textContent = fails ? `${fails} 项需处理` : (warns ? `可出发 · ${warns} 项注意` : '可出发');
+    badge.className = 'badge ' + (fails ? 'warn' : 'ok');
+    box.textContent='';
+    for(const it of items){
+      const row=document.createElement('div'); row.className='sub'; row.style.margin='4px 0';
+      row.textContent=`${PF_LABEL[it.status]||it.status} · ${it.title}：${it.detail}`;
+      if(it.status==='fail') row.style.color='var(--orange)';
+      box.append(row);
+    }
+    return d;
+  }catch(e){badge.textContent='自检失败'; badge.className='badge warn'; box.textContent=e.message;}
 }
 async function switchSim(slot){try{toast('正在切换卡槽…');await api('/api/v1/sim/switch',{slot});toast('已切换');setTimeout(refresh,1800);}catch(e){toast(e.message);}}
 async function scanWifi(){

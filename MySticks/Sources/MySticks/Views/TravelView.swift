@@ -91,6 +91,7 @@ struct TravelView: View {
                     Text(stick.standalone == "inbox" ? "收信" : (stick.standalone == "sta" ? "上级 Wi-Fi" : "自动热点"))
                 }
             }.font(.subheadline.monospacedDigit())
+            preflightList
             if stick.paths.virtualRoute {
                 Label("检测到 Mac 虚拟隧道，公网目标可能绕过默认路由。已暂停自动接管。", systemImage:"point.3.connected.trianglepath.dotted")
                     .font(.caption).foregroundStyle(.orange)
@@ -107,6 +108,30 @@ struct TravelView: View {
             ForEach([stick.trafficWarning,stick.archiveError].filter{!$0.isEmpty},id:\.self) { Text($0).foregroundStyle(.orange) }
         }
     }
+    @ViewBuilder private var preflightList: some View {
+        Divider()
+        HStack {
+            Text("设备自检").font(.subheadline.weight(.semibold))
+            if let report = store.preflight[stick.id] {
+                Text(report.verdict).font(.caption.weight(.semibold))
+                    .foregroundStyle(report.ready ? Color.green : Color.orange)
+                Text(Date(timeIntervalSince1970: Double(report.checkedAt)), style: .relative).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(store.preflightRunning == stick.id ? "检查中…" : "运行自检") { store.runPreflight(for: stick.id) }
+                .disabled(!stick.isConnected || store.preflightRunning != nil || store.demoModeEnabled)
+        }
+        if let report = store.preflight[stick.id] {
+            ForEach(report.items) { item in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: PreflightReport.symbol(item.status))
+                        .foregroundStyle(item.status == "ok" ? Color.green : (item.status == "unknown" ? Color.secondary : Color.orange))
+                    Text(item.title).frame(width: 72, alignment: .leading)
+                    Text(item.detail).foregroundStyle(.secondary).textSelection(.enabled)
+                }.font(.caption)
+            }
+        }
+    }
     private var plans: some View {
         panel("出行预设","suitcase") {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:3),spacing:8) {
@@ -117,10 +142,11 @@ struct TravelView: View {
                 }
             }
             Text(preset.detail).foregroundStyle(.secondary)
-            if stick.id == "1679" && !stick.standby {
-                Button("初始化备用棒 · 10.167.9.1/24") {
+            if !stick.standby && stick.isLiveHardware && store.sticks.filter({ $0.isLiveHardware }).count > 1 {
+                let gateway = FailoverPair.standbyGateway(slot: DeviceRegistry().slot(for: stick.id))
+                Button("设为备用棒 · \(gateway)") {
                     let wg = stick.wgConfigured ? "home" : ""
-                    store.startPlan(NetworkPlan(route:"reserve", work:"hybrid", wg:wg, standalone:"auto", gateway:"10.167.9.1/24"), id:stick.id)
+                    store.startPlan(NetworkPlan(route:"reserve", work:"hybrid", wg:wg, standalone:"auto", gateway:gateway), id:stick.id)
                 }
                 Text("保留本棒身份和密钥，开启 USB 与热点，不下发默认或家庭路由。配置过单 Peer 隧道时一并启用。90 秒内确认。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -150,7 +176,7 @@ struct TravelView: View {
         panel("故障接管","arrow.triangle.swap") {
             Toggle("Mac 断开 Wi-Fi 后自动使用 4G",isOn:$store.autoSwitch4GOnWiFiLoss)
             Stepper("本次自动接管预算  \(store.autoBudgetMB) MB",value:$store.autoBudgetMB,in:100...10000,step:100)
-            Toggle("1917 离线时尝试切换至 1679",isOn:$store.enableStandby)
+            Toggle("主棒离线或蜂窝失效时切换至备用棒",isOn:$store.enableStandby)
             Text("备用棒需先应用“备用宽带”预设，并通过蜂窝和家庭探测。漫游时不自动接管。预算由 Mac 运行期间检查，可能延迟，不能作为运营商硬限额。")
                 .font(.caption).foregroundStyle(.secondary)
             if !store.assistantNote.isEmpty { Text(store.assistantNote).foregroundStyle(.blue) }

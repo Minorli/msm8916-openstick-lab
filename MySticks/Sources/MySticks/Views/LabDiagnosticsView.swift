@@ -12,6 +12,7 @@ struct LabDiagnosticsView: View {
     @State private var webhookKindDraft: String = "bark"
     @State private var autoCleanDraft: Bool = false
     @State private var lpaCodeDraft: String = ""
+    @State private var lpaConfirmDraft: String = ""
     @State private var revealSensitiveIdentity: Bool = false
     @State private var selectedBands: Set<String> = []
     @State private var lock4GOnly: Bool = false
@@ -346,7 +347,8 @@ struct LabDiagnosticsView: View {
                     .font(.headline)
                 Spacer()
                 if stick.sshWeakPasswordWarn {
-                    Label("SSH 默认口令提醒", systemImage: "exclamationmark.triangle.fill")
+                    Label("SSH 允许 root 密码登录", systemImage: "exclamationmark.triangle.fill")
+                        .help("热点用户可尝试用 root 密码登录并绕开网页 PIN。建议改用密钥登录，或在 sshd 中关闭 root 密码登录。")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.orange)
                 } else {
@@ -502,12 +504,16 @@ struct LabDiagnosticsView: View {
                 HStack(spacing: 8) {
                     TextField("LPA:1$SM-DP+$MatchingID", text: $lpaCodeDraft)
                         .textFieldStyle(.roundedBorder)
+                    SecureField(EUICCActivation.needsConfirmation(lpaCodeDraft) ? "确认码（必填）" : "确认码（如有）", text: $lpaConfirmDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 130)
                     Button("下载配置") {
-                        store.downloadEUICCProfile(activationCode: lpaCodeDraft, for: stick.id)
+                        store.downloadEUICCProfile(activationCode: lpaCodeDraft, confirmationCode: lpaConfirmDraft, for: stick.id)
+                        lpaConfirmDraft = ""
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(!lpaCodeDraft.hasPrefix("LPA:1$"))
+                    .disabled(!lpaCodeDraft.hasPrefix("LPA:1$") || (EUICCActivation.needsConfirmation(lpaCodeDraft) && lpaConfirmDraft.isEmpty))
                 }
             }
         }
