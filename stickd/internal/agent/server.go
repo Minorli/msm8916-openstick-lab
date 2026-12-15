@@ -112,6 +112,16 @@ func (s *Server) handleSystemLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"output": out})
 }
 
+// Shutdown flushes buffered state before the process exits.
+func (s *Server) Shutdown() {
+	if s.Traffic != nil {
+		s.Traffic.Flush()
+	}
+	if s.Controller != nil {
+		s.Controller.timeline.flush()
+	}
+}
+
 func (s *Server) handleWebUI(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -202,6 +212,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "采集中")
 		return
 	}
+	s.feed.viewed()
 	snap := s.feed.get()
 	snap.SystemTimeUnix = time.Now().Unix()
 	snap.Events = s.Controller.timeline.list()
@@ -286,9 +297,7 @@ func (s *Server) handleReboot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "POST required")
 		return
 	}
-	if s.Traffic != nil {
-		s.Traffic.Flush()
-	}
+	s.Shutdown()
 	if err := s.Controller.RebootStick(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

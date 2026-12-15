@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -22,6 +23,8 @@ type Timeline struct {
 	mu      sync.Mutex
 	path    string
 	entries []Event
+	saved   time.Time
+	pending bool
 }
 
 func (t *Timeline) add(message string) {
@@ -35,8 +38,26 @@ func (t *Timeline) add(message string) {
 	if len(t.entries) > 60 {
 		t.entries = t.entries[len(t.entries)-60:]
 	}
-	if t.path != "" {
-		_ = persistJSON(t.path, t.entries)
+	t.pending = true
+	// State flapping must not rewrite eMMC every few seconds. flush runs on exit.
+	if t.path != "" && time.Since(t.saved) >= 30*time.Second {
+		t.flushLocked()
+	}
+}
+
+func (t *Timeline) flush() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.flushLocked()
+}
+
+func (t *Timeline) flushLocked() {
+	if t.path == "" || !t.pending {
+		return
+	}
+	if persistJSON(t.path, t.entries) == nil {
+		t.pending = false
+		t.saved = time.Now()
 	}
 }
 func (t *Timeline) list() []Event {
@@ -54,6 +75,7 @@ type snapshotFeed struct {
 	bearerReady    chan struct{}
 	cellular, home *bool
 	archiveErr     string
+	viewedAt       atomic.Int64
 }
 
 func (s *Server) Start(ctx context.Context) error {
@@ -125,16 +147,7 @@ func (s *Server) Start(ctx context.Context) error {
 			if old.WGEgressMode != v.WGEgressMode {
 				c.timeline.add("回家出口 · " + v.WGEgressMode)
 			}
-			delay := 2500 * time.Millisecond
-			if v.PowerSource == "power_bank" {
-				delay = 8 * time.Second
-			}
-			if cfg := c.policy(); cfg.Standalone == "inbox" {
-				delay = 12 * time.Second
-			}
-			if len(v.ActiveCalls) > 0 {
-				delay = time.Second
-			}
+			delay := sampleDelay(v, c.policy().Standalone, time.Since(f.lastViewed()))
 			select {
 			case <-ctx.Done():
 				return
@@ -177,7 +190,31 @@ func (s *Server) Start(ctx context.Context) error {
 	return nil
 }
 
+// sampleDelay spends modem queries only when someone is looking. Watchdogs
+// accept snapshots up to 40 s old, so the idle interval stays well below that.
+func sampleDelay(v StatusSnapshot, standalone string, sinceViewed time.Duration) time.Duration {
+	switch {
+	case len(v.ActiveCalls) > 0:
+		return time.Second
+	case standalone == "inbox":
+		return 20 * time.Second
+	case sinceViewed > time.Minute:
+		return 15 * time.Second
+	case v.PowerSource == "power_bank":
+		return 5 * time.Second
+	}
+	return 2500 * time.Millisecond
+}
+
+func (f *snapshotFeed) viewed() { f.viewedAt.Store(time.Now().UnixNano()) }
+func (f *snapshotFeed) lastViewed() time.Time {
+	return time.Unix(0, f.viewedAt.Load())
+}
+
 func (s *Server) kick() {
+	if s.Collector != nil {
+		s.Collector.invalidate()
+	}
 	if s.feed != nil {
 		select {
 		case s.feed.refresh <- struct{}{}:

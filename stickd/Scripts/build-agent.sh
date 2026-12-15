@@ -38,44 +38,26 @@ chmod +x "$OUT_DIR/install-update.sh"
 # so changing unit flags or helper scripts without touching Go code still forces an atomic upgrade.
 BUNDLE_SHA=$(cat "$OUT_DIR/stickd-linux-arm64" "$OUT_DIR/install-update.sh" | shasum -a 256 | awk '{print $1}')
 
-cat > "$OUT_DIR/manifest.json" <<EOF
-{
-  "agent_version": "$VERSION",
-  "protocol_version": 1,
-  "arch": "linux/arm64",
-  "sha256": "$SHA",
-  "bundle_sha256": "$BUNDLE_SHA",
-  "capabilities": [
-    "telemetry.v1",
-    "snapshot.v2",
-    "network.trial",
-    "sms.delivery",
-    "policy.v1",
-    "wifi.ap",
-    "wifi.sta",
-    "usb.gadget.configfs",
-    "routes.option121",
-    "sim.mux.gpio",
-    "modem.mmcli",
-    "sms.mmcli",
-    "voice.mmcli",
-    "socks5.builtin",
-    "diagnostics.readonly",
-    "powerbank.watchdog",
-    "web.ui",
-    "time.sync",
-    "flash.guard",
-    "auth.pin",
-    "mss.clamping",
-    "vpn.wireguard",
-    "sms.archive",
-    "sms.webhook",
-    "bearer.watchdog",
-    "euicc.lpac"
-  ],
-  "built_at": "$BUILT_AT"
+# Capabilities come from the agent itself so the manifest cannot drift from the code.
+HOST_VERSION=$("$GO_BIN" run ./cmd/stickd --version)
+printf '%s' "$HOST_VERSION" | python3 -I -c '
+import json, sys
+info = json.load(sys.stdin)
+version, sha, bundle, built = sys.argv[1:5]
+if info["agent_version"] != version:
+    raise SystemExit("agent version mismatch: %s != %s" % (info["agent_version"], version))
+manifest = {
+    "agent_version": version,
+    "protocol_version": info["protocol_version"],
+    "arch": "linux/arm64",
+    "sha256": sha,
+    "bundle_sha256": bundle,
+    "capabilities": info["capabilities"],
+    "built_at": built,
 }
-EOF
+json.dump(manifest, sys.stdout, indent=2)
+print()
+' "$VERSION" "$SHA" "$BUNDLE_SHA" "$BUILT_AT" > "$OUT_DIR/manifest.json"
 
 echo "Built arm64 agent:"
 ls -lh "$OUT_DIR/stickd-linux-arm64"

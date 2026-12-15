@@ -111,7 +111,7 @@ func main() {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sigCh
-		traffic.Flush()
+		srv.Shutdown()
 		cancel()
 		_ = httpServer.Close()
 	}()
