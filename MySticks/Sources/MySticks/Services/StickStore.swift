@@ -553,8 +553,8 @@ final class StickStore {
     func applyHotspotConfig(for id: String, ssid: String, password: String, channel: Int) {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
         let trimmedSSID = ssid.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedSSID.isEmpty else {
-            showToast("SSID 不能为空")
+        if let problem = HotspotRules.problem(ssid: trimmedSSID, password: password) {
+            showToast(problem)
             return
         }
         if stick.isLiveHardware, stick.adbSerial != nil, !demoModeEnabled {
@@ -1182,10 +1182,10 @@ final class StickStore {
         }
     }
 
-    func downloadEUICCProfile(activationCode: String, for id: String) {
+    func downloadEUICCProfile(activationCode: String, confirmationCode: String = "", for id: String) {
         runHardwareAction(stickID: id, label: "通过 QMI lpac 下载 eSIM Profile") {
             await self.ensureHTTPChannel(for: id)
-            _ = try await self.httpClient.downloadEUICC(activationCode: activationCode, for: id)
+            _ = try await self.httpClient.downloadEUICC(activationCode: activationCode, confirmationCode: confirmationCode, for: id)
         }
     }
 

@@ -31,19 +31,8 @@ struct PathReport: Hashable, Sendable {
 
 actor PathInspector {
     private func read(_ file: String, _ args: [String]) -> String {
-        let proc = Process()
-        let pipe = Pipe()
-        proc.executableURL = URL(fileURLWithPath: file)
-        proc.arguments = args
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
-        do { try proc.run() } catch { return "" }
-        let deadline = Date().addingTimeInterval(3)
-        while proc.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        if proc.isRunning { proc.terminate(); return "" }
-        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        guard let result = try? ProcessRunner.run(file, args, timeout: 3) else { return "" }
+        return String(decoding: result.stdout, as: UTF8.self)
     }
 
     func route(_ ip: String) -> String {
@@ -140,5 +129,28 @@ enum TravelPreset: String, CaseIterable, Identifiable {
         case .inbox: return NetworkPlan(work:"usb_direct",standalone:"inbox")
         case .reserve: return NetworkPlan(route:"reserve",standalone:"auto")
         }
+    }
+}
+
+/// Mirrors stickd's hotspot validation so a short password is refused before it is sent.
+enum HotspotRules {
+    static func problem(ssid: String, password: String) -> String? {
+        if ssid.isEmpty || ssid.utf8.count > 32 { return "SSID 需为 1~32 字节" }
+        if password.isEmpty { return nil }
+        let hexDigits = CharacterSet(charactersIn: "0123456789abcdefABCDEF")
+        if password.count == 64, password.unicodeScalars.allSatisfy({ hexDigits.contains($0) }) { return nil }
+        guard (8...63).contains(password.count) else { return "热点密码需为 8~63 位" }
+        guard password.unicodeScalars.allSatisfy({ (0x20...0x7e).contains($0.value) }) else {
+            return "热点密码仅支持英文字母、数字和常见符号"
+        }
+        return nil
+    }
+}
+
+/// SGP.22 activation code: LPA:1$<SM-DP+>$<MatchingID>[$<OID>[$<ConfirmationCodeRequired>]].
+enum EUICCActivation {
+    static func needsConfirmation(_ code: String) -> Bool {
+        let parts = code.trimmingCharacters(in: .whitespaces).split(separator: "$", omittingEmptySubsequences: false)
+        return parts.count == 5 && parts[4] == "1"
     }
 }

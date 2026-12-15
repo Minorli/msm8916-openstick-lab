@@ -4,7 +4,7 @@ import "time"
 
 // AgentVersion and ProtocolVersion are injected or bumped on release.
 var (
-	AgentVersion    = "1.0.1"
+	AgentVersion    = "1.0.2"
 	ProtocolVersion = 1
 	BinarySHA256    = "dev"
 )

@@ -2,15 +2,20 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/minorli/msm8916-openstick-lab/stickd/internal/socks5"
 )
@@ -58,15 +63,40 @@ func (c *Controller) SetHotspotEnabled(ctx context.Context, enabled bool) error 
 	return nil
 }
 
+// ValidateHotspot rejects settings NetworkManager would refuse or silently drop.
+// An empty password keeps the current one.
+func ValidateHotspot(ssid, password string) error {
+	if strings.TrimSpace(ssid) == "" || len(ssid) > 32 {
+		return fmt.Errorf("SSID 需为 1~32 字节")
+	}
+	if password == "" {
+		return nil
+	}
+	if len(password) == 64 {
+		if _, err := hex.DecodeString(password); err == nil {
+			return nil
+		}
+	}
+	if len(password) < 8 || len(password) > 63 {
+		return fmt.Errorf("热点密码需为 8~63 位")
+	}
+	for _, r := range password {
+		if r < 0x20 || r > 0x7e {
+			return fmt.Errorf("热点密码仅支持英文字母、数字和常见符号")
+		}
+	}
+	return nil
+}
+
 func (c *Controller) UpdateHotspot(ctx context.Context, ssid, password string, channel int) error {
-	if strings.TrimSpace(ssid) == "" {
-		return fmt.Errorf("SSID 不能为空")
+	if err := ValidateHotspot(ssid, password); err != nil {
+		return err
 	}
 	args := []string{"-c", "no", "con", "modify", "WIFI", "802-11-wireless.ssid", ssid}
 	if channel >= 1 && channel <= 13 {
 		args = append(args, "802-11-wireless.channel", strconv.Itoa(channel))
 	}
-	if len(password) >= 8 {
+	if password != "" {
 		args = append(args, "wifi-sec.psk", password)
 	}
 	if out, err := c.Runner.Run(ctx, "nmcli", args...); err != nil {
@@ -221,16 +251,27 @@ func (c *Controller) SwitchSIMSlot(ctx context.Context, slot int) error {
 	if _, err := os.Stat("/sys/class/leds/sim:sel/brightness"); err != nil {
 		return fmt.Errorf("当前板型未暴露 sim:sel GPIO")
 	}
+	// The card may already be off; a failed power-off is not fatal.
 	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-sim-power-off=1")
-	_ = os.WriteFile("/sys/class/leds/sim:en/brightness", []byte("0\n"), 0o644)
-	_ = os.WriteFile("/sys/class/leds/sim:sel/brightness", []byte(sel+"\n"), 0o644)
-	_ = os.WriteFile("/sys/class/leds/sim:en2/brightness", []byte("0\n"), 0o644)
-	_ = os.WriteFile("/sys/class/leds/sim:sel2/brightness", []byte(sel2+"\n"), 0o644)
+	var errs []error
+	for _, gpio := range []struct{ name, value string }{{"sim:en", "0"}, {"sim:sel", sel}, {"sim:en2", "0"}, {"sim:sel2", sel2}} {
+		path := "/sys/class/leds/" + gpio.name + "/brightness"
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		if err := os.WriteFile(path, []byte(gpio.value+"\n"), 0o644); err != nil {
+			errs = append(errs, fmt.Errorf("写入 %s 失败", gpio.name))
+		}
+	}
 	time.Sleep(300 * time.Millisecond)
-	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-sim-power-on=1")
+	if out, err := c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-sim-power-on=1"); err != nil {
+		errs = append(errs, fmt.Errorf("SIM 上电失败: %s", strings.TrimSpace(out)))
+	}
 	time.Sleep(1200 * time.Millisecond)
-	_, _ = c.Runner.Run(ctx, "systemctl", "restart", "ModemManager")
-	return nil
+	if out, err := c.Runner.Run(ctx, "systemctl", "restart", "ModemManager"); err != nil {
+		errs = append(errs, fmt.Errorf("重启 ModemManager 失败: %s", strings.TrimSpace(out)))
+	}
+	return errors.Join(errs...)
 }
 
 func (c *Controller) SwitchUSBProtocol(ctx context.Context, mode string) error {
@@ -251,23 +292,14 @@ func (c *Controller) SwitchUSBProtocol(ctx context.Context, mode string) error {
 	// Ensure safe split-mode Option 121 exists before NCM/ECM comes up so Mac Wi-Fi is never stolen.
 	if mode == "CDC NCM" || mode == "CDC ECM" {
 		if _, err := os.Stat(Option121ConfPath); os.IsNotExist(err) {
-			_ = os.MkdirAll(filepath.Dir(Option121ConfPath), 0o755)
-			_ = os.WriteFile(Option121ConfPath, []byte(BuildOption121Config(nil, "split")), 0o644)
+			if err := writeAtomic(Option121ConfPath, []byte(BuildOption121Config(nil, "split")), 0o644); err != nil {
+				return err
+			}
 		}
 	}
 
-	// Derive unique per-stick USB MACs so two sticks never collide in macOS IONetworkStack.
 	hostName, _ := os.Hostname()
-	label := ExtractLabel(hostName)
-	devMAC, hostMAC := "02:19:17:00:19:17", "02:19:17:00:19:18"
-	if label == "1679" {
-		devMAC, hostMAC = "02:19:17:00:16:79", "02:19:17:00:16:7a"
-	} else if label != "1917" && len(label) >= 2 {
-		b1 := byte(label[0])
-		b2 := byte(label[len(label)-1])
-		devMAC = fmt.Sprintf("02:19:17:00:%02x:%02x", b1, b2&0xfe)
-		hostMAC = fmt.Sprintf("02:19:17:00:%02x:%02x", b1, (b2&0xfe)|0x01)
-	}
+	devMAC, hostMAC := USBMACs(ExtractLabel(hostName), boardID())
 	osDescUse := "0"
 	if mode == "RNDIS" {
 		osDescUse = "1"
@@ -288,7 +320,7 @@ ln -s "$G/functions/%s" "$G/configs/c1.1/%s"`, funcDir, devMAC, funcDir, hostMAC
 
 	script := fmt.Sprintf(`#!/bin/sh
 set -u
-exec >/tmp/mysticks_usb_switch.log 2>&1
+exec >/run/mysticks/usb-switch.log 2>&1
 G=/sys/kernel/config/usb_gadget/g1
 UDC=$(ls /sys/class/udc | head -n 1)
 sleep 0.5
@@ -329,12 +361,34 @@ fi
 %s
 `, osDescUse, devClass, devSubClass, devProto, pid, createNet, upUSB)
 
-	if err := os.WriteFile("/tmp/mysticks_usb_switch.sh", []byte(script), 0o755); err != nil {
+	// A root-owned directory, not shared /tmp: systemd runs this file as root.
+	if err := writeAtomic(usbSwitchScript, []byte(script), 0o700); err != nil {
 		return err
 	}
 	_, _ = c.Runner.Run(ctx, "systemctl", "reset-failed", "mysticks-usb-switch")
-	_, err := c.Runner.Run(ctx, "systemd-run", "-p", "KillMode=none", "--unit=mysticks-usb-switch", "--collect", "/tmp/mysticks_usb_switch.sh")
+	_, err := c.Runner.Run(ctx, "systemd-run", "-p", "KillMode=none", "--unit=mysticks-usb-switch", "--collect", usbSwitchScript)
 	return err
+}
+
+const usbSwitchScript = "/run/mysticks/usb-switch.sh"
+
+// USBMACs gives each stick its own locally administered MAC pair so macOS never
+// sees two gadgets with the same address. 1917 and 1679 keep their published
+// addresses; other boards derive theirs from the eMMC board digest.
+func USBMACs(label, board string) (dev, host string) {
+	switch label {
+	case "1917":
+		return "02:19:17:00:19:17", "02:19:17:00:19:18"
+	case "1679":
+		return "02:19:17:00:16:79", "02:19:17:00:16:7a"
+	}
+	b, err := hex.DecodeString(board)
+	if err != nil || len(b) < 3 {
+		sum := sha256.Sum256([]byte("usb-mac|" + label))
+		b = sum[:]
+	}
+	return fmt.Sprintf("02:19:18:%02x:%02x:%02x", b[0], b[1], b[2]&0xfe),
+		fmt.Sprintf("02:19:18:%02x:%02x:%02x", b[0], b[1], b[2]|0x01)
 }
 
 func (c *Controller) SetAPN(ctx context.Context, apn string) error {
@@ -597,19 +651,59 @@ func (c *Controller) RebootStick(ctx context.Context) error {
 	return err
 }
 
-func (c *Controller) SendSMS(ctx context.Context, number, text string) (string, error) {
-	cleanNum := strings.TrimSpace(strings.ReplaceAll(number, "'", ""))
-	cleanText := strings.TrimSpace(strings.ReplaceAll(text, "'", "’"))
-	if cleanNum == "" || cleanText == "" {
-		return "", fmt.Errorf("号码和短信内容不能为空")
+var phoneNumberRule = regexp.MustCompile(`^\+?[0-9]{3,20}$`)
+
+// NormalizePhoneNumber drops common separators and accepts only digits with an
+// optional leading plus sign.
+func NormalizePhoneNumber(number string) (string, error) {
+	clean := strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '-', '(', ')', '.':
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(number))
+	if !phoneNumberRule.MatchString(clean) {
+		return "", fmt.Errorf("号码格式无效，仅支持数字和开头的 +")
 	}
-	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", fmt.Sprintf("--messaging-create-sms=text='%s',number='%s'", cleanText, cleanNum))
+	return clean, nil
+}
+
+// smsProperties quotes the text for ModemManager's key-value parser, which
+// accepts either quote character but has no escapes. The text is never altered.
+func smsProperties(number, text string) (string, error) {
+	quote := "'"
+	if strings.Contains(text, "'") {
+		if strings.Contains(text, `"`) {
+			return "", fmt.Errorf("短信不能同时包含单引号和双引号，请删去其中一种")
+		}
+		quote = `"`
+	}
+	return "text=" + quote + text + quote + ",number='" + number + "'", nil
+}
+
+// SendSMS returns a definite error when nothing could have been sent, so the
+// caller may safely retry. Errors after the send command are left uncertain.
+func (c *Controller) SendSMS(ctx context.Context, number, text string) (string, error) {
+	cleanNum, err := NormalizePhoneNumber(number)
 	if err != nil {
-		return "", fmt.Errorf("创建短信失败: %s", strings.TrimSpace(out))
+		return "", definite(err)
+	}
+	cleanText := strings.TrimSpace(text)
+	if cleanText == "" || utf8.RuneCountInString(cleanText) > 1000 {
+		return "", definite(fmt.Errorf("短信内容需为 1~1000 字"))
+	}
+	props, err := smsProperties(cleanNum, cleanText)
+	if err != nil {
+		return "", definite(err)
+	}
+	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-create-sms="+props)
+	if err != nil {
+		return "", definite(fmt.Errorf("创建短信失败: %s", strings.TrimSpace(out)))
 	}
 	m := smsIDRegex.FindStringSubmatch(out)
 	if len(m) < 2 {
-		return "", fmt.Errorf("无法解析短信 ID: %s", strings.TrimSpace(out))
+		return "", definite(fmt.Errorf("无法解析短信 ID: %s", strings.TrimSpace(out)))
 	}
 	if out2, err := c.Runner.Run(ctx, "mmcli", "-s", m[1], "--send"); err != nil {
 		return "", fmt.Errorf("发送短信失败: %s", strings.TrimSpace(out2))
@@ -635,15 +729,15 @@ func (c *Controller) DialCall(ctx context.Context, number string) (string, error
 	}
 	safeNum := b.String()
 	if safeNum == "" {
-		return "", fmt.Errorf("无效号码")
+		return "", definite(fmt.Errorf("无效号码"))
 	}
 	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--voice-create-call=number="+safeNum)
 	if err != nil {
-		return "", fmt.Errorf("创建呼叫失败: %s", strings.TrimSpace(out))
+		return "", definite(fmt.Errorf("创建呼叫失败: %s", strings.TrimSpace(out)))
 	}
 	m := callIDRegex.FindStringSubmatch(out)
 	if len(m) < 2 {
-		return "", fmt.Errorf("无法解析呼叫 ID: %s", strings.TrimSpace(out))
+		return "", definite(fmt.Errorf("无法解析呼叫 ID: %s", strings.TrimSpace(out)))
 	}
 	if out2, err := c.Runner.Run(ctx, "mmcli", "-o", m[1], "--start"); err != nil {
 		return "", fmt.Errorf("发起呼叫失败: %s", strings.TrimSpace(out2))

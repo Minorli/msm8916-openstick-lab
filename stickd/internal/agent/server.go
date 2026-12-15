@@ -144,14 +144,17 @@ func (s *Server) handleAuthVerify(w http.ResponseWriter, r *http.Request) {
 	if s.Config != nil {
 		expected = s.Config.Get().WebPIN
 	}
-	if !s.attempts.check(clientIP(r.RemoteAddr).String(), strings.TrimSpace(req.PIN) != expected) {
-		writeError(w, 429, "请稍后重试")
+	ip := clientIP(r.RemoteAddr).String()
+	if wait := s.attempts.blocked(ip); wait > 0 {
+		retryAfter(w, wait)
 		return
 	}
-	if expected != "" && strings.TrimSpace(req.PIN) == expected {
+	if secretEqual(strings.TrimSpace(req.PIN), expected) {
+		s.attempts.succeed(ip)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
+	s.attempts.fail(ip)
 	writeError(w, http.StatusUnauthorized, "PIN 码错误")
 }
 
@@ -161,7 +164,8 @@ func (s *Server) handleAuthPIN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeJSON(w, http.StatusOK, map[string]any{"pin": s.Config.Get().WebPIN})
+		cfg := s.Config.Get()
+		writeJSON(w, http.StatusOK, map[string]any{"pin": cfg.WebPIN, "token": cfg.DeviceToken})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -203,11 +207,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	snap.Events = s.Controller.timeline.list()
 	snap.TrialUntil = s.Controller.trial.until()
 	snap.ArchiveRevision, snap.SMSArchiveCount = s.SMS.stats()
-	if !isLoopback(r) {
+	if !trusted(r) {
 		snap.ICCID = ""
 		snap.IMSI = ""
 		snap.IMEI = ""
 		snap.OwnNumber = ""
+		// The key is an unsalted ICCID digest. Browsers do not need it.
+		snap.SIMKey = ""
 	}
 	writeJSON(w, http.StatusOK, snap)
 }
@@ -429,6 +435,10 @@ func (s *Server) handleHotspot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.SSID != "" {
+		if err := ValidateHotspot(req.SSID, req.Password); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if err := s.Controller.UpdateHotspot(r.Context(), req.SSID, req.Password, req.Channel); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -854,6 +864,10 @@ func (s *Server) handleSMSWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := ValidateWebhook(req.WebhookURL, req.WebhookKind); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	err := s.Config.Update(func(c *AgentConfig) {
 		c.WebhookURL = strings.TrimSpace(req.WebhookURL)
 		c.WebhookFilter = strings.TrimSpace(req.WebhookFilter)
@@ -875,13 +889,18 @@ func (s *Server) handleEUICCInfo(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleEUICCDownload(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ActivationCode string `json:"activation_code"`
+		ActivationCode   string `json:"activation_code"`
+		ConfirmationCode string `json:"confirmation_code"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	out, err := s.Controller.DownloadEUICCProfile(r.Context(), req.ActivationCode)
+	if _, err := EUICCDownloadArgs(req.ActivationCode, req.ConfirmationCode); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	out, err := s.Controller.DownloadEUICCProfile(r.Context(), req.ActivationCode, req.ConfirmationCode)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error()+": "+out)
 		return

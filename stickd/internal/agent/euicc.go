@@ -6,7 +6,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
+)
+
+var (
+	smdpRule  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}(:[0-9]{1,5})?$`)
+	iccidRule = regexp.MustCompile(`^[0-9A-Fa-f]{18,22}$`)
 )
 
 // EUICCInfo reports lpac availability and consumer eSIM (SGP.22) chip/profile status over QMI UIM 1.36.
@@ -69,18 +75,36 @@ func (c *Controller) GetEUICCInfo(ctx context.Context) EUICCInfo {
 	return info
 }
 
-func (c *Controller) DownloadEUICCProfile(ctx context.Context, activationCode string) (string, error) {
+// EUICCDownloadArgs builds lpac arguments from an SGP.22 activation code:
+// LPA:1$<SM-DP+>$<MatchingID>[$<OID>[$<ConfirmationCodeRequired>]].
+// The fifth field is only a flag. The code itself comes from the operator.
+func EUICCDownloadArgs(activationCode, confirmationCode string) ([]string, error) {
 	code := strings.TrimSpace(activationCode)
 	if !strings.HasPrefix(code, "LPA:1$") {
-		return "", fmt.Errorf("激活码格式必须以 LPA:1$ 开头")
+		return nil, fmt.Errorf("激活码格式必须以 LPA:1$ 开头")
 	}
 	parts := strings.Split(code, "$")
-	if len(parts) < 3 || parts[1] == "" || parts[2] == "" {
-		return "", fmt.Errorf("无效的 LPA 激活码格式")
+	if len(parts) < 3 || len(parts) > 5 || !smdpRule.MatchString(parts[1]) || parts[2] == "" || strings.HasPrefix(parts[2], "-") {
+		return nil, fmt.Errorf("无效的 LPA 激活码格式")
 	}
 	args := []string{"profile", "download", "-s", parts[1], "-m", parts[2]}
-	if len(parts) >= 5 && parts[4] != "" {
-		args = append(args, "-c", parts[4])
+	confirm := strings.TrimSpace(confirmationCode)
+	if len(parts) == 5 && parts[4] == "1" && confirm == "" {
+		return nil, fmt.Errorf("该配置需要运营商提供的确认码")
+	}
+	if confirm != "" {
+		if len(confirm) > 64 || strings.HasPrefix(confirm, "-") || strings.ContainsAny(confirm, "\x00\r\n") {
+			return nil, fmt.Errorf("确认码格式无效")
+		}
+		args = append(args, "-c", confirm)
+	}
+	return args, nil
+}
+
+func (c *Controller) DownloadEUICCProfile(ctx context.Context, activationCode, confirmationCode string) (string, error) {
+	args, err := EUICCDownloadArgs(activationCode, confirmationCode)
+	if err != nil {
+		return "", err
 	}
 	return c.runLPAC(ctx, args...)
 }
@@ -88,7 +112,11 @@ func (c *Controller) DownloadEUICCProfile(ctx context.Context, activationCode st
 func (c *Controller) ManageEUICCProfile(ctx context.Context, action, iccid string) (string, error) {
 	switch action {
 	case "enable", "disable", "delete":
-		return c.runLPAC(ctx, "profile", action, strings.TrimSpace(iccid))
+		id := strings.TrimSpace(iccid)
+		if !iccidRule.MatchString(id) {
+			return "", fmt.Errorf("ICCID 格式无效")
+		}
+		return c.runLPAC(ctx, "profile", action, id)
 	default:
 		return "", fmt.Errorf("不支持的操作: %s", action)
 	}

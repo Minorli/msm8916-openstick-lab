@@ -373,6 +373,8 @@ actor StickHTTPClient {
     private let session: URLSession
     private var devices: [String: String] = [:]
     private var baseURLs: [String: String] = [:]
+    /// Device tokens read over ADB loopback. stickd 1.0.2+ requires one on the USB network.
+    private var tokens: [String: String] = [:]
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
@@ -385,6 +387,7 @@ actor StickHTTPClient {
     func forget(_ id: String) {
         devices[id] = nil
         baseURLs[id] = nil
+        tokens[id] = nil
     }
 
     func setBaseURL(_ baseURL: String, for stickID: String) {
@@ -405,7 +408,7 @@ actor StickHTTPClient {
         var lastError: Error = URLError(.cannotConnectToHost)
         for base in candidates {
             do {
-                let data = try await get(base + "/api/v1/status", timeout: 2.5)
+                let data = try await get(base + "/api/v1/status", timeout: 2.5, for: stickID)
                 let decoded = try JSONDecoder().decode(StickHTTPStatus.self, from: data)
                 // Guard against cross-talk when multiple sticks are attached simultaneously.
                 let paired = DeviceRegistry().records.first { $0.id == stickID }
@@ -415,6 +418,9 @@ actor StickHTTPClient {
                 }
                 devices[stickID] = decoded.deviceID
                 baseURLs[stickID] = base
+                if tokens[stickID] == nil, base.contains("127.0.0.1") {
+                    _ = try? await fetchWebPIN(for: stickID)
+                }
                 return (decoded, base)
             } catch {
                 lastError = error
@@ -432,9 +438,11 @@ actor StickHTTPClient {
     }
 
     func fetchWebPIN(for stickID: String) async throws -> String {
-        let data = try await get(baseURL(for: stickID) + "/api/v1/auth/pin", timeout: 3.0)
-        struct Resp: Decodable { let pin: String }
-        return try JSONDecoder().decode(Resp.self, from: data).pin
+        let data = try await get(baseURL(for: stickID) + "/api/v1/auth/pin", timeout: 3.0, for: stickID)
+        struct Resp: Decodable { let pin: String; let token: String? }
+        let resp = try JSONDecoder().decode(Resp.self, from: data)
+        if let token = resp.token, token.count >= 32 { tokens[stickID] = token }
+        return resp.pin
     }
 
     func setWebPIN(_ pin: String, for stickID: String) async throws -> String {
@@ -454,7 +462,7 @@ actor StickHTTPClient {
     }
 
     func fetchWireGuard(for stickID: String) async throws -> HTTPWireGuardInfo {
-        let data = try await get(baseURL(for: stickID) + "/api/v1/vpn/wireguard", timeout: 3.0)
+        let data = try await get(baseURL(for: stickID) + "/api/v1/vpn/wireguard", timeout: 3.0, for: stickID)
         return try JSONDecoder().decode(HTTPWireGuardInfo.self, from: data)
     }
 
@@ -476,7 +484,7 @@ actor StickHTTPClient {
     }
 
     func fetchSMSArchive(for stickID: String) async throws -> [HTTPArchivedSMS] {
-        let data = try await get(baseURL(for: stickID) + "/api/v1/sms/archive", timeout: 3.5)
+        let data = try await get(baseURL(for: stickID) + "/api/v1/sms/archive", timeout: 3.5, for: stickID)
         struct Resp: Decodable { let items: [HTTPArchivedSMS] }
         return try JSONDecoder().decode(Resp.self, from: data).items
     }
@@ -536,7 +544,7 @@ actor StickHTTPClient {
     }
 
     func fetchSystemLogs(for stickID: String) async throws -> String {
-        let data = try await get(baseURL(for: stickID) + "/api/v1/logs", timeout: 6.0)
+        let data = try await get(baseURL(for: stickID) + "/api/v1/logs", timeout: 6.0, for: stickID)
         struct Resp: Decodable { let output: String }
         return try JSONDecoder().decode(Resp.self, from: data).output
     }
@@ -565,7 +573,7 @@ actor StickHTTPClient {
     }
 
     func fetchWebhookConfig(for stickID: String) async throws -> HTTPWebhookConfig {
-        let data = try await get(baseURL(for: stickID) + "/api/v1/sms/webhook", timeout: 3.0)
+        let data = try await get(baseURL(for: stickID) + "/api/v1/sms/webhook", timeout: 3.0, for: stickID)
         return try JSONDecoder().decode(HTTPWebhookConfig.self, from: data)
     }
 
@@ -582,12 +590,12 @@ actor StickHTTPClient {
     }
 
     func fetchEUICCInfo(for stickID: String) async throws -> HTTPEUICCInfo {
-        let data = try await get(baseURL(for: stickID) + "/api/v1/euicc/info", timeout: 5.0)
+        let data = try await get(baseURL(for: stickID) + "/api/v1/euicc/info", timeout: 5.0, for: stickID)
         return try JSONDecoder().decode(HTTPEUICCInfo.self, from: data)
     }
 
-    func downloadEUICC(activationCode: String, for stickID: String) async throws -> String {
-        let data = try await post("/api/v1/euicc/download", body: ["activation_code": activationCode], for: stickID)
+    func downloadEUICC(activationCode: String, confirmationCode: String, for stickID: String) async throws -> String {
+        let data = try await post("/api/v1/euicc/download", body: ["activation_code": activationCode, "confirmation_code": confirmationCode], for: stickID)
         return String(data: data, encoding: .utf8) ?? "ok"
     }
 
@@ -630,10 +638,11 @@ actor StickHTTPClient {
 
     // MARK: - Helpers
 
-    private func get(_ urlString: String, timeout: TimeInterval) async throws -> Data {
+    private func get(_ urlString: String, timeout: TimeInterval, for stickID: String? = nil) async throws -> Data {
         guard let url = URL(string: urlString) else { throw URLError(.badURL) }
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "GET"
+        if let stickID, let token = tokens[stickID] { req.setValue(token, forHTTPHeaderField: "X-MySticks-Token") }
         let (data, resp) = try await session.data(for: req)
         try validate(resp: resp, data: data)
         return data
@@ -656,6 +665,7 @@ actor StickHTTPClient {
             throw ADBError.commandFailed("请等待设备身份核验完成")
         }
         req.setValue(device, forHTTPHeaderField: "X-MySticks-Device")
+        if let token = tokens[stickID] { req.setValue(token, forHTTPHeaderField: "X-MySticks-Token") }
         req.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

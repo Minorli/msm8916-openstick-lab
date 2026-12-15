@@ -40,7 +40,17 @@ type Collector struct {
 	Traffic         *TrafficTracker
 	sigMu           sync.Mutex
 	signalSetupDone bool
+
+	sshAt   time.Time
+	sshWarn bool
+
+	smsMu    sync.Mutex
+	smsOwner string                 // modem object path + SIM; message IDs restart with ModemManager
+	smsCache map[string]LiveSMSItem // final-state messages only
 }
+
+// maxModemSMS bounds one listing. Modem and SIM storage hold far fewer.
+const maxModemSMS = 255
 
 func NewCollector(r CommandRunner) *Collector {
 	if r == nil {
@@ -288,7 +298,11 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 
 	// Hardening, WireGuard, SMS archive, traffic, eUICC
 	snap.FlashGuardEnabled = IsFlashGuardEnabled()
-	snap.SSHWeakPasswordWarn = CheckWeakRootPassword()
+	if time.Since(c.sshAt) > 10*time.Minute {
+		c.sshWarn = CheckWeakRootPassword() || SSHRootPasswordLogin(ctx, c.Runner)
+		c.sshAt = time.Now()
+	}
+	snap.SSHWeakPasswordWarn = c.sshWarn
 	snap.WGInstalled, snap.WGConfigured, snap.WGActive = WireGuardState(ctx, c.Runner)
 	snap.WGEgressMode = ReadWireGuardEgressMode(snap.WGActive)
 	snap.LPACInstalled = FindLPAC() != ""
@@ -555,7 +569,9 @@ func ParseMMCLICallJSON(id, raw string) (LiveCallItem, bool) {
 	return item, true
 }
 
-func (c *Collector) collectSMS(ctx context.Context) []LiveSMSItem {
+// collectSMS lists every message on the modem. Messages in a final state are
+// cached per modem session, so an unchanged inbox costs one command per tick.
+func (c *Collector) collectSMS(ctx context.Context, owner string) []LiveSMSItem {
 	out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-list-sms", "-J")
 	if err != nil {
 		out, err = c.Runner.Run(ctx, "mmcli", "-m", "any", "--messaging-list-sms")
@@ -563,7 +579,15 @@ func (c *Collector) collectSMS(ctx context.Context) []LiveSMSItem {
 			return []LiveSMSItem{}
 		}
 	}
-	matches := smsIDRegex.FindAllStringSubmatch(out, 40)
+	c.smsMu.Lock()
+	if owner == "" || owner != c.smsOwner {
+		c.smsCache = map[string]LiveSMSItem{}
+		c.smsOwner = owner
+	}
+	cache := c.smsCache
+	c.smsMu.Unlock()
+
+	matches := smsIDRegex.FindAllStringSubmatch(out, maxModemSMS)
 	seen := map[string]bool{}
 	items := make([]LiveSMSItem, 0, len(matches))
 	for _, m := range matches {
@@ -572,40 +596,65 @@ func (c *Collector) collectSMS(ctx context.Context) []LiveSMSItem {
 			continue
 		}
 		seen[id] = true
-		if rawJSON, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-J"); err == nil {
-			if item, ok := ParseMMCLISMSJSON(id, rawJSON); ok {
-				items = append(items, item)
-				continue
-			}
-		}
-		detail, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-K")
-		if err != nil {
+		if item, ok := cache[id]; ok && owner != "" {
+			items = append(items, item)
 			continue
 		}
-		item := LiveSMSItem{ID: id, Number: "未知", State: "received"}
-		for _, line := range nonEmptyLines(detail) {
-			idx := strings.IndexByte(line, ':')
-			if idx < 0 {
-				continue
-			}
-			k := strings.TrimSpace(line[:idx])
-			v := strings.TrimSpace(line[idx+1:])
-			switch k {
-			case "sms.content.number":
-				item.Number = v
-			case "sms.content.text":
-				item.Text = v
-			case "sms.properties.timestamp":
-				item.Timestamp = v
-			case "sms.properties.state":
-				item.State = v
-			}
+		item, ok := c.readSMS(ctx, id)
+		if !ok {
+			continue
 		}
-		if item.Text != "" {
-			items = append(items, item)
+		items = append(items, item)
+		if owner != "" && (item.State == "received" || item.State == "sent") {
+			c.smsMu.Lock()
+			if c.smsOwner == owner {
+				c.smsCache[id] = item
+			}
+			c.smsMu.Unlock()
 		}
 	}
+	c.smsMu.Lock()
+	if c.smsOwner == owner {
+		for id := range c.smsCache {
+			if !seen[id] {
+				delete(c.smsCache, id)
+			}
+		}
+	}
+	c.smsMu.Unlock()
 	return items
+}
+
+func (c *Collector) readSMS(ctx context.Context, id string) (LiveSMSItem, bool) {
+	if rawJSON, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-J"); err == nil {
+		if item, ok := ParseMMCLISMSJSON(id, rawJSON); ok {
+			return item, true
+		}
+	}
+	detail, err := c.Runner.Run(ctx, "mmcli", "--sms="+id, "-K")
+	if err != nil {
+		return LiveSMSItem{}, false
+	}
+	item := LiveSMSItem{ID: id, Number: "未知", State: "received"}
+	for _, line := range nonEmptyLines(detail) {
+		idx := strings.IndexByte(line, ':')
+		if idx < 0 {
+			continue
+		}
+		k := strings.TrimSpace(line[:idx])
+		v := strings.TrimSpace(line[idx+1:])
+		switch k {
+		case "sms.content.number":
+			item.Number = v
+		case "sms.content.text":
+			item.Text = v
+		case "sms.properties.timestamp":
+			item.Timestamp = v
+		case "sms.properties.state":
+			item.State = v
+		}
+	}
+	return item, item.Text != ""
 }
 
 func (c *Collector) collectCalls(ctx context.Context) []LiveCallItem {

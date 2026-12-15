@@ -682,33 +682,15 @@ echo "@@END@@"
     }
 
     private func runLocal(executable: String, arguments: [String], timeout: TimeInterval) throws -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-
-        try process.run()
-
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        if process.isRunning {
-            process.terminate()
+        let result: ProcessResult
+        do {
+            result = try ProcessRunner.run(executable, arguments, timeout: timeout)
+        } catch ProcessRunnerError.timedOut {
             throw ADBError.commandFailed("命令执行超时（>\(Int(timeout))s）")
         }
-
-        let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        let rawStdout = String(data: outData, encoding: .utf8)?.replacingOccurrences(of: "\r", with: "") ?? ""
-        let stdout = stripANSI(rawStdout)
-        let stderr = stripANSI(String(data: errData, encoding: .utf8)?.replacingOccurrences(of: "\r", with: "") ?? "")
-
-        if process.terminationStatus != 0 {
+        let stdout = stripANSI(String(decoding: result.stdout, as: UTF8.self).replacingOccurrences(of: "\r", with: ""))
+        let stderr = stripANSI(String(decoding: result.stderr, as: UTF8.self).replacingOccurrences(of: "\r", with: ""))
+        if result.status != 0 {
             throw ADBError.commandFailed(stderr.isEmpty ? stdout : stderr)
         }
         return stdout

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,37 +48,94 @@ func localInterface(r *http.Request) string {
 }
 
 type apContext struct{}
-type pinAttempt struct {
-	count int
-	until time.Time
-}
-type pinLimiter struct {
-	mu   sync.Mutex
-	byIP map[string]pinAttempt
+type ingressContext struct{}
+
+// ingress names the interface a request arrived on: "lo", "usb0" or "wlan0".
+func ingress(r *http.Request) string {
+	v, _ := r.Context().Value(ingressContext{}).(string)
+	return v
 }
 
-func (l *pinLimiter) check(ip string, failed bool) bool {
+type pinAttempt struct {
+	count int
+	last  time.Time
+}
+
+// pinLimiter throttles guesses per client and across all clients, so moving to
+// another address on the hotspot or USB network does not reset the budget.
+type pinLimiter struct {
+	mu          sync.Mutex
+	byIP        map[string]pinAttempt
+	global      int
+	lastFail    time.Time
+	lockedUntil time.Time
+	now         func() time.Time
+}
+
+const (
+	pinPerClientLimit = 5
+	pinGlobalFree     = 10
+)
+
+func (l *pinLimiter) clock() time.Time {
+	if l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
+
+// blocked reports how long the client must wait before another PIN attempt.
+func (l *pinLimiter) blocked(ip string) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.byIP == nil {
-		l.byIP = map[string]pinAttempt{}
-	}
-	now := time.Now()
+	now := l.clock()
 	for k, v := range l.byIP {
-		if now.After(v.until) {
+		if now.Sub(v.last) > 10*time.Minute {
 			delete(l.byIP, k)
 		}
 	}
+	if now.Before(l.lockedUntil) {
+		return l.lockedUntil.Sub(now)
+	}
+	if a := l.byIP[ip]; a.count >= pinPerClientLimit {
+		if until := a.last.Add(time.Minute); now.Before(until) {
+			return until.Sub(now)
+		}
+	}
+	return 0
+}
+
+func (l *pinLimiter) fail(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.clock()
+	if l.byIP == nil {
+		l.byIP = map[string]pinAttempt{}
+	}
 	a := l.byIP[ip]
-	if a.count >= 8 {
-		return false
+	a.count++
+	a.last = now
+	l.byIP[ip] = a
+	if now.Sub(l.lastFail) > time.Hour {
+		l.global = 0
 	}
-	if failed {
-		a.count++
-		a.until = now.Add(time.Minute)
-		l.byIP[ip] = a
+	l.global++
+	l.lastFail = now
+	if l.global >= pinGlobalFree {
+		l.lockedUntil = now.Add(min(30*time.Second<<min(l.global-pinGlobalFree, 7), time.Hour))
 	}
-	return true
+}
+
+// A correct PIN clears only that client's count. The global budget decays with time.
+func (l *pinLimiter) succeed(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.byIP, ip)
+}
+
+func retryAfter(w http.ResponseWriter, wait time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+	writeError(w, http.StatusTooManyRequests, fmt.Sprintf("PIN 尝试过多，请 %d 秒后重试", int(wait.Seconds())+1))
 }
 
 func (s *Server) access(next http.Handler) http.Handler {
@@ -88,9 +146,12 @@ func (s *Server) access(next http.Handler) http.Handler {
 		in := localInterface(r)
 		// Requests with no local socket exist only in the httptest in-memory handler.
 		if r.Context().Value(http.LocalAddrContextKey) == nil && s.feed == nil && IsAllowedLocalClient(r.RemoteAddr) {
-			if RequiresPIN(r.RemoteAddr, "/api/test") {
+			switch ip := clientIP(r.RemoteAddr).String(); {
+			case strings.HasPrefix(ip, "10.42.0."):
 				in = "wlan0"
-			} else {
+			case strings.HasPrefix(ip, "192.168.68."):
+				in = "usb0"
+			default:
 				in = "lo"
 			}
 		}
@@ -98,6 +159,7 @@ func (s *Server) access(next http.Handler) http.Handler {
 			http.Error(w, "Forbidden", 403)
 			return
 		}
+		r = r.WithContext(context.WithValue(r.Context(), ingressContext{}, in))
 		if in == "wlan0" && s.feed != nil {
 			ip := hotspotIP(s.feed.get())
 			if ip == nil || !clientIP(r.Context().Value(http.LocalAddrContextKey).(net.Addr).String()).Equal(ip) {
