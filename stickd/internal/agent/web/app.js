@@ -240,5 +240,17 @@ async function runDiag(preset){
   try{const d=await api('/api/v1/diagnostics?preset='+encodeURIComponent(preset));document.getElementById('diagOut').textContent=d.output||'(无输出)';}
   catch(e){document.getElementById('diagOut').textContent='错误: '+e.message;}
 }
+const TABS=['status','sms','net','more'];
+function showTab(name){
+  if(!TABS.includes(name)) name='status';
+  for(const t of TABS){
+    document.getElementById('tab-'+t).hidden = t!==name;
+    document.getElementById('tb-'+t).className = t===name ? 'active' : '';
+  }
+  if(globalThis.location && location.hash!=='#'+name) history.replaceState(null,'','#'+name);
+  return name;
+}
+function lockConsole(){savedPin='';document.getElementById('pinModal').style.display='flex';}
+showTab((globalThis.location?.hash||'').slice(1));
 refresh();
 setInterval(refresh, 5000);

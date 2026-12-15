@@ -26,8 +26,9 @@
     </div>
     <div id="reach" class="sub">正在读取链路状态…</div>
     <div id="archiveError"></div>
-    <details><summary>近期事件</summary><div class="sub" style="white-space:pre-line" id="timeline"></div></details>
   </div>
+
+  <section id="tab-status" class="pane">
   <div class="card">
     <div class="card-hd">
       <h2>状态</h2>
@@ -58,15 +59,7 @@
   </div>
 
   <div class="card">
-    <div class="card-hd">
-      <h2>WireGuard 出口</h2>
-      <span class="badge muted" id="wgBadge">—</span>
-    </div>
-    <div class="seg" style="margin-bottom:10px">
-      <button id="wgOff" onclick="setWG('off')">关闭</button>
-      <button id="wgHome" onclick="setWG('home')">仅内网</button>
-      <button id="wgGlobal" onclick="setWG('global')">全局出口</button>
-    </div>
+    <div class="card-hd"><h2>快捷控制</h2></div>
     <div class="row">
       <button id="btnData" class="sm" onclick="toggleData()">蜂窝数据</button>
       <button id="btnRoam" class="sm" onclick="toggleRoaming()">数据漫游</button>
@@ -86,19 +79,25 @@
     </div>
     <div id="pfList"></div>
   </div>
+  </section>
 
+  <section id="tab-sms" class="pane">
   <div class="card">
     <div class="card-hd">
-      <h2>网络测速</h2>
-      <span class="sub" id="stMeta" style="margin:0">测试当前出口延迟与速率</span>
+      <h2>短信</h2>
+      <button class="sm" onclick="loadSmsArchive()">同步</button>
     </div>
-    <div class="row" style="margin-bottom:8px">
-      <button id="btnStCN" class="sm" onclick="runSpeed('cn')">国内测速</button>
-      <button id="btnStGlobal" class="sm" onclick="runSpeed('global')">国际测速</button>
-      <span class="sub" id="stResult" style="margin:0;font-variant-numeric:tabular-nums"></span>
+    <input id="query" placeholder="搜索号码、正文" oninput="pageSize=20;renderSMS()">
+    <div id="smsList" class="sub">暂无短信</div>
+    <div class="row" style="margin-top:10px">
+      <input id="smsNum" placeholder="号码" style="flex:1;min-width:110px">
+      <input id="smsTxt" placeholder="短信内容" style="flex:2;min-width:150px">
+      <button class="primary" onclick="sendSms()">发送</button>
     </div>
   </div>
+  </section>
 
+  <section id="tab-net" class="pane">
   <div class="card">
     <div class="card-hd">
       <h2>工作方式与 SIM</h2>
@@ -123,18 +122,30 @@
 
   <div class="card">
     <div class="card-hd">
-      <h2>短信</h2>
-      <button class="sm" onclick="loadSmsArchive()">同步</button>
+      <h2>WireGuard 出口</h2>
+      <span class="badge muted" id="wgBadge">—</span>
     </div>
-    <input id="query" placeholder="搜索号码、正文" oninput="pageSize=20;renderSMS()">
-    <div id="smsList" class="sub">暂无短信</div>
-    <div class="row" style="margin-top:10px">
-      <input id="smsNum" placeholder="号码" style="flex:1;min-width:110px">
-      <input id="smsTxt" placeholder="短信内容" style="flex:2;min-width:150px">
-      <button class="primary" onclick="sendSms()">发送</button>
+    <div class="seg">
+      <button id="wgOff" onclick="setWG('off')">关闭</button>
+      <button id="wgHome" onclick="setWG('home')">仅内网</button>
+      <button id="wgGlobal" onclick="setWG('global')">全局出口</button>
     </div>
   </div>
 
+  <div class="card">
+    <div class="card-hd">
+      <h2>网络测速</h2>
+      <span class="sub" id="stMeta" style="margin:0">测试当前出口延迟与速率</span>
+    </div>
+    <div class="row" style="margin-bottom:8px">
+      <button id="btnStCN" class="sm" onclick="runSpeed('cn')">国内测速</button>
+      <button id="btnStGlobal" class="sm" onclick="runSpeed('global')">国际测速</button>
+      <span class="sub" id="stResult" style="margin:0;font-variant-numeric:tabular-nums"></span>
+    </div>
+  </div>
+  </section>
+
+  <section id="tab-more" class="pane">
   <div class="card">
     <div class="card-hd">
       <h2>诊断与维护</h2>
@@ -151,8 +162,29 @@
     </div>
     <pre id="diagOut">选择上方项目查看设备信息。</pre>
   </div>
+
+  <div class="card">
+    <div class="card-hd"><h2>近期事件</h2></div>
+    <div class="sub" style="white-space:pre-line" id="timeline"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">
+      <h2>访问</h2>
+      <button class="sm" onclick="lockConsole()">锁定</button>
+    </div>
+    <div class="sub">锁定后需重新输入 PIN。PIN 只保存在本页内存中。</div>
+  </div>
+  </section>
+
 </div>
 
+<nav class="tabbar" id="tabbar">
+  <button id="tb-status" onclick="showTab('status')"><span>●</span>状态</button>
+  <button id="tb-sms" onclick="showTab('sms')"><span>✉</span>短信</button>
+  <button id="tb-net" onclick="showTab('net')"><span>⇅</span>网络</button>
+  <button id="tb-more" onclick="showTab('more')"><span>⋯</span>更多</button>
+</nav>
 <div class="toast" id="toast"></div>
 <div id="pinModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);backdrop-filter:blur(8px);z-index:100;align-items:center;justify-content:center">
   <div class="card" style="width:300px;max-width:90vw;margin:0">

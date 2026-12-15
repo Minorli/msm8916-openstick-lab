@@ -5,7 +5,7 @@ const vm = require('node:vm')
 const { readFileSync } = require('node:fs')
 const { webcrypto } = require('node:crypto')
 const source = readFileSync(__dirname + '/../internal/agent/web/app.js', 'utf8')
-const boot = /\nrefresh\(\);\s*setInterval\(refresh, 5000\);/
+const boot = /\nshowTab\(\(globalThis\.location\?\.hash\|\|''\)\.slice\(1\)\);\s*refresh\(\);\s*setInterval\(refresh, 5000\);/
 if (!boot.test(source)) throw new Error('app.js boot lines moved; update the test harness')
 const script = new vm.Script(source.replace(boot, ''))
 function page(fetch) {
@@ -78,4 +78,21 @@ test('preflight renders verdict with text only', async () => {
   assert.equal(field('pfBadge').textContent, '1 项需处理')
   assert.equal(appended.length, 3)
   assert.equal(appended[0].text, '需处理 · 热点加密：<img src=x onerror=alert(1)>')
+})
+
+test('tabs show one pane and fall back to status', () => {
+  const { field, context } = page(async () => { throw new Error('offline') })
+  assert.equal(context.showTab('sms'), 'sms')
+  assert.equal(field('tab-sms').hidden, false)
+  for (const t of ['status', 'net', 'more']) assert.equal(field('tab-' + t).hidden, true)
+  assert.equal(field('tb-sms').className, 'active')
+  assert.equal(context.showTab('<script>'), 'status')
+  assert.equal(field('tab-status').hidden, false)
+  assert.equal(field('tab-sms').hidden, true)
+})
+
+test('lock clears the PIN and asks again', () => {
+  const { field, context } = page(async () => { throw new Error('offline') })
+  context.lockConsole()
+  assert.equal(field('pinModal').style.display, 'flex')
 })
