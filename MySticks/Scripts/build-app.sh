@@ -149,3 +149,35 @@ echo "Verified MySticks and stickd v$VERSION"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" >/dev/null 2>&1 || true
 
 echo "Built bundle: $APP_DIR"
+
+# Atomically install the verified bundle into /Applications (override with MYSTICKS_INSTALL_APP_DIR or skip with MYSTICKS_SKIP_INSTALL=1).
+INSTALL_DIR="${MYSTICKS_INSTALL_APP_DIR:-/Applications}"
+if [ "${MYSTICKS_SKIP_INSTALL:-0}" != "1" ]; then
+    if [ -d "$INSTALL_DIR" ] && [ -w "$INSTALL_DIR" ]; then
+        INSTALL_DST="$INSTALL_DIR/MySticks.app"
+        INSTALL_STAGE=$(mktemp -d "$INSTALL_DIR/.MySticks.install.XXXXXXXX")
+        STAGE_APP="$INSTALL_STAGE/MySticks.app"
+        ditto "$APP_DIR" "$STAGE_APP"
+        codesign --verify --deep --strict "$STAGE_APP"
+        python3 - "$STAGE_APP" "$INSTALL_DST" <<'INSTALL_APP'
+import ctypes,os,pathlib,shutil,sys
+src,dst=map(pathlib.Path,sys.argv[1:])
+if dst.is_symlink():
+    raise SystemExit("Refusing to replace a symlink")
+if dst.exists():
+    if not (dst / "Contents/MacOS/MySticks").is_file():
+        raise SystemExit("Unexpected item at the install path")
+    libc=ctypes.CDLL(None,use_errno=True)
+    if libc.renamex_np(os.fsencode(src),os.fsencode(dst),2)!=0: # Darwin RENAME_SWAP
+        raise OSError(ctypes.get_errno(),"Cannot swap installed app bundle")
+    shutil.rmtree(src)
+else:
+    os.rename(src,dst)
+src.parent.rmdir()
+INSTALL_APP
+        /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALL_DST" >/dev/null 2>&1 || true
+        echo "Installed bundle: $INSTALL_DST"
+    else
+        echo "Note: $INSTALL_DIR is not writable; skipped installing MySticks.app there."
+    fi
+fi
