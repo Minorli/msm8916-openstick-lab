@@ -4,7 +4,7 @@
 
 # MSM8916 OpenStick Lab
 
-> **2026-12-15 · v1.3.0**（未经实机验收）界面按任务重组为概览、通信、网络、出行、设备，网页改为底部标签，新增出发前清单、令牌重置和 PIN 限速倒计时，见 [1.3 发布说明](docs/RELEASE_1.3.md)。截图仍为 1.2 界面。
+> **2026-12-15 · v1.3.1** 已完成 1917 实机原子升级与只读验收（`systemd` 加固、`preflight` 13+4 合并清单、空闲内存 12.4 MB），并修复短信校验 400、热点扫描保护、对时容错、菜单栏设置激活与自动安装至 `/Applications`。界面按任务重组为概览、通信、网络、出行、设备，网页改为底部 4 标签，见 [1.3 发布说明](docs/RELEASE_1.3.md)。
 >
 > v1.2.0：USB 入口鉴权、全量短信归档、按需采样、出发前自检和通用主备切换，见 [1.0.2–1.2 发布说明](docs/RELEASE_1.2.md)。
 >
@@ -20,15 +20,27 @@
 
 <table>
   <tr>
-    <td align="center" width="68%">
-      <img src="MySticks/Resources/screenshot-main.png" alt="MySticks 独立主窗口" />
+    <td align="center" width="70%">
+      <img src="MySticks/Resources/screenshot-main.png" alt="MySticks 独立主窗口 · 概览" />
       <br />
-      <sub><b>独立主窗口</b>：多棒切换、实时遥测、吞吐曲线与快捷控制</sub>
+      <sub><b>独立主窗口 · 概览</b>：5 分区侧栏、双棒切换、自检结论、测速与实时速率曲线、14 天流量柱状图与快捷控制</sub>
     </td>
-    <td align="center" width="32%">
+    <td align="center" width="30%">
       <img src="MySticks/Resources/screenshot-menubar.png" alt="MySticks 菜单栏下拉控制中心" />
       <br />
-      <sub><b>菜单栏下拉控制中心</b>：网速速览、一键切棒、热点 / SOCKS5 / 飞行模式 / USB 协议</sub>
+      <sub><b>菜单栏下拉控制中心</b>：链路路径速览、一键切棒、隧道出口 / 热点 / 蜂窝数据 / 飞行模式</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="70%">
+      <img src="MySticks/Resources/screenshot-travel.png" alt="MySticks 出行自检与合并清单" />
+      <br />
+      <sub><b>出行 · 出发前自检</b>：Mac 真实路由探测与棒端 13+4 项合并出发前清单</sub>
+    </td>
+    <td align="center" width="30%">
+      <img src="MySticks/Resources/screenshot-web.png" alt="stickd 手机网页控制台" />
+      <br />
+      <sub><b>手机网页控制台（HTTPS :17943）</b>：充电宝场景底部 4 标签（状态 / 短信 / 网络 / 更多）</sub>
     </td>
   </tr>
 </table>
@@ -48,7 +60,7 @@ msm8916-openstick-lab/
 
 ```text
 Mac (MySticks.app · 零系统配置)
-  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.0 (:17917)
+  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.1 (:17917)
   │     ├── ModemManager / QMI (LTE · SMS归档 · Webhook · Voice · lpac eUICC)
   │     ├── NetworkManager / dnsmasq (Option 121 回家分流 · Split-DNS · AP/STA)
   │     ├── Linux configfs (免插拔软切 CDC NCM / ECM / RNDIS + ADB)
@@ -64,8 +76,8 @@ Mac (MySticks.app · 零系统配置)
 
 ```sh
 cd MySticks
-sh Scripts/build-app.sh
-open dist/MySticks.app
+sh Scripts/build-app.sh release
+open /Applications/MySticks.app
 ```
 
 2. **插入棒子即可自动接管**：`MySticks.app` 通过 eMMC 唯一序列号区分多只棒子，自动执行三校验握手（`bundle_sha256` + 磁盘二进制哈希 + 内存 `/healthz` 自算哈希），静默原子推送升级 `stickd`（失败自动回滚）、自动校准无电池 RTC 时钟，并可一键将基带校准分区在线备份至本机 `Application Support`。
@@ -89,7 +101,7 @@ open dist/MySticks.app
 | 基带版本 | `UFI103_CT 20220801` | `UFI103_CT 20220801` |
 | 短信 / 通话接口 | QMI WMS 1.10、VOICE 2.1，ALSA 无声卡（二期拟走 `q6voice`） | QMI WMS 1.10、VOICE 2.1，ALSA 无声卡 |
 | SIM / eSIM | 外置实体卡槽 + 板载中国电信 MFF2 贴片卡（GPIO `sim:en=0, sim:sel2=1` 可软切；非可写 eUICC；基带 QMI UIM 1.36 支持外置 eUICC + `lpac`） | 同左（12 组 GPIO 组合全测，1 外置槽 + 1 板载电信 MFF2） |
-| `stickd` 状态 | v1.0.1 实机在线，已验证应用自动升级、归档和分流 | v0.5.0 历史记录，待接入复测 |
+| `stickd` 状态 | v1.3.1 实机在线，已完成 `systemd` 加固、`preflight` 13 项、归档与分流验收 | v0.5.0 历史记录，待接入复测 |
 | PCB 丝印与版本 | 待核对 | 待核对 |
 
 两只的 `soc_id` 都是 206，revision 1.0，CPU part 为 `0xd03`。设备树的内存区为 512 MiB，内核报告 `MemTotal: 381596 kB`。eMMC 精确容量为 7,566,524,416 字节，根分区约 6.7 GiB，可用约 5.5 GiB。

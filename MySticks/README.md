@@ -4,9 +4,9 @@
 
 # MySticks
 
-> [v1.0.1 审查修复与实机验收](../docs/RELEASE_1.0.1.md) · 侧栏可配对更多 USB 棒，网络页可核对证书指纹，出行助手可试用热点网段。
-
-> [v1.0.0 发布与验收](../docs/RELEASE_1.0.md) · 已验证 1917 更新流程，包含混包检测、降级保护与更新后实机核验。[出行助手使用说明](../docs/ITERATION_0.8.md)。下方截图和双棒历史实测保留作参考。
+> **v1.3.1**（[1.3 发布说明](../docs/RELEASE_1.3.md)）· 侧栏重组为概览、通信、网络、出行、设备，新增 `⌘,` 设置窗、合并出发前清单与设备令牌重置，构建完成后自动原子安装至 `/Applications/MySticks.app`。
+>
+> 历史发布：[v1.0.2–1.2.0](../docs/RELEASE_1.2.md) · [v1.0.1](../docs/RELEASE_1.0.1.md) · [v1.0.0](../docs/RELEASE_1.0.md) · [出行助手使用说明](../docs/ITERATION_0.8.md)。
 
 面向 MSM8916 OpenStick 4G 随身棒（`1917` / `1679`）的纯原生 macOS 控制中心（SwiftUI + AppKit + Swift Charts），配套棒内轻量 Go Agent（[`stickd`](../stickd/README.md)）。
 
@@ -14,15 +14,27 @@
 
 <table>
   <tr>
-    <td align="center" width="68%">
-      <img src="Resources/screenshot-main.png" alt="MySticks 独立主窗口" />
+    <td align="center" width="70%">
+      <img src="Resources/screenshot-main.png" alt="MySticks 独立主窗口 · 概览" />
       <br />
-      <sub><b>独立主窗口</b>：多棒管理、实时遥测、吞吐曲线与快捷开关</sub>
+      <sub><b>独立主窗口 · 概览</b>：5 分区侧栏、双棒管理、测速与实时速率曲线、14 天流量柱状图与快捷控制</sub>
     </td>
-    <td align="center" width="32%">
+    <td align="center" width="30%">
       <img src="Resources/screenshot-menubar.png" alt="MySticks 菜单栏下拉控制中心" />
       <br />
-      <sub><b>菜单栏下拉控制中心</b>：常驻状态栏，一键开关热点 / SOCKS5 / 飞行模式 / USB 协议</sub>
+      <sub><b>菜单栏下拉控制中心</b>：常驻状态栏，链路速览、隧道出口 / 热点 / 蜂窝数据 / 飞行模式</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="70%">
+      <img src="Resources/screenshot-travel.png" alt="MySticks 出行自检" />
+      <br />
+      <sub><b>出行 · 出发前自检</b>：Mac 真实路由与棒端 13+4 合并清单</sub>
+    </td>
+    <td align="center" width="30%">
+      <img src="Resources/screenshot-web.png" alt="stickd 手机网页控制台" />
+      <br />
+      <sub><b>手机网页控制台</b>：独立供电时的底部 4 标签移动管理界面</sub>
     </td>
   </tr>
 </table>
@@ -54,11 +66,11 @@
 
 ```sh
 cd MySticks
-sh Scripts/build-app.sh
-open dist/MySticks.app
+sh Scripts/build-app.sh release
+open /Applications/MySticks.app
 ```
 
 构建脚本会自动完成：
 1. 运行 `stickd` 全部 Go 单元测试并交叉编译 `linux/arm64` 静态二进制；
 2. 生成 `AppIcon.icns` 与 `Resources/AppIcon-1024.png`；
-3. 编译原生 `MySticks` SwiftUI 可执行文件，打包并 ad-hoc 签名 `dist/MySticks.app`。
+3. 编译原生 `MySticks` SwiftUI 可执行文件，打包、ad-hoc 签名并原子更新 `dist/MySticks.app` 与 `/Applications/MySticks.app`。
