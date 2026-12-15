@@ -318,8 +318,14 @@ actor StickHTTPClient {
         return "http://127.0.0.1:\(port)"
     }
 
-    func fetchStatus(for stickID: String, localPort: Int) async throws -> (StickHTTPStatus, String) {
-        let candidates = ["http://127.0.0.1:\(localPort)", "http://192.168.68.1:17917"]
+    func fetchStatus(for stickID: String, localPort: Int, usbIP: String? = nil) async throws -> (StickHTTPStatus, String) {
+        var candidates = ["http://127.0.0.1:\(localPort)"]
+        if let usbIP, !usbIP.isEmpty, usbIP != "—" {
+            candidates.append("http://\(usbIP):17917")
+        }
+        if !candidates.contains("http://192.168.68.1:17917") {
+            candidates.append("http://192.168.68.1:17917")
+        }
         var lastError: Error = URLError(.cannotConnectToHost)
         for base in candidates {
             do {

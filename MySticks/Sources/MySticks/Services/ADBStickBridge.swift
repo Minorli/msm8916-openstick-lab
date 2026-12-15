@@ -578,7 +578,8 @@ echo "@@END@@"
     /// Configures dnsmasq on usb0 to push Classless Static Routes (Option 121) to macOS without modifying any macOS settings:
     /// - splitHomeOnly: suppresses default gateway (Option 3/6) & pushes ONLY home subnets -> NEVER steals Mac Wi-Fi even on a brand-new Mac!
     /// - full4GAndHome: pushes home subnets + 0.0.0.0/0 -> routes both internet & home traffic over 4G stick.
-    func applyHomeRoutesOption121(serial: String, subnets: [String], mode: HomeRoutingMode) async throws {
+    func applyHomeRoutesOption121(serial: String, subnets: [String], mode: HomeRoutingMode, gatewayIP: String = "192.168.68.1") async throws {
+        let gw = (gatewayIP.isEmpty || gatewayIP == "—") ? "192.168.68.1" : gatewayIP
         let cleaned = subnets
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && $0.contains("/") && $0 != "0.0.0.0/0" }
@@ -590,11 +591,12 @@ echo "@@END@@"
             nmcli con down usb >/dev/null 2>&1 || true
             ip link set usb0 down 2>/dev/null || true
             sleep 0.8
+            ip link set usb0 up 2>/dev/null || true
             nmcli con up usb >/dev/null 2>&1 || true
             echo cleared
             """
         } else {
-            let pairs = cleaned.map { "\($0),192.168.68.1" }.joined(separator: ",")
+            let pairs = cleaned.map { "\($0),\(gw)" }.joined(separator: ",")
             let confBody: String
             switch mode {
             case .splitHomeOnly:
@@ -609,8 +611,8 @@ echo "@@END@@"
                 confBody = lines.joined(separator: "\n")
             case .full4GAndHome:
                 let opt121 = pairs.isEmpty
-                    ? "dhcp-option=usb0,121,0.0.0.0/0,192.168.68.1"
-                    : "dhcp-option=usb0,121,\(pairs),0.0.0.0/0,192.168.68.1"
+                    ? "dhcp-option=usb0,121,0.0.0.0/0,\(gw)"
+                    : "dhcp-option=usb0,121,\(pairs),0.0.0.0/0,\(gw)"
                 confBody = "# Managed by MySticks (Stick-Side Full 4G + Home)\n\(opt121)"
             }
             script = """
@@ -619,6 +621,7 @@ echo "@@END@@"
             nmcli con down usb >/dev/null 2>&1 || true
             ip link set usb0 down 2>/dev/null || true
             sleep 0.8
+            ip link set usb0 up 2>/dev/null || true
             nmcli con up usb >/dev/null 2>&1 || true
             cat \(option121ConfPath)
             """

@@ -93,6 +93,11 @@ func TestOption121RoundTrip(t *testing.T) {
 	if mode2 != "full" || len(subnets2) != 1 || subnets2[0] != "192.168.10.0/24" {
 		t.Fatalf("full roundtrip mismatch: mode=%q subnets=%v", mode2, subnets2)
 	}
+
+	customGWConf := BuildOption121AndDNSConfigWithGateway([]string{"172.16.0.0/24"}, "full", "172.16.0.1", []string{"lan"}, "10.191.17.1")
+	if !strings.Contains(customGWConf, "172.16.0.0/24,10.191.17.1,0.0.0.0/0,10.191.17.1") {
+		t.Fatalf("custom gateway Option 121 mismatch:\n%s", customGWConf)
+	}
 }
 
 func TestSIMGPIOAndUSBProtocolHelpers(t *testing.T) {

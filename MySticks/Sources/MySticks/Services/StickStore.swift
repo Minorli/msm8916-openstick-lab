@@ -286,7 +286,7 @@ final class StickStore {
                 Task { [weak self] in
                     guard let self else { return }
                     await self.bridge.ensureAgentForward(serial: snap.serial, localPort: localPort)
-                    await self.enrichFromStickdHTTP(stickID: snap.label, localPort: localPort)
+                    await self.enrichFromStickdHTTP(stickID: snap.label, localPort: localPort, usbIP: snap.usbIP)
                 }
                 if bundleMatches && diskMatches && runningMatches {
                     sticks[idx].agentSyncState = .upToDate(version: installed.agentVersion, shaPrefix: String(bundled.effectiveBundleSHA.prefix(8)))
@@ -746,7 +746,7 @@ final class StickStore {
                     suffixes: cleanedSuffixes,
                     for: id
                 )) == nil {
-                    try await self.bridge.applyHomeRoutesOption121(serial: serial, subnets: cleaned, mode: mode)
+                    try await self.bridge.applyHomeRoutesOption121(serial: serial, subnets: cleaned, mode: mode, gatewayIP: stick.managementIP)
                 }
             }
         } else {
@@ -770,9 +770,9 @@ final class StickStore {
         await httpClient.setBaseURL("http://127.0.0.1:\(port)", for: id)
     }
 
-    private func enrichFromStickdHTTP(stickID: String, localPort: Int) async {
+    private func enrichFromStickdHTTP(stickID: String, localPort: Int, usbIP: String? = nil) async {
         do {
-            let (st, baseURL) = try await httpClient.fetchStatus(for: stickID, localPort: localPort)
+            let (st, baseURL) = try await httpClient.fetchStatus(for: stickID, localPort: localPort, usbIP: usbIP)
             let nowUnix = Int64(Date().timeIntervalSince1970)
             let drift = Int(nowUnix - st.systemTimeUnix)
 
@@ -818,7 +818,7 @@ final class StickStore {
             lastHTTPByteSample[stickID] = (st.rxBytesTotal, st.txBytesTotal, nowDate)
 
             updateStick(stickID) { s in
-                s.transport = baseURL.contains("192.168.68.1") ? .usbEthernet : .stickdHTTP
+                s.transport = baseURL.contains("127.0.0.1") ? .stickdHTTP : .usbEthernet
                 s.systemTimeDriftSec = abs(drift) > 5 ? 0 : drift
                 s.registrationState = st.registrationState
                 if let opCode = st.operatorCode, !opCode.isEmpty { s.operatorCode = opCode }

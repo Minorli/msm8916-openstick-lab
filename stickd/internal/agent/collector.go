@@ -682,10 +682,18 @@ func ParseOption121Config(conf string) ([]string, string) {
 }
 
 func BuildOption121Config(subnets []string, mode string) string {
-	return BuildOption121AndDNSConfig(subnets, mode, "", nil)
+	return BuildOption121AndDNSConfigWithGateway(subnets, mode, "", nil, "192.168.68.1")
 }
 
 func BuildOption121AndDNSConfig(subnets []string, mode, homeDNS string, domains []string) string {
+	return BuildOption121AndDNSConfigWithGateway(subnets, mode, homeDNS, domains, "192.168.68.1")
+}
+
+func BuildOption121AndDNSConfigWithGateway(subnets []string, mode, homeDNS string, domains []string, gatewayIP string) string {
+	gw := strings.TrimSpace(gatewayIP)
+	if gw == "" || gw == "—" {
+		gw = "192.168.68.1"
+	}
 	var cleaned []string
 	for _, s := range subnets {
 		s = strings.TrimSpace(s)
@@ -695,7 +703,7 @@ func BuildOption121AndDNSConfig(subnets []string, mode, homeDNS string, domains 
 	}
 	var pairs []string
 	for _, s := range cleaned {
-		pairs = append(pairs, s+",192.168.68.1")
+		pairs = append(pairs, s+","+gw)
 	}
 
 	var lines []string
@@ -711,7 +719,7 @@ func BuildOption121AndDNSConfig(subnets []string, mode, homeDNS string, domains 
 	} else if len(pairs) > 0 {
 		lines = append(lines,
 			"# Managed by stickd (Stick-Side Full 4G + Home)",
-			"dhcp-option=usb0,121,"+strings.Join(pairs, ",")+",0.0.0.0/0,192.168.68.1",
+			"dhcp-option=usb0,121,"+strings.Join(pairs, ",")+",0.0.0.0/0,"+gw,
 		)
 	}
 

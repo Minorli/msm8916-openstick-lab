@@ -280,7 +280,8 @@ func StartSMSArchiver(ctx context.Context, coll *Collector, ctrl *Controller, cf
 }
 
 // IsAllowedLocalClient enforces strict private management access:
-// allows loopback (ADB forward), wlan0 hotspot subnet (10.42.0.0/24), and usb0 NCM subnet (192.168.68.0/24).
+// allows loopback (ADB forward), live usb0 / wlan0 local subnets (including custom subnets such as 10.191.17.0/24),
+// plus legacy defaults (10.42.0.0/24, 192.168.68.0/24, 192.168.69.0/24).
 // Blocks any access coming from cellular wwan0 or external networks.
 func IsAllowedLocalClient(remoteAddr string) bool {
 	host := remoteAddr
@@ -293,6 +294,22 @@ func IsAllowedLocalClient(remoteAddr string) bool {
 	}
 	if ip.IsLoopback() {
 		return true
+	}
+	// Dynamically allow whatever IPv4 subnet is configured on local host-facing usb0 / wlan0
+	for _, ifName := range []string{"usb0", "wlan0"} {
+		iface, err := net.InterfaceByName(ifName)
+		if err != nil {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP.To4() != nil && ipNet.Contains(ip) {
+				return true
+			}
+		}
 	}
 	allowedCIDRs := []string{
 		"10.42.0.0/24",

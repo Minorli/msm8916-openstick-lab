@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -140,8 +141,37 @@ func (c *Controller) ConnectWiFiSTA(ctx context.Context, ssid, password string) 
 	return nil
 }
 
+// DetectUSBGatewayIP returns the stick's configured usb0 IPv4 gateway address
+// (checking NetworkManager's `usb` profile first so pending IP changes apply immediately,
+// then live `usb0` interface, falling back to 192.168.68.1).
+func (c *Controller) DetectUSBGatewayIP(ctx context.Context) string {
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "ipv4.addresses", "con", "show", "usb"); err == nil {
+		for _, line := range nonEmptyLines(out) {
+			parts := SplitNMCLITerse(line, 2)
+			if len(parts) == 2 && parts[0] == "ipv4.addresses" {
+				raw := strings.TrimSpace(strings.SplitN(parts[1], ",", 2)[0])
+				ipStr := strings.TrimSpace(strings.SplitN(raw, "/", 2)[0])
+				if ip := net.ParseIP(ipStr); ip != nil && ip.To4() != nil {
+					return ip.String()
+				}
+			}
+		}
+	}
+	if iface, err := net.InterfaceByName("usb0"); err == nil {
+		if addrs, err := iface.Addrs(); err == nil {
+			for _, a := range addrs {
+				if ipNet, ok := a.(*net.IPNet); ok && ipNet.IP.To4() != nil {
+					return ipNet.IP.String()
+				}
+			}
+		}
+	}
+	return "192.168.68.1"
+}
+
 func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode, homeDNS string, domains []string) error {
-	content := BuildOption121AndDNSConfig(subnets, mode, homeDNS, domains)
+	gw := c.DetectUSBGatewayIP(ctx)
+	content := BuildOption121AndDNSConfigWithGateway(subnets, mode, homeDNS, domains, gw)
 	if content == "" {
 		_ = os.Remove(Option121ConfPath)
 	} else {
@@ -156,6 +186,8 @@ func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode
 	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "usb")
 	_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "down")
 	time.Sleep(800 * time.Millisecond)
+	_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "up")
+	time.Sleep(300 * time.Millisecond)
 	_, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "usb")
 	return err
 }
