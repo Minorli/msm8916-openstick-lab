@@ -1,7 +1,7 @@
 import Charts
 import SwiftUI
 
-extension LabDiagnosticsView {
+extension DeviceView {
     var liveProbeCard: some View {
         DisclosureGroup(isExpanded: $showDiagnosticsSection) {
             VStack(alignment: .leading, spacing: 10) {

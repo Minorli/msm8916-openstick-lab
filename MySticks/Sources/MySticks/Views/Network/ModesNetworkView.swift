@@ -1,5 +1,14 @@
 import SwiftUI
 
+enum NetworkTab: String, CaseIterable, Identifiable {
+    case access = "上网方式"
+    case cellular = "蜂窝"
+    case wifi = "Wi-Fi"
+    case home = "回家"
+    case usb = "USB"
+    var id: String { rawValue }
+}
+
 struct ModesNetworkView: View {
     @Bindable var store: StickStore
     let stick: StickDevice
@@ -23,17 +32,36 @@ struct ModesNetworkView: View {
     @State var showWGEditor: Bool = false
     @State var showUSBProtocols: Bool = false
 
+    @State var tab: NetworkTab = .access
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                workModeSection
-                wireGuardSection
-                homeSplitRoutingSection
-                cellularSection
-                wifiRadioSection
-                usbProtocolSection
+        VStack(spacing: 0) {
+            SectionTabBar(tabs: NetworkTab.allCases, selection: $tab) { $0.rawValue }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    switch tab {
+                    case .access:
+                        workModeSection
+                        Text("出行场景的一键组合见「出行 → 场景预设」。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    case .cellular:
+                        cellularSection
+                        RadioPolicyCard(store: store, stick: stick)
+                        EUICCCard(store: store, stick: stick)
+                    case .wifi:
+                        wifiRadioSection
+                        WebPINCard(store: store, stick: stick)
+                        GatewayTrialCard(store: store, stick: stick, interface: .hotspot)
+                    case .home:
+                        wireGuardSection
+                        homeSplitRoutingSection
+                    case .usb:
+                        usbProtocolSection
+                        GatewayTrialCard(store: store, stick: stick, interface: .usb)
+                    }
+                }
+                .padding(20)
             }
-            .padding(20)
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { syncDrafts() }

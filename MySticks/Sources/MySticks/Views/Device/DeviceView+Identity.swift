@@ -1,7 +1,7 @@
 import Charts
 import SwiftUI
 
-extension LabDiagnosticsView {
+extension DeviceView {
     // MARK: - 1. Device & SIM Identity
 
     var simIdentityCard: some View {

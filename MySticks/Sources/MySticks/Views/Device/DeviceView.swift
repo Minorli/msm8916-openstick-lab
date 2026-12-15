@@ -1,0 +1,53 @@
+import Charts
+import SwiftUI
+
+struct DeviceView: View {
+    @Bindable var store: StickStore
+    let stick: StickDevice
+
+    @State var revealSensitiveIdentity: Bool = false
+    @State var showServiceSection: Bool = false
+    @State var showDiagnosticsSection: Bool = false
+    @State var showAdvancedTools: Bool = false
+    @State var showEventLog: Bool = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                simIdentityCard
+                rfDetailCard
+                securityCard
+                maintenanceCard
+                serviceManagementCard
+                dangerZoneCard
+                Text("开发者工具")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 6)
+                liveProbeCard
+                advancedToolsCard
+                eventLogCard
+            }
+            .padding(20)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    func metricCell(_ title: String, _ value: String, _ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+            Text(subtitle)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
+    }
+}

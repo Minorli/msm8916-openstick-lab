@@ -28,6 +28,10 @@ struct MySticksApp: App {
             }
         }
 
+        Settings {
+            SettingsView(store: store)
+        }
+
         MenuBarExtra {
             MenuBarPopoverView(store: store)
         } label: {

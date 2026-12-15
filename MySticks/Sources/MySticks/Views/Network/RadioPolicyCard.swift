@@ -1,7 +1,12 @@
-import Charts
 import SwiftUI
 
-extension LabDiagnosticsView {
+/// LTE band and 2G/3G fallback policy, moved from the device page to 网络 → 蜂窝.
+struct RadioPolicyCard: View {
+    @Bindable var store: StickStore
+    let stick: StickDevice
+    @State private var selectedBands: Set<String> = []
+    @State private var lock4GOnly = false
+
     var availableBandTokens: [String] {
         let mapped = stick.supportedBands.compactMap { raw -> String? in
             let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -25,12 +30,10 @@ extension LabDiagnosticsView {
         !selectedBands.isEmpty && selectedBands.count < availableBandTokens.count
     }
 
-    // MARK: - 4. RF & Hardware Controls
-
-    var radioAndHardwareCard: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("射频与硬件")
+                Text("频段与制式")
                     .font(.headline)
                 Spacer()
                 if !stick.allowedMode.isEmpty {
@@ -94,53 +97,22 @@ extension LabDiagnosticsView {
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
-
-            Toggle(isOn: Binding(
-                get: { stick.ledsMuted },
-                set: { _ in store.toggleLEDsMuted(for: stick.id) }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("夜间熄灯")
-                        .font(.subheadline)
-                    Text("关闭机身指示灯；关闭此选项后恢复出厂闪烁状态。")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .toggleStyle(.switch)
-            .disabled(!stick.isLiveHardware)
-
-            Divider()
-
-            HStack(spacing: 10) {
-                Button {
-                    store.softResetModem(for: stick.id)
-                } label: {
-                    Label("重置基带", systemImage: "antenna.radiowaves.left.and.right.circle")
-                }
-                .controlSize(.small)
-                .disabled(!stick.isLiveHardware || store.isBusyAction)
-
-                Button(role: .destructive) {
-                    confirmReboot = true
-                } label: {
-                    Label("重启设备", systemImage: "restart.circle")
-                }
-                .controlSize(.small)
-                .disabled(!stick.isLiveHardware || store.isBusyAction)
-                .confirmationDialog("重启 \(stick.label)？", isPresented: $confirmReboot) {
-                    Button("重启", role: .destructive) {
-                        store.rebootStick(for: stick.id)
-                    }
-                    Button("取消", role: .cancel) {}
-                }
-
-                Spacer()
-                Text("重启前会自动保存当前流量统计。")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
         }
         .cardStyle()
+        .onAppear(perform: syncDrafts)
+        .onChange(of: stick.id) { _, _ in syncDrafts() }
+    }
+
+    private func syncDrafts() {
+        if !stick.currentBands.isEmpty {
+            let lte = stick.currentBands.filter { $0.hasPrefix("eutran-") }
+            if !lte.isEmpty { selectedBands = Set(lte) }
+        }
+        if selectedBands.isEmpty {
+            selectedBands = Set(availableBandTokens)
+        }
+        if !stick.allowedMode.isEmpty {
+            lock4GOnly = (stick.allowedMode.contains("allowed: 4g;") && !stick.allowedMode.contains("3g"))
+        }
     }
 }

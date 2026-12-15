@@ -164,9 +164,11 @@ extension ModesNetworkView {
             }
 
             HStack {
-                Toggle("Mac 断开 Wi-Fi 时自动切为全部流量", isOn: $store.autoSwitch4GOnWiFiLoss)
-                    .toggleStyle(.switch)
+                Text("Mac 断开 Wi-Fi 时自动切为全部流量：\(store.autoSwitch4GOnWiFiLoss ? "开" : "关")")
                     .font(.subheadline)
+                Button("在出行中设置") { store.selectedSection = .travel }
+                    .buttonStyle(.link)
+                    .font(.caption)
                 Spacer()
                 Label(store.macWiFiOnline ? "Wi-Fi 在线" : "Wi-Fi 已断开", systemImage: store.macWiFiOnline ? "wifi" : "wifi.slash")
                     .font(.caption)

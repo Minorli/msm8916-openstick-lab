@@ -3,22 +3,20 @@ import SwiftUI
 
 enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case overview = "概览"
-    case travel = "出行助手"
-    case modes = "网络"
-    case messages = "短信"
-    case phone = "通话"
-    case lab = "设备与诊断"
+    case comms = "通信"
+    case network = "网络"
+    case travel = "出行"
+    case device = "设备"
 
     var id: String { rawValue }
 
     var symbol: String {
         switch self {
         case .overview: return "gauge.with.dots.needle.67percent"
+        case .comms: return "message.fill"
+        case .network: return "network"
         case .travel: return "point.3.connected.trianglepath.dotted"
-        case .modes: return "network"
-        case .messages: return "message.fill"
-        case .phone: return "phone.fill"
-        case .lab: return "cpu"
+        case .device: return "cpu"
         }
     }
 }

@@ -9,7 +9,9 @@ final class StickStore {
     var sticks: [StickDevice]
     var selectedStickID: String
     var selectedSection: SidebarSection = .overview
-    var showSpeedInMenuBar: Bool = true
+    var showSpeedInMenuBar: Bool = UserDefaults.standard.object(forKey: "mysticks.menuSpeed") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showSpeedInMenuBar, forKey: "mysticks.menuSpeed") }
+    }
     var demoModeEnabled: Bool = false
     var isRefreshingLive: Bool = false
     var isBusyAction: Bool = false

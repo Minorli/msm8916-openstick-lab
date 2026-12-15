@@ -1,16 +1,11 @@
 import SwiftUI
-import ServiceManagement
 
 struct TravelView: View {
     @Bindable var store: StickStore
     let stick: StickDevice
     @State private var preset: TravelPreset = .hotel
     @State private var location = ""
-    @State private var gateway = ""
-    @State private var hotspotGateway = ""
-    @AppStorage("mysticks.menuOnly") private var menuOnly = false
     @State private var domain = ""
-    @State private var login = SMAppService.mainApp.status == .enabled
 
     var body: some View {
         ScrollView {
@@ -20,22 +15,9 @@ struct TravelView: View {
                 failover
                 positioning
                 history
-                Toggle("仅在菜单栏常驻，隐藏 Dock 图标", isOn: $menuOnly)
-                    .onChange(of: menuOnly) { _, enabled in NSApp.setActivationPolicy(enabled ? .accessory : .regular) }
-                Toggle("登录 Mac 时启动 MySticks",isOn:$login)
-                    .onChange(of:login) { _, enabled in
-                        guard enabled != (SMAppService.mainApp.status == .enabled) else { return }
-                        do {
-                            if enabled { try SMAppService.mainApp.register() }
-                            else { try SMAppService.mainApp.unregister() }
-                        } catch {
-                            login = SMAppService.mainApp.status == .enabled
-                            store.showToast("请在系统设置中检查登录项权限")
-                        }
-                    }
             }.padding(20)
         }
-        .onChange(of:stick.id) { _,_ in store.dnsResult = ""; gateway = ""; hotspotGateway = ""; domain = "" }
+        .onChange(of:stick.id) { _,_ in store.dnsResult = ""; domain = "" }
     }
     private func state(_ value:Bool?) -> String {
         guard let value else { return "待验证" }
@@ -127,7 +109,7 @@ struct TravelView: View {
         }
     }
     private var plans: some View {
-        PanelCard("出行预设","suitcase") {
+        PanelCard("场景预设","suitcase") {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:3),spacing:8) {
                 ForEach(TravelPreset.allCases) { p in
                     Button { preset=p } label: {
@@ -151,23 +133,12 @@ struct TravelView: View {
                 Button("试用 90 秒") { store.startPlan(preset.plan,id:stick.id) }.buttonStyle(.borderedProminent)
                     .disabled(stick.isRoaming && !preset.plan.route.isEmpty)
             }
-            Divider()
-            HStack {
-                TextField("USB 网关，如 10.167.9.1/24",text:$gateway)
-                Button("试用新网段") { store.startPlan(NetworkPlan(gateway:gateway),id:stick.id) }.disabled(gateway.isEmpty)
-            }
-            HStack {
-                TextField("热点网关，如 10.43.0.1/24", text: $hotspotGateway)
-                Button("试用热点网段") {
-                    store.startPlan(NetworkPlan(hotspot_gateway: hotspotGateway), id: stick.id)
-                }.disabled(hotspotGateway.isEmpty || stick.wifiRole != .hotspotAP)
-            }
-            Text("通过 USB 调整已开启的热点。连接会短暂中断，请重新连接并核对新地址和证书指纹。")
+            Text("USB 与热点网段的试用在「网络 → USB / Wi-Fi」中。")
                 .font(.caption).foregroundStyle(.secondary)
         }.disabled(!stick.isConnected || store.demoModeEnabled || store.isBusyAction || stick.trialUntil != 0)
     }
     private var failover: some View {
-        PanelCard("故障接管","arrow.triangle.swap") {
+        PanelCard("自动接管 · 全部设备","arrow.triangle.swap") {
             Toggle("Mac 断开 Wi-Fi 后自动使用 4G",isOn:$store.autoSwitch4GOnWiFiLoss)
             Stepper("本次自动接管预算  \(store.autoBudgetMB) MB",value:$store.autoBudgetMB,in:100...10000,step:100)
             Toggle("主棒离线或蜂窝失效时切换至备用棒",isOn:$store.enableStandby)

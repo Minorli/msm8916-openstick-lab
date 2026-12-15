@@ -76,6 +76,23 @@ extension OverviewView {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
+
+                if stick.isConnected {
+                    Button {
+                        store.selectedSection = .travel
+                    } label: {
+                        if let report = store.preflight[stick.id] {
+                            Label("自检：\(report.verdict)", systemImage: report.ready ? "checkmark.seal" : "exclamationmark.triangle")
+                                .foregroundStyle(report.ready ? Color.green : Color.orange)
+                        } else {
+                            Label("尚未运行出发前自检", systemImage: "checklist")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.medium))
+                    .help("在「出行」中查看自检清单")
+                }
             }
 
             Spacer()
@@ -190,7 +207,7 @@ extension OverviewView {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("流量统计")
+                Text("流量")
                     .font(.headline)
                 Spacer()
                 Menu {
@@ -226,6 +243,23 @@ extension OverviewView {
                 Text("配额 \(Int(stick.monthlyLimitGB)) GB")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+            }
+
+            if stick.dailyTraffic.isEmpty {
+                Text("产生蜂窝流量后将自动保留近 30 天的按日用量。")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            } else {
+                Chart(stick.dailyTraffic.suffix(14)) { pt in
+                    BarMark(
+                        x: .value("日期", pt.shortDate),
+                        y: .value("流量 (MB)", pt.totalMB)
+                    )
+                    .foregroundStyle(Color.blue.gradient)
+                    .cornerRadius(4)
+                }
+                .chartYAxisLabel("MB")
+                .frame(height: 110)
             }
 
             Divider()
