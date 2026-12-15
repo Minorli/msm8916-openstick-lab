@@ -39,7 +39,7 @@ final class StickStore {
     private var bundledPayload: BundledAgentPayload?
     private var autoSyncedBoardKeys: Set<String> = []
     private var seenIncomingSMSKeys: Set<String> = []
-    private var readSMSKeys: Set<String> = []
+    private var readSMSKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "mysticks.readSMSKeys") ?? [])
     private var seenIncomingCallKeys: Set<String> = []
     private var simulatedSMSAdded: Set<String> = []
     private var wakeObserver: NSObjectProtocol?
@@ -1152,15 +1152,21 @@ final class StickStore {
     // MARK: - SMS
 
     func markThreadRead(contact: String, stickID: String) {
+        var added = false
         updateStick(stickID) { stick in
             guard let tIdx = stick.smsThreads.firstIndex(where: { $0.contact == contact }) else { return }
             for mIdx in stick.smsThreads[tIdx].messages.indices {
                 stick.smsThreads[tIdx].messages[mIdx].isRead = true
                 let k = stick.smsThreads[tIdx].messages[mIdx].storageKey
                 if !k.isEmpty {
-                    readSMSKeys.insert("\(stickID)|\(k)")
+                    if readSMSKeys.insert("\(stickID)|\(k)").inserted {
+                        added = true
+                    }
                 }
             }
+        }
+        if added {
+            UserDefaults.standard.set(Array(readSMSKeys), forKey: "mysticks.readSMSKeys")
         }
     }
 

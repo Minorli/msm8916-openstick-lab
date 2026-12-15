@@ -33,9 +33,20 @@ struct MessagesView: View {
             if selectedContact == nil {
                 selectedContact = stick.smsThreads.first?.contact
             }
+            if let contact = selectedContact ?? stick.smsThreads.first?.contact {
+                store.markThreadRead(contact: contact, stickID: stick.id)
+            }
         }
         .onChange(of: stick.id) { _, _ in
             selectedContact = stick.smsThreads.first?.contact
+            if let contact = selectedContact {
+                store.markThreadRead(contact: contact, stickID: stick.id)
+            }
+        }
+        .onChange(of: stick.smsThreads.count) { _, _ in
+            if let contact = selectedContact ?? stick.smsThreads.first?.contact {
+                store.markThreadRead(contact: contact, stickID: stick.id)
+            }
         }
     }
 

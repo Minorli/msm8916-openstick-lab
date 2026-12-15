@@ -276,7 +276,7 @@ struct LabDiagnosticsView: View {
                 }
 
                 if isBandRestricted || lock4GOnly {
-                    Label("跨省或境外出行前建议点击「自动（全频段）」，避免因当地频段或制式不同导致无信号。", systemImage: "airplane.departure")
+                    Label("锁纯 4G 会禁用 3G/2G 语音回落（可能影响来电接通），跨省或境外出行建议恢复「自动（全频段）」。", systemImage: "exclamationmark.triangle")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }

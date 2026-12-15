@@ -373,6 +373,10 @@ func (c *Controller) SetRadioPolicy(ctx context.Context, allowedMode string, ban
 			}
 		}
 	}
+	if mode != "" || len(bands) > 0 {
+		time.Sleep(1500 * time.Millisecond)
+		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
+	}
 	return nil
 }
 
