@@ -24,9 +24,15 @@ extension StickStore {
             let drift = Int(nowUnix - st.systemTimeUnix)
 
             // P0.1: Auto-sync stick RTC clock whenever drift > 5 seconds (prevents WireGuard/TLS failures!)
+            var clockSynced = false
             if abs(drift) > 5 && (st.trialUntil ?? 0) == 0 {
-                try await httpClient.syncSystemTime(unix: nowUnix, for: stickID)
-                appendLog(to: stickID, level: .ok, message: "检测到棒内无电池时钟偏差 \(drift)s，已自动对齐至 Mac 标准时间")
+                do {
+                    try await httpClient.syncSystemTime(unix: nowUnix, for: stickID)
+                    clockSynced = true
+                    appendLog(to: stickID, level: .ok, message: "检测到棒内无电池时钟偏差 \(drift)s，已自动对齐至 Mac 标准时间")
+                } catch {
+                    appendLog(to: stickID, level: .warn, message: "自动对时失败，稍后重试：\(error.localizedDescription)")
+                }
             }
 
             let wantsConfig = !configRead.contains(stickID) && baseURL.contains("127.0.0.1")
@@ -131,7 +137,7 @@ extension StickStore {
                 s.imsi = st.imsi ?? ""
                 s.ownNumber = st.ownNumber ?? ""
                 s.transport = baseURL.contains("127.0.0.1") ? .stickdHTTP : .usbEthernet
-                s.systemTimeDriftSec = abs(drift) > 5 ? 0 : drift
+                s.systemTimeDriftSec = clockSynced ? 0 : drift
                 s.registrationState = st.registrationState
                 if let opCode = st.operatorCode, !opCode.isEmpty { s.operatorCode = opCode }
                 if let de = st.dataEnabled { s.dataEnabled = de }

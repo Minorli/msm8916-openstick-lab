@@ -89,7 +89,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key>
     <string>GENERATED</string>
     <key>CFBundleVersion</key>
-    <string>101</string>
+    <string>GENERATED</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>NSPrincipalClass</key>
@@ -113,7 +113,14 @@ if (manifest["sha256"]!=hashlib.sha256(binary).hexdigest()
 print(manifest["agent_version"])
 CHECK
 )
+BUILD_NUM=$(python3 - "$VERSION" <<'BN'
+import sys
+major, minor, patch = map(int, sys.argv[1].split("."))
+print(major * 10000 + minor * 100 + patch)
+BN
+)
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$CONTENTS_DIR/Info.plist"
+plutil -replace CFBundleVersion -string "$BUILD_NUM" "$CONTENTS_DIR/Info.plist"
 plutil -lint "$CONTENTS_DIR/Info.plist"
 
 # Ad-hoc sign and refresh LaunchServices icon cache so Dock/Finder display AppIcon immediately

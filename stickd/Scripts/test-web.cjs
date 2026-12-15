@@ -111,3 +111,19 @@ test('PIN lockout shows a countdown and blocks retries', async () => {
   await context.submitPin()
   assert.equal(calls, 1)
 })
+
+test('hotspot Wi-Fi scan 409 offers manual SSID connection', async () => {
+  const { field, context } = page(async () => ({
+    status: 409, ok: false,
+    async json() { return { error: '热点连接中扫描会中断当前 Wi-Fi，请改用 USB 扫描或手动输入网络名连接' } }
+  }))
+  const nodes = []
+  field('wifiList').replaceChildren = () => { nodes.length = 0 }
+  field('wifiList').append = n => nodes.push(n)
+  context.document.createElement = tag => ({ tag, style: {} })
+  await context.scanWifi()
+  assert.equal(nodes.length, 2)
+  assert.match(nodes[0].textContent, /热点连接中/)
+  assert.equal(nodes[1].tag, 'button')
+  assert.equal(nodes[1].textContent, '手动输入 Wi-Fi 名称连接')
+})

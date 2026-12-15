@@ -189,7 +189,8 @@ func (s *Server) access(next http.Handler) http.Handler {
 		}
 		if origin := r.Header.Get("Origin"); origin != "" {
 			u, err := url.Parse(origin)
-			if err != nil || u.Host != r.Host || net.ParseIP(u.Hostname()) == nil {
+			allowedHost := u != nil && (net.ParseIP(u.Hostname()) != nil || (u.Hostname() == "localhost" && isLoopback(r)))
+			if err != nil || u.Host != r.Host || !allowedHost {
 				writeError(w, 403, "来源不匹配")
 				return
 			}

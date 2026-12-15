@@ -75,6 +75,10 @@ func (s *Server) handleHotspot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWiFiScan(w http.ResponseWriter, r *http.Request) {
+	if r.Context().Value(apContext{}) == true {
+		writeError(w, http.StatusConflict, "热点连接中扫描会中断当前 Wi-Fi，请改用 USB 扫描或手动输入网络名连接")
+		return
+	}
 	nets, err := s.Controller.ScanWiFi(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

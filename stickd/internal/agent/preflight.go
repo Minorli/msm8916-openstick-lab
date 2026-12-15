@@ -174,9 +174,12 @@ func Preflight(st StatusSnapshot, cfg AgentConfig, trialUntil int64, f preflight
 		add("power", "供电与温度", "ok", "温度与供电正常", true)
 	}
 
-	if st.TrafficWarning != "" {
+	switch {
+	case cfg.UserDisabledData || cfg.AirplaneMode:
+		add("traffic", "流量统计", "ok", "当前未启用蜂窝数据", false)
+	case st.TrafficWarning != "":
 		add("traffic", "流量统计", "warn", st.TrafficWarning, false)
-	} else {
+	default:
 		add("traffic", "流量统计", "ok", "按 "+firstNonEmpty(st.TrafficSource, "设备")+" 计数", false)
 	}
 

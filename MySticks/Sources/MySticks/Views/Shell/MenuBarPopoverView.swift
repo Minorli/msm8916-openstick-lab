@@ -4,6 +4,7 @@ import SwiftUI
 struct MenuBarPopoverView: View {
     @Bindable var store: StickStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let stick = store.selectedStick
@@ -118,7 +119,10 @@ struct MenuBarPopoverView: View {
             Divider()
 
             HStack {
-                SettingsLink {
+                Button {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openSettings()
+                } label: {
                     Image(systemName: "gearshape")
                         .font(.caption.weight(.semibold))
                 }

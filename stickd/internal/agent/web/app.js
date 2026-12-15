@@ -226,7 +226,25 @@ async function scanWifi(){
       row.textContent=n.ssid+' · '+n.signal+'% · '+n.security;
       row.onclick=()=>connectWifi(n.ssid); box.append(row);
     }
-  }catch(e){box.innerHTML='<div class="sub">扫描失败: '+esc(e.message)+'</div>';}
+  }catch(e){
+    box.replaceChildren();
+    const note=document.createElement('div');
+    note.className='sub';
+    note.textContent=e.status===409 ? e.message : ('扫描失败: '+e.message);
+    box.append(note);
+    if(e.status===409){
+      const btn=document.createElement('button');
+      btn.className='sm';
+      btn.textContent='手动输入 Wi-Fi 名称连接';
+      btn.onclick=connectManualWifi;
+      box.append(btn);
+    }
+  }
+}
+async function connectManualWifi(){
+  const ssid=prompt('输入要连接的 2.4 GHz Wi-Fi 名称（SSID）：','');
+  if(!ssid||!ssid.trim())return;
+  await connectWifi(ssid.trim());
 }
 async function connectWifi(ssid){
   const pwd=prompt('输入「'+ssid+'」密码（开放网络留空）：','');

@@ -251,9 +251,9 @@ func (s *Server) once(key, kind string, args any, fn func() (string, error)) (st
 		// Nothing reached the network. Free the key and report the real cause.
 		recent = recent[:len(recent)-1]
 		if e := persistJSON(path, recent); e != nil {
-			return "", errors.Join(sure.error, e)
+			return "", definite(errors.Join(sure.error, e))
 		}
-		return "", sure.error
+		return "", sure
 	}
 	if err != nil {
 		return "", fmt.Errorf("结果待确认，请检查设备记录，勿重复提交")

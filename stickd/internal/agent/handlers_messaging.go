@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -46,6 +47,11 @@ func (s *Server) handleSendSMS(w http.ResponseWriter, r *http.Request) {
 		return id, nil
 	})
 	if err != nil {
+		var sure definiteError
+		if errors.As(err, &sure) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -101,6 +107,11 @@ func (s *Server) handleVoiceDial(w http.ResponseWriter, r *http.Request) {
 	}
 	callID, err := s.once(r.Header.Get("Idempotency-Key"), "dial", req, func() (string, error) { return s.Controller.DialCall(r.Context(), req.Number) })
 	if err != nil {
+		var sure definiteError
+		if errors.As(err, &sure) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

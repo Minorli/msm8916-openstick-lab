@@ -145,7 +145,6 @@ extension StickStore {
         runHardwareAction(stickID: id, label: "重置设备令牌") {
             await self.ensureHTTPChannel(for: id)
             try await self.httpClient.rotateDeviceToken(for: id)
-            await MainActor.run { self.showToast("已重置设备令牌") }
         }
     }
 
