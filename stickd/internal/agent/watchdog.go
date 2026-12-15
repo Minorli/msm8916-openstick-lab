@@ -105,7 +105,8 @@ func ensureHotspotUp(ctx context.Context, ctrl *Controller) {
 }
 
 // healStuckModem recovers MSM8916 baseband when cold/soft boot leaves QMI DMS in
-// "shutting-down"/"low-power"/"offline" or ModemManager stuck in "sim-missing" even though SIM is present.
+// "shutting-down"/"low-power"/"offline", or leaves DMS UIM stuck in "not-present"/"UimUninitialized"
+// even though QMI UIM sees the SIM present (which causes ModemManager to fail with sim-missing).
 func healStuckModem(ctx context.Context, ctrl *Controller) bool {
 	if ctrl == nil || ctrl.Runner == nil || ctrl.AirplaneMode {
 		return false
@@ -120,45 +121,49 @@ func healStuckModem(ctx context.Context, ctrl *Controller) bool {
 	dmsStuck := strings.Contains(opOut, "'shutting-down'") ||
 		strings.Contains(opOut, "'low-power'") ||
 		strings.Contains(opOut, "'offline'")
-	if dmsStuck {
-		log.Printf("[modem-heal] QMI DMS stuck (%s); setting operating mode to online and restarting ModemManager", firstNonEmptyLine(opOut))
-		_, _ = ctrl.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-set-operating-mode=online")
-		time.Sleep(2 * time.Second)
-		_, _ = ctrl.Runner.Run(ctx, "systemctl", "restart", "ModemManager")
-		time.Sleep(5 * time.Second)
-		_, _ = ctrl.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
-		return true
+
+	uimOut, uimErr := ctrl.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-get-card-status")
+	simPresent := (uimErr == nil && strings.Contains(uimOut, "Card state: 'present'"))
+
+	dmsUIMOut, dmsUIMErr := ctrl.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-uim-get-state")
+	dmsUIMUninitialized := dmsUIMErr != nil || !strings.Contains(dmsUIMOut, "'initialization-completed'")
+
+	mmOut, _ := ctrl.Runner.Run(ctx, "mmcli", "-m", "any", "-K")
+	mmSimMissing := strings.Contains(mmOut, "sim-missing")
+
+	if !dmsStuck && !(simPresent && (dmsUIMUninitialized || mmSimMissing)) {
+		return false
 	}
 
-	// If ModemManager reports sim-missing while QMI UIM actually sees the SIM present, restart ModemManager.
-	mmOut, _ := ctrl.Runner.Run(ctx, "mmcli", "-m", "any", "-K")
-	if strings.Contains(mmOut, "sim-missing") {
-		uimOut, uimErr := ctrl.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-get-card-status")
-		if uimErr == nil && strings.Contains(uimOut, "Card state: 'present'") {
-			log.Printf("[modem-heal] ModemManager reported sim-missing while QMI UIM sees SIM present; restarting ModemManager")
-			_, _ = ctrl.Runner.Run(ctx, "systemctl", "restart", "ModemManager")
-			time.Sleep(5 * time.Second)
-			_, _ = ctrl.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
-			return true
-		}
-	}
-	return false
+	log.Printf("[modem-heal] recovering baseband (dmsStuck=%v simPresent=%v dmsUIMBad=%v mmSimMissing=%v)", dmsStuck, simPresent, dmsUIMUninitialized, mmSimMissing)
+	_, _ = ctrl.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-set-operating-mode=online")
+	_, _ = ctrl.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-sim-power-off=1")
+	time.Sleep(600 * time.Millisecond)
+	_, _ = ctrl.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-sim-power-on=1")
+	time.Sleep(2500 * time.Millisecond)
+	_, _ = ctrl.Runner.Run(ctx, "systemctl", "restart", "ModemManager")
+	time.Sleep(7 * time.Second)
+	_, _ = ctrl.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
+	return true
 }
 
 // StartZombieBearerWatchdog periodically checks baseband boot health + cellular data-plane liveness.
-// 1) Automatically recovers MSM8916 cold-boot DMS shutting-down / false sim-missing within seconds of rmtfs ready.
+// 1) Automatically recovers MSM8916 cold-boot DMS shutting-down / DMS UIM UimUninitialized within seconds of rmtfs ready.
 // 2) Probes cellular connectivity (CN + Global targets) with exponential backoff when connected.
 func StartZombieBearerWatchdog(ctx context.Context, coll *Collector, ctrl *Controller) {
-	// Fast boot-time baseband self-heal loop (checks every 10s for first 90s while rmtfs/ModemManager settle)
+	// Boot-time baseband self-heal loop (spaced at 20s so an in-progress ModemManager init is never interrupted)
 	go func() {
-		for attempt := 0; attempt < 9; attempt++ {
+		for attempt := 0; attempt < 6; attempt++ {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(10 * time.Second):
+			case <-time.After(20 * time.Second):
+			}
+			mmOut, _ := ctrl.Runner.Run(ctx, "mmcli", "-m", "any", "-K")
+			if strings.Contains(mmOut, "modem.generic.state                             : connected") {
+				return
 			}
 			if healStuckModem(ctx, ctrl) {
-				// If WireGuard home tunnel is configured but not up yet, nudge it after modem heals
 				if _, conf, act := WireGuardState(ctx, ctrl.Runner); conf && !act {
 					log.Printf("[modem-heal] modem recovered; restarting mysticks-wg-home.service")
 					_, _ = ctrl.Runner.Run(ctx, "systemctl", "restart", "--no-block", "mysticks-wg-home.service")
