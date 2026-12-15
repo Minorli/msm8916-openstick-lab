@@ -207,15 +207,7 @@ func (s *Server) access(next http.Handler) http.Handler {
 
 // Only commands independent of the rollback snapshot may run during a trial.
 // New mutations default to blocked until their interaction with rollback is known.
-func allowedDuringTrial(path string) bool {
-	switch path {
-	case "/api/v1/network/trial", "/api/v1/system/leds", "/api/v1/traffic/reset",
-		"/api/v1/sms/send", "/api/v1/sms/delete", "/api/v1/sms/webhook",
-		"/api/v1/voice/hangup", "/api/v1/voice/accept", "/api/v1/voice/dtmf", "/api/v1/voice/clear":
-		return true
-	}
-	return false
-}
+func allowedDuringTrial(path string) bool { return policyFor(path).DuringTrial }
 
 func (s *Server) commandGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -224,24 +216,23 @@ func (s *Server) commandGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !isLoopback(r) && (path == "/api/v1/vpn/wireguard" || path == "/api/v1/auth/pin" || path == "/api/v1/logs" || path == "/api/v1/sms/webhook" || path == "/api/v1/usb/protocol" || strings.HasPrefix(path, "/api/v1/euicc/")) {
+		policy := policyFor(path)
+		if policy.MacOnly && !isLoopback(r) {
 			writeError(w, 403, "请使用已连接的 Mac 操作")
 			return
 		}
 		if r.Method == "GET" {
-			switch path {
-			case "/api/v1/status", "/api/v1/preflight", "/api/v1/version", "/api/v1/sms/archive", "/api/v1/auth/pin", "/api/v1/sms/webhook", "/api/v1/vpn/wireguard", "/api/v1/euicc/info", "/api/v1/diagnostics", "/api/v1/logs":
+			if policy.Read {
 				next.ServeHTTP(w, r)
-				return
-			default:
+			} else {
 				writeError(w, 405, "需要 POST")
-				return
 			}
+			return
 		} else if r.Method != "POST" {
 			writeError(w, 405, "方法无效")
 			return
 		}
-		if path == "/api/v1/auth/verify" {
+		if policy.NoLock {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -251,7 +242,7 @@ func (s *Server) commandGate(next http.Handler) http.Handler {
 				writeError(w, 409, "请重新连接并验证设备")
 				return
 			}
-			if !isLoopback(r) && (path == "/api/v1/vpn/wireguard" || path == "/api/v1/work-mode" || path == "/api/v1/wifi/connect" || path == "/api/v1/routes/home" || path == "/api/v1/wifi/hotspot") {
+			if policy.PlanOnly && !isLoopback(r) {
 				// The browser uses the restricted network plan endpoint.
 				writeError(w, 403, "请使用网络试用")
 				return
@@ -267,7 +258,7 @@ func (s *Server) commandGate(next http.Handler) http.Handler {
 		if r.Context().Err() != nil {
 			return
 		}
-		if c.trial.until() != 0 && !allowedDuringTrial(path) {
+		if c.trial.until() != 0 && !policy.DuringTrial {
 			writeError(w, 409, "请先确认或回退试用配置")
 			return
 		}

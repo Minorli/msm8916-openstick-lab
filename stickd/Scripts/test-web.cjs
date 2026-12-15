@@ -4,8 +4,10 @@ const assert = require('node:assert/strict')
 const vm = require('node:vm')
 const { readFileSync } = require('node:fs')
 const { webcrypto } = require('node:crypto')
-const html = readFileSync(__dirname + '/../internal/agent/web/index.html', 'utf8')
-const script = new vm.Script(html.split('<script>')[1].split('</script>')[0].replace(/\nrefresh\(\);\s*setInterval\(refresh, 5000\);/, ''))
+const source = readFileSync(__dirname + '/../internal/agent/web/app.js', 'utf8')
+const boot = /\nrefresh\(\);\s*setInterval\(refresh, 5000\);/
+if (!boot.test(source)) throw new Error('app.js boot lines moved; update the test harness')
+const script = new vm.Script(source.replace(boot, ''))
 function page(fetch) {
   const elements = {}
   const field = id => elements[id] ??= { style: {}, value: '' }
