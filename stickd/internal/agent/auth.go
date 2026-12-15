@@ -147,7 +147,7 @@ func generateRandomPIN(digits int) string {
 // RequiresPIN supports address-only legacy tests. The live access middleware
 // identifies hotspot clients by ingress address and verified AP role.
 func RequiresPIN(remoteAddr, path string) bool {
-	if path == "/" || path == "/healthz" || path == "/api/v1/version" || path == "/api/v1/auth/verify" {
+	if policyFor(path).Public {
 		return false
 	}
 	if !strings.HasPrefix(path, "/api/") {
@@ -172,8 +172,7 @@ func trusted(r *http.Request) bool {
 // Every interface except loopback needs a credential: the paired Mac sends its
 // device token, a browser on the hotspot or USB network sends the PIN.
 func (s *Server) needsCredential(r *http.Request) bool {
-	switch r.URL.Path {
-	case "/api/v1/auth/verify", "/api/v1/version":
+	if policyFor(r.URL.Path).Public {
 		return false
 	}
 	if !strings.HasPrefix(r.URL.Path, "/api/") {

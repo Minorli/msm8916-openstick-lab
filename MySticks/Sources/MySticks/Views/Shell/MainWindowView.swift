@@ -73,7 +73,7 @@ struct MainWindowView: View {
                         HStack {
                             Label(section.rawValue, systemImage: section.symbol)
                             Spacer()
-                            if section == .messages && store.selectedStick.totalUnreadSMS > 0 {
+                            if section == .comms && store.selectedStick.totalUnreadSMS > 0 {
                                 Text("\(store.selectedStick.totalUnreadSMS)")
                                     .font(.caption2.weight(.semibold).monospacedDigit())
                                     .foregroundStyle(.white)
@@ -139,16 +139,14 @@ struct MainWindowView: View {
         switch store.selectedSection {
         case .overview:
             OverviewView(store: store, stick: store.selectedStick)
+        case .comms:
+            CommsView(store: store, stick: store.selectedStick)
+        case .network:
+            ModesNetworkView(store: store, stick: store.selectedStick)
         case .travel:
             TravelView(store: store, stick: store.selectedStick)
-        case .modes:
-            ModesNetworkView(store: store, stick: store.selectedStick)
-        case .messages:
-            MessagesView(store: store, stick: store.selectedStick)
-        case .phone:
-            PhoneView(store: store, stick: store.selectedStick)
-        case .lab:
-            LabDiagnosticsView(store: store, stick: store.selectedStick)
+        case .device:
+            DeviceView(store: store, stick: store.selectedStick)
         }
     }
 

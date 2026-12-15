@@ -118,10 +118,13 @@ struct MenuBarPopoverView: View {
             Divider()
 
             HStack {
-                Toggle("显示网速", isOn: $store.showSpeedInMenuBar)
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .font(.caption)
+                SettingsLink {
+                    Image(systemName: "gearshape")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("设置")
 
                 Spacer()
 
@@ -163,7 +166,7 @@ struct MenuBarPopoverView: View {
                         .font(.subheadline.weight(.semibold).monospacedDigit())
                     if stick.totalUnreadSMS > 0 {
                         Button {
-                            store.selectedSection = .messages
+                            store.selectedSection = .comms
                             openMainWindow()
                         } label: {
                             Label("\(stick.totalUnreadSMS)", systemImage: "message.fill")

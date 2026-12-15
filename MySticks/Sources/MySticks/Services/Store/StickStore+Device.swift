@@ -1,0 +1,255 @@
+import AppKit
+import Foundation
+import Observation
+import SwiftUI
+
+extension StickStore {
+    func triggerADBRecovery(for id: String) {
+        setUSBProtocol(.cdcNCM, for: id)
+    }
+
+    // MARK: - Embedded Agent Deploy / Upgrade / Uninstall
+
+    func deployOrUpgradeAgent(for id: String) {
+        guard !isBusyAction, !demoModeEnabled else { return }
+        guard let payload = bundledPayload else {
+            showToast("应用包内未找到嵌入的 stickd Agent 资源")
+            return
+        }
+        guard let stick = sticks.first(where: { $0.id == id }),
+              let serial = stick.adbSerial,
+              stick.isLiveHardware,
+              !demoModeEnabled else {
+            showToast("请先插入真机棒子再部署 Agent")
+            return
+        }
+        guard stick.trialUntil == 0 else { showToast("请先确认或回退网络试用"); return }
+        let target = payload.manifest
+        autoSyncedBoardKeys.insert("\(stick.boardID)-\(target.effectiveBundleSHA)")
+        updatingID = id
+        updateStick(id) { $0.agentSyncState = .deploying(stage: "正在核验应用包和设备") }
+        isBusyAction = true
+        appendLog(to: id, level: .info, message: "核验 stickd v\(target.agentVersion) 更新包")
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.isBusyAction = false
+                self.updatingID = nil
+            }
+            do {
+                let port = self.bridge.localAgentPort(for: id, serial: serial)
+                let before = try await self.bridge.probeStick(serial: serial)
+                guard before.boardID == stick.boardID, before.label == id else {
+                    throw ADBError.commandFailed("目标设备已变化，请重新连接")
+                }
+                let state = target.state(device: before.installedAgentManifest, active: before.agentServiceActive,
+                    disk: before.agentDiskBinarySHA, running: before.agentRunningHealthSHA, version: before.agentRunningVersion)
+                if let reason = state.detail { throw ADBError.commandFailed(reason) }
+                if state.needsAction {
+                    self.updateStick(id) { $0.agentSyncState = .deploying(stage: "正在安装 stickd \(target.agentVersion)") }
+                    self.appendLog(to: id, level: .info, message: "安装 stickd \(before.agentRunningVersion) → \(target.agentVersion)")
+                    self.diagnosticOutput = try await self.bridge.deployOrUpgradeAgent(serial: serial, boardID: stick.boardID,
+                        payload: payload, localPort: port)
+                } else {
+                    await self.bridge.ensureAgentForward(serial: serial, localPort: port)
+                }
+                self.updateStick(id) { $0.agentSyncState = .deploying(stage: "正在核对磁盘、运行版本和实时状态") }
+                let after = try await self.bridge.probeStick(serial: serial)
+                let verified = target.state(device: after.installedAgentManifest, active: after.agentServiceActive,
+                    disk: after.agentDiskBinarySHA, running: after.agentRunningHealthSHA, version: after.agentRunningVersion)
+                guard case .upToDate = verified, after.boardID == stick.boardID, after.label == id else {
+                    throw ADBError.commandFailed("服务清单、磁盘与运行版本未完全匹配，请重新核验")
+                }
+                let (status, _) = try await self.httpClient.fetchStatus(for: id, localPort: port, boardID: stick.boardID)
+                guard status.agentVersion == target.agentVersion && status.agentSHA256 == target.sha256 else {
+                    throw ADBError.commandFailed("实时状态与本次更新版本不符")
+                }
+                self.configRead.remove(id)
+                self.archiveRevision[id] = nil
+                self.fullProbes[id] = Date()
+                self.updateStick(id) { device in
+                    device.agentSyncState = verified
+                    device.installedAgentSHA = target.sha256
+                    device.agentCapabilities = status.capabilities
+                }
+                UserDefaults.standard.removeObject(forKey: "mysticks.skip.\(stick.boardID)")
+                self.appendLog(to: id, level: .ok, message: "stickd v\(target.agentVersion) 已核验，清单、磁盘、进程及实时状态一致")
+                self.showToast("stickd \(target.agentVersion) 已核验")
+                _ = await self.enrichFromStickdHTTP(stickID: id, localPort: port)
+            } catch {
+                self.fullProbes[id] = nil
+                self.updateStick(id) { $0.agentSyncState = .failed(error.localizedDescription) }
+                self.appendLog(to: id, level: .warn, message: "stickd 更新未完成。\(error.localizedDescription)")
+                self.showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    func uninstallAgent(for id: String) {
+        guard let payload = bundledPayload,
+              let stick = sticks.first(where: { $0.id == id }),
+              let serial = stick.adbSerial,
+              stick.isLiveHardware else {
+            showToast("当前未连接真机棒子")
+            return
+        }
+        guard !demoModeEnabled, !isBusyAction else { return }
+        UserDefaults.standard.set(true, forKey: "mysticks.skip.\(stick.boardID)")
+        runHardwareAction(stickID: id, label: "卸载服务并保留数据") {
+            let localPort = self.bridge.localAgentPort(for: id, serial: serial)
+            _ = try await self.bridge.deployOrUpgradeAgent(serial: serial, boardID: stick.boardID, payload: payload, localPort: localPort, uninstall: true)
+        }
+    }
+
+    func backupModemPartitions(for id: String) {
+        guard !demoModeEnabled, !isBusyAction else { return }
+        guard let stick = sticks.first(where: { $0.id == id }),
+              let serial = stick.adbSerial,
+              stick.isLiveHardware,
+              let adbPath = bridge.findADBPath() else {
+            showToast("请先连接真机棒子再执行基带在线备份")
+            return
+        }
+        let boardID = stick.boardID.isEmpty ? stick.label : stick.boardID
+        isBusyAction = true
+        appendLog(to: id, level: .info, message: "正在在线备份基带校准分区 (fsg/fsc/modemst1/modemst2) 至本机安全保险箱…")
+        Task.detached { [weak self] in
+            do {
+                let status = try ModemBackupVault.performOnlineBackup(adbPath: adbPath, serial: serial, boardID: boardID)
+                await MainActor.run {
+                    guard let self else { return }
+                    self.updateStick(id) { s in s.backupStatus = status }
+                    self.appendLog(to: id, level: .ok, message: "基带在线备份完成（\(status.partitionCount) 个关键分区 + manifest.json，保存在 Application Support）")
+                    self.showToast("基带校准分区已在线备份至本机保险箱")
+                    self.isBusyAction = false
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.appendLog(to: id, level: .warn, message: "基带在线备份失败：\(error.localizedDescription)")
+                    self.showToast("备份失败：\(error.localizedDescription)")
+                    self.isBusyAction = false
+                }
+            }
+        }
+    }
+
+    func revealBackupFolder(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }),
+              let dir = stick.backupStatus.directoryURL else { return }
+        NSWorkspace.shared.open(dir)
+    }
+
+    func rotateDeviceToken(for id: String) {
+        guard !demoModeEnabled else { showToast("演示模式不会修改设备"); return }
+        runHardwareAction(stickID: id, label: "重置设备令牌") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.rotateDeviceToken(for: id)
+            await MainActor.run { self.showToast("已重置设备令牌") }
+        }
+    }
+
+    func toggleFlashGuard(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.flashGuardEnabled
+        if stick.isLiveHardware, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: target ? "开启内存日志" : "关闭内存日志") {
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.setFlashGuard(enabled: target, for: id)
+            }
+        } else {
+            updateStick(id) { s in s.flashGuardEnabled = target }
+        }
+    }
+
+    func updateWebPIN(_ newPIN: String, for id: String) {
+        let trimmed = newPIN.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 4, trimmed.count <= 16 else {
+            showToast("管理 PIN 需为 4~16 位")
+            return
+        }
+        runHardwareAction(stickID: id, label: "更新热点 Web 管理台 PIN") {
+            await self.ensureHTTPChannel(for: id)
+            _ = try await self.httpClient.setWebPIN(trimmed, for: id)
+        }
+    }
+
+    func setMonthlyQuota(_ gb: Double, for id: String) {
+        guard !demoModeEnabled else { return }
+        let clamped = max(1, min(1000, gb))
+        UserDefaults.standard.set(clamped, forKey: "mysticks.quota.\(id)")
+        updateStick(id) { s in s.monthlyLimitGB = clamped }
+        showToast("已设置 \(id) 月流量套餐为 \(Int(clamped)) GB")
+    }
+
+    func resetMonthlyTraffic(for id: String) {
+        runHardwareAction(stickID: id, label: "清零本月流量统计") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.resetMonthlyTraffic(for: id)
+        }
+    }
+
+    func toggleLEDsMuted(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.ledsMuted
+        if stick.isLiveHardware, !demoModeEnabled {
+            runHardwareAction(stickID: id, label: target ? "关闭指示灯" : "恢复指示灯") {
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.setLEDsMuted(target, for: id)
+            }
+        } else {
+            updateStick(id) { s in s.ledsMuted = target }
+        }
+    }
+
+    func softResetModem(for id: String) {
+        runHardwareAction(stickID: id, label: "重置基带") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.softResetModem(for: id)
+        }
+    }
+
+    func rebootStick(for id: String) {
+        runHardwareAction(stickID: id, label: "重启设备") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.rebootStick(for: id)
+        }
+    }
+
+    // MARK: - Diagnostics
+
+    func runDiagnostic(_ preset: DiagnosticPreset) {
+        guard !demoModeEnabled else { return }
+        selectedDiagnosticPreset = preset
+        isRunningDiagnostic = true
+        let serial = selectedStick.adbSerial
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let out = try await self.bridge.runDiagnostic(serial: serial, preset: preset)
+                self.diagnosticOutput = out.isEmpty ? "(无输出)" : out
+                self.appendLog(to: self.selectedStickID, level: .ok, message: "诊断完成：\(preset.rawValue)")
+            } catch {
+                self.diagnosticOutput = "执行失败：\(error.localizedDescription)"
+                self.appendLog(to: self.selectedStickID, level: .warn, message: "诊断失败：\(error.localizedDescription)")
+            }
+            self.isRunningDiagnostic = false
+        }
+    }
+
+    func fetchStickSystemLogs(for id: String) {
+        guard !demoModeEnabled else { return }
+        isLoadingStickLogs = true
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                let out = try await self.httpClient.fetchSystemLogs(for: id)
+                self.stickSystemLogsOutput = out.isEmpty ? "(无日志)" : out
+            } catch {
+                self.stickSystemLogsOutput = "读取棒内日志失败：\(error.localizedDescription)"
+            }
+            self.isLoadingStickLogs = false
+        }
+    }
+}

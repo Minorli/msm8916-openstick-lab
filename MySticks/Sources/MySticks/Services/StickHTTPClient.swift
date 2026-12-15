@@ -543,6 +543,15 @@ actor StickHTTPClient {
         return try JSONDecoder().decode(HTTPSpeedTestResult.self, from: data)
     }
 
+    /// Replaces the stick's device token and keeps the new one for this Mac.
+    func rotateDeviceToken(for stickID: String) async throws {
+        let data = try await postJSON("/api/v1/auth/token", object: [:], for: stickID)
+        struct Resp: Decodable { let token: String }
+        let token = try JSONDecoder().decode(Resp.self, from: data).token
+        guard token.count >= 32 else { throw ADBError.commandFailed("设备返回的令牌无效") }
+        tokens[stickID] = token
+    }
+
     func fetchPreflight(for stickID: String) async throws -> PreflightReport {
         let data = try await get(baseURL(for: stickID) + "/api/v1/preflight", timeout: 10.0, for: stickID)
         return try JSONDecoder().decode(PreflightReport.self, from: data)

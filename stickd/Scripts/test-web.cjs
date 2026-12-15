@@ -4,8 +4,10 @@ const assert = require('node:assert/strict')
 const vm = require('node:vm')
 const { readFileSync } = require('node:fs')
 const { webcrypto } = require('node:crypto')
-const html = readFileSync(__dirname + '/../internal/agent/web/index.html', 'utf8')
-const script = new vm.Script(html.split('<script>')[1].split('</script>')[0].replace(/\nrefresh\(\);\s*setInterval\(refresh, 5000\);/, ''))
+const source = readFileSync(__dirname + '/../internal/agent/web/app.js', 'utf8')
+const boot = /\nshowTab\(\(globalThis\.location\?\.hash\|\|''\)\.slice\(1\)\);\s*refresh\(\);\s*setInterval\(refresh, 5000\);/
+if (!boot.test(source)) throw new Error('app.js boot lines moved; update the test harness')
+const script = new vm.Script(source.replace(boot, ''))
 function page(fetch) {
   const elements = {}
   const field = id => elements[id] ??= { style: {}, value: '' }
@@ -76,4 +78,36 @@ test('preflight renders verdict with text only', async () => {
   assert.equal(field('pfBadge').textContent, '1 项需处理')
   assert.equal(appended.length, 3)
   assert.equal(appended[0].text, '需处理 · 热点加密：<img src=x onerror=alert(1)>')
+})
+
+test('tabs show one pane and fall back to status', () => {
+  const { field, context } = page(async () => { throw new Error('offline') })
+  assert.equal(context.showTab('sms'), 'sms')
+  assert.equal(field('tab-sms').hidden, false)
+  for (const t of ['status', 'net', 'more']) assert.equal(field('tab-' + t).hidden, true)
+  assert.equal(field('tb-sms').className, 'active')
+  assert.equal(context.showTab('<script>'), 'status')
+  assert.equal(field('tab-status').hidden, false)
+  assert.equal(field('tab-sms').hidden, true)
+})
+
+test('lock clears the PIN and asks again', () => {
+  const { field, context } = page(async () => { throw new Error('offline') })
+  context.lockConsole()
+  assert.equal(field('pinModal').style.display, 'flex')
+})
+
+test('PIN lockout shows a countdown and blocks retries', async () => {
+  let calls = 0
+  const { field, context } = page(async () => {
+    calls++
+    return { status: 429, ok: false, headers: { get: h => h === 'Retry-After' ? '31' : null },
+      async json() { return { error: 'PIN 尝试过多，请 31 秒后重试' } } }
+  })
+  field('pinInput').value = '1234'
+  await context.submitPin()
+  assert.equal(field('pinBtn').disabled, true)
+  assert.match(field('pinHint').textContent, /^尝试过多，请 3[01] 秒后再试$/)
+  await context.submitPin()
+  assert.equal(calls, 1)
 })

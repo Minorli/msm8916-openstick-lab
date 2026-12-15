@@ -21,7 +21,8 @@ func statusOf(r PreflightReport, id string) string {
 func TestPreflightReadyStick(t *testing.T) {
 	yes := true
 	st := StatusSnapshot{ModemState: "connected", RegistrationState: "home", ICCID: "8986", OperatorName: "CT",
-		DataEnabled: true, CellularReachable: &yes, WGConfigured: true, WGActive: true, HomeReachable: &yes}
+		DataEnabled: true, CellularReachable: &yes, WGConfigured: true, WGActive: true, HomeReachable: &yes,
+		APN: "ctnet", Temperature: ptr(41.0), TrafficSource: "qmi"}
 	cfg := AgentConfig{WebPIN: "246810"}
 	f := preflightFacts{NTPSynced: &yes, HotspotKeyMgmt: "wpa-psk", FreeBytes: 4 << 30}
 	r := Preflight(st, cfg, 0, f, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
@@ -80,7 +81,7 @@ func TestPreflightEndpointNeedsCredential(t *testing.T) {
 	}
 	w := get("usb0", s.Config.Get().DeviceToken)
 	var rep PreflightReport
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rep) != nil || len(rep.Items) < 9 {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rep) != nil || len(rep.Items) < 12 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	for _, n := range commands {

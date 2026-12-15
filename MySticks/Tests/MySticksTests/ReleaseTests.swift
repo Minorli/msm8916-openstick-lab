@@ -63,3 +63,34 @@ import Testing
     #expect(kept?.primary.id == "b2" && kept?.primary.isConnected == false)
     #expect(FailoverPair.choose([live("b2", connected: false), live("c3", standby: true)], previous: nil) == nil)
 }
+
+@MainActor @Test func macChecksJoinTheStickChecklist() {
+    var stick = StickStore.makePlaceholderStick(id: "t1", nickname: "t")
+    stick.isLiveHardware = true
+    stick.monthlyLimitGB = 20
+    stick.monthlyUsedGB = 19
+    stick.systemTimeDriftSec = 3
+    var items = MacChecks.items(for: stick)
+    #expect(items.first { $0.id == "mac.quota" }?.status == "warn")
+    #expect(items.first { $0.id == "mac.usb" }?.status == "unknown")
+    stick.paths.checked = Date()
+    stick.paths.defaultInterface = "en7"
+    stick.monthlyUsedGB = 2
+    items = MacChecks.items(for: stick)
+    #expect(items.first { $0.id == "mac.usb" }?.status == "fail")
+    #expect(MacChecks.verdict(items).ready == false)
+    stick.paths.usb = "en7"
+    #expect(MacChecks.verdict(MacChecks.items(for: stick)) == (true, "可出发"))
+    stick.paths.usb = ""
+    stick.usbProtocol = .adbOnly
+    #expect(MacChecks.items(for: stick).first { $0.id == "mac.usb" }?.status == "ok")
+}
+
+@MainActor @Test func capabilitiesGateLiveSticksOnly() {
+    var stick = StickStore.makePlaceholderStick(id: "t2", nickname: "t")
+    stick.isLiveHardware = false
+    #expect(stick.supports("auth.rotate"))
+    stick.isLiveHardware = true
+    stick.agentCapabilities = ["preflight.v1"]
+    #expect(stick.supports("preflight.v1") && !stick.supports("auth.rotate"))
+}

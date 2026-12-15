@@ -186,3 +186,56 @@ struct PreflightReport: Decodable, Equatable {
         }
     }
 }
+
+/// Checks only the Mac can make: its route to the stick, the monthly quota it
+/// keeps, and its clock compared with the stick. They join the stick's own
+/// preflight items in one checklist.
+enum MacChecks {
+    static func items(for stick: StickDevice) -> [PreflightReport.Item] {
+        var items: [PreflightReport.Item] = []
+        func add(_ id: String, _ title: String, _ status: String, _ detail: String) {
+            items.append(.init(id: "mac." + id, title: title, status: status, detail: detail, offline: false))
+        }
+        let paths = stick.paths
+        if stick.usbProtocol == .adbOnly {
+            add("usb", "Mac 到设备", "ok", "仅 ADB 模式，Mac 不经设备上网")
+        } else if paths.checked == .distantPast {
+            add("usb", "Mac 到设备", "unknown", "尚未测量 Mac 路由")
+        } else if paths.usb.isEmpty {
+            add("usb", "Mac 到设备", "fail", "Mac 没有经 USB 到设备的路由")
+        } else {
+            add("usb", "Mac 到设备", "ok", "USB 网卡 \(paths.usb)")
+        }
+        if paths.virtualRoute {
+            add("route", "Mac 默认路由", "warn", "检测到 Mac 虚拟隧道，公网可能绕过设备，自动接管已暂停")
+        } else if paths.defaultInterface.isEmpty {
+            add("route", "Mac 默认路由", "unknown", "尚未测量")
+        } else {
+            add("route", "Mac 默认路由", "ok", "默认经 \(paths.defaultInterface)")
+        }
+        let left = stick.monthlyLimitGB - stick.monthlyUsedGB
+        if stick.monthlyLimitGB <= 0 {
+            add("quota", "月流量", "unknown", "未设置月配额")
+        } else if left <= 0 {
+            add("quota", "月流量", "warn", String(format: "已超出月配额 %.1f GB", -left))
+        } else if left < stick.monthlyLimitGB * 0.1 {
+            add("quota", "月流量", "warn", String(format: "仅剩 %.2f GB", left))
+        } else {
+            add("quota", "月流量", "ok", String(format: "剩余 %.1f GB / %.0f GB", left, stick.monthlyLimitGB))
+        }
+        if abs(stick.systemTimeDriftSec) > 120 {
+            add("clock", "与 Mac 对时", "warn", "设备时钟与 Mac 相差 \(stick.systemTimeDriftSec) 秒")
+        } else {
+            add("clock", "与 Mac 对时", "ok", "相差 \(stick.systemTimeDriftSec) 秒")
+        }
+        return items
+    }
+
+    /// The verdict over stick and Mac items together.
+    static func verdict(_ items: [PreflightReport.Item]) -> (ready: Bool, text: String) {
+        let fails = items.filter { $0.status == "fail" }.count
+        let warns = items.filter { $0.status == "warn" }.count
+        if fails > 0 { return (false, "\(fails) 项需处理") }
+        return (true, warns > 0 ? "可出发 · \(warns) 项注意" : "可出发")
+    }
+}

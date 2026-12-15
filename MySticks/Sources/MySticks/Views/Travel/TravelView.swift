@@ -1,16 +1,11 @@
 import SwiftUI
-import ServiceManagement
 
 struct TravelView: View {
     @Bindable var store: StickStore
     let stick: StickDevice
     @State private var preset: TravelPreset = .hotel
     @State private var location = ""
-    @State private var gateway = ""
-    @State private var hotspotGateway = ""
-    @AppStorage("mysticks.menuOnly") private var menuOnly = false
     @State private var domain = ""
-    @State private var login = SMAppService.mainApp.status == .enabled
 
     var body: some View {
         ScrollView {
@@ -20,35 +15,16 @@ struct TravelView: View {
                 failover
                 positioning
                 history
-                Toggle("仅在菜单栏常驻，隐藏 Dock 图标", isOn: $menuOnly)
-                    .onChange(of: menuOnly) { _, enabled in NSApp.setActivationPolicy(enabled ? .accessory : .regular) }
-                Toggle("登录 Mac 时启动 MySticks",isOn:$login)
-                    .onChange(of:login) { _, enabled in
-                        guard enabled != (SMAppService.mainApp.status == .enabled) else { return }
-                        do {
-                            if enabled { try SMAppService.mainApp.register() }
-                            else { try SMAppService.mainApp.unregister() }
-                        } catch {
-                            login = SMAppService.mainApp.status == .enabled
-                            store.showToast("请在系统设置中检查登录项权限")
-                        }
-                    }
             }.padding(20)
         }
-        .onChange(of:stick.id) { _,_ in store.dnsResult = ""; gateway = ""; hotspotGateway = ""; domain = "" }
-    }
-    private func panel<Content: View>(_ title:String, _ icon:String,@ViewBuilder content:()->Content)->some View {
-        VStack(alignment:.leading,spacing:12) {
-            Label(title,systemImage:icon).font(.headline)
-            content()
-        }.padding(18).frame(maxWidth:.infinity, alignment:.leading).background(NativeCardBackground())
+        .onChange(of:stick.id) { _,_ in store.dnsResult = ""; domain = "" }
     }
     private func state(_ value:Bool?) -> String {
         guard let value else { return "待验证" }
         return value ? "可达" : "未响应"
     }
     private var paths: some View {
-        panel("出发前自检","checkmark.circle") {
+        PanelCard("出发前自检","checkmark.circle") {
             Text(stick.isConnected ? stick.paths.caption : "等待设备连接")
                 .font(.title2.weight(.semibold))
             Grid(alignment:.leading,horizontalSpacing:26,verticalSpacing:8) {
@@ -110,30 +86,39 @@ struct TravelView: View {
     }
     @ViewBuilder private var preflightList: some View {
         Divider()
+        let report = store.preflight[stick.id]
+        let items = (report?.items ?? []) + (report == nil ? [] : MacChecks.items(for: stick))
         HStack {
-            Text("设备自检").font(.subheadline.weight(.semibold))
-            if let report = store.preflight[stick.id] {
-                Text(report.verdict).font(.caption.weight(.semibold))
-                    .foregroundStyle(report.ready ? Color.green : Color.orange)
+            Text("出发前清单").font(.subheadline.weight(.semibold))
+            if let report {
+                let verdict = MacChecks.verdict(items)
+                Text(verdict.text).font(.caption.weight(.semibold))
+                    .foregroundStyle(verdict.ready ? Color.green : Color.orange)
                 Text(Date(timeIntervalSince1970: Double(report.checkedAt)), style: .relative).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button(store.preflightRunning == stick.id ? "检查中…" : "运行自检") { store.runPreflight(for: stick.id) }
-                .disabled(!stick.isConnected || store.preflightRunning != nil || store.demoModeEnabled)
-        }
-        if let report = store.preflight[stick.id] {
-            ForEach(report.items) { item in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: PreflightReport.symbol(item.status))
-                        .foregroundStyle(item.status == "ok" ? Color.green : (item.status == "unknown" ? Color.secondary : Color.orange))
-                    Text(item.title).frame(width: 72, alignment: .leading)
-                    Text(item.detail).foregroundStyle(.secondary).textSelection(.enabled)
-                }.font(.caption)
+            if stick.supports("preflight.v1") {
+                Button(store.preflightRunning == stick.id ? "检查中…" : "运行自检") { store.runPreflight(for: stick.id) }
+                    .disabled(!stick.isConnected || store.preflightRunning != nil || store.demoModeEnabled)
+            } else {
+                Text("需要 stickd 1.2 或更高版本").font(.caption).foregroundStyle(.secondary)
             }
+        }
+        ForEach(items) { item in
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: PreflightReport.symbol(item.status))
+                    .foregroundStyle(item.status == "ok" ? Color.green : (item.status == "unknown" ? Color.secondary : Color.orange))
+                Text(item.title).frame(width: 84, alignment: .leading)
+                Text(item.detail).foregroundStyle(.secondary).textSelection(.enabled)
+                if item.id.hasPrefix("mac.") {
+                    Text("Mac").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 5).background(Capsule().fill(.primary.opacity(0.06)))
+                }
+            }.font(.caption)
         }
     }
     private var plans: some View {
-        panel("出行预设","suitcase") {
+        PanelCard("场景预设","suitcase") {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:3),spacing:8) {
                 ForEach(TravelPreset.allCases) { p in
                     Button { preset=p } label: {
@@ -157,26 +142,22 @@ struct TravelView: View {
                 Button("试用 90 秒") { store.startPlan(preset.plan,id:stick.id) }.buttonStyle(.borderedProminent)
                     .disabled(stick.isRoaming && !preset.plan.route.isEmpty)
             }
-            Divider()
-            HStack {
-                TextField("USB 网关，如 10.167.9.1/24",text:$gateway)
-                Button("试用新网段") { store.startPlan(NetworkPlan(gateway:gateway),id:stick.id) }.disabled(gateway.isEmpty)
-            }
-            HStack {
-                TextField("热点网关，如 10.43.0.1/24", text: $hotspotGateway)
-                Button("试用热点网段") {
-                    store.startPlan(NetworkPlan(hotspot_gateway: hotspotGateway), id: stick.id)
-                }.disabled(hotspotGateway.isEmpty || stick.wifiRole != .hotspotAP)
-            }
-            Text("通过 USB 调整已开启的热点。连接会短暂中断，请重新连接并核对新地址和证书指纹。")
+            Text("USB 与热点网段的试用在「网络 → USB / Wi-Fi」中。")
                 .font(.caption).foregroundStyle(.secondary)
         }.disabled(!stick.isConnected || store.demoModeEnabled || store.isBusyAction || stick.trialUntil != 0)
     }
     private var failover: some View {
-        panel("故障接管","arrow.triangle.swap") {
+        PanelCard("自动接管 · 全部设备","arrow.triangle.swap") {
             Toggle("Mac 断开 Wi-Fi 后自动使用 4G",isOn:$store.autoSwitch4GOnWiFiLoss)
             Stepper("本次自动接管预算  \(store.autoBudgetMB) MB",value:$store.autoBudgetMB,in:100...10000,step:100)
             Toggle("主棒离线或蜂窝失效时切换至备用棒",isOn:$store.enableStandby)
+            if let pair = FailoverPair.choose(store.sticks, previous: nil) {
+                Label("主棒 \(pair.primary.label) → 备用棒 \(pair.standby.label) · 网关 \(pair.standby.managementIP)", systemImage: "arrow.left.arrow.right")
+                    .font(.caption.monospacedDigit())
+            } else {
+                Text("未识别到主备组合：需要一只已连接并「设为备用棒」的设备，以及另一只主棒。")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             Text("备用棒需先应用“备用宽带”预设，并通过蜂窝和家庭探测。漫游时不自动接管。预算由 Mac 运行期间检查，可能延迟，不能作为运营商硬限额。")
                 .font(.caption).foregroundStyle(.secondary)
             if !store.assistantNote.isEmpty { Text(store.assistantNote).foregroundStyle(.blue) }
@@ -185,7 +166,7 @@ struct TravelView: View {
     private var positioning: some View {
         let samples = store.positions[stick.id] ?? []
         let best = samples.filter{$0.sinr.count >= 4}.max{$0.score < $1.score}
-        return panel("摆位对比","antenna.radiowaves.left.and.right") {
+        return PanelCard("摆位对比","antenna.radiowaves.left.and.right") {
             HStack {
                 TextField("位置，如窗边、书桌",text:$location)
                 Button(store.measuring ? "采样中…" : "采样 32 秒") {
@@ -208,7 +189,7 @@ struct TravelView: View {
         }
     }
     private var history: some View {
-        panel("网络时间线","clock.arrow.circlepath") {
+        PanelCard("网络时间线","clock.arrow.circlepath") {
             if stick.networkEvents.isEmpty { Text("暂无变化").foregroundStyle(.secondary) }
             ForEach(Array(stick.networkEvents.reversed().enumerated()),id:\.offset) { _, event in
                 HStack(spacing:18) {
