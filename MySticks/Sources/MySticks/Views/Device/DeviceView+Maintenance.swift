@@ -21,6 +21,26 @@ extension DeviceView {
                         .foregroundStyle(.secondary)
                 }
             }
+            if stick.supports("auth.rotate") {
+                HStack(spacing: 10) {
+                    Image(systemName: "key.horizontal")
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("设备令牌")
+                            .font(.subheadline)
+                        Text("Mac 经 USB 访问设备时使用。怀疑泄露时重置，其他 Mac 需重新经数据线连接一次。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    DangerButton(title: "重置令牌", icon: "arrow.triangle.2.circlepath",
+                                 question: "重置 \(stick.label) 的设备令牌？", confirm: "重置",
+                                 message: "旧令牌立即失效。这台 Mac 会自动保存新令牌。",
+                                 disabled: !stick.isConnected || !stick.isLiveHardware || store.isBusyAction) {
+                        store.rotateDeviceToken(for: stick.id)
+                    }
+                }
+            }
             HStack(spacing: 10) {
                 Image(systemName: abs(stick.systemTimeDriftSec) <= 5 ? "clock.badge.checkmark" : "clock.badge.exclamationmark")
                     .foregroundStyle(abs(stick.systemTimeDriftSec) <= 5 ? .green : .orange)

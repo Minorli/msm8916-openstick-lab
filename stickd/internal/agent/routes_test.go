@@ -26,7 +26,8 @@ func TestEveryRouteIsRegisteredOnce(t *testing.T) {
 	}
 }
 
-// The policies were moved from hand-written lists in 1.3.0-a. This pins the
+// The policies were moved from hand-written lists in 1.3.0-a. Routes added
+// later (auth/token in 1.3.0-c) are pinned by their own tests. This pins the
 // table to those lists so the move changes no behavior.
 func TestRoutePolicyMatchesPreTableLists(t *testing.T) {
 	in := func(path string, list ...string) bool {
@@ -39,7 +40,7 @@ func TestRoutePolicyMatchesPreTableLists(t *testing.T) {
 	}
 	for _, rt := range routeTable {
 		p, path := rt.policy, rt.path
-		if !strings.HasPrefix(path, "/api/") {
+		if !strings.HasPrefix(path, "/api/") || path == "/api/v1/auth/token" {
 			continue
 		}
 		want := routePolicy{

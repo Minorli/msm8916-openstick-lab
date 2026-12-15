@@ -191,7 +191,8 @@
     <div class="card-hd"><h2>输入访问 PIN</h2></div>
     <div class="sub" style="margin-bottom:10px">已在热点侧开启访问保护，请输入 6 位 PIN。</div>
     <input id="pinInput" type="password" inputmode="numeric" placeholder="PIN" style="margin-bottom:10px">
-    <button class="primary" style="width:100%" onclick="submitPin()">继续</button>
+    <button class="primary" style="width:100%" id="pinBtn" onclick="submitPin()">继续</button>
+    <div class="sub" id="pinHint" style="margin-top:8px"></div>
   </div>
 </div>
 

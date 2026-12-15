@@ -376,10 +376,6 @@ final class StickStore {
             }
         }
 
-        if !snap.smsItems.isEmpty && !snap.agentServiceActive {
-            sticks[idx].smsThreads = mergeSMSThreads(stickID: snap.label, live: snap.smsItems, archived: [])
-        }
-
         if wasDisconnected {
             sticks[idx].logs.insert(
                 DiagnosticLogEntry(

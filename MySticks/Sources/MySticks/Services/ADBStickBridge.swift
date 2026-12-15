@@ -47,7 +47,6 @@ struct LiveStickSnapshot: Sendable {
     let supportedBands: [String]
     let voiceEmergencyOnly: Bool
     let hasSoundCard: Bool
-    let smsItems: [LiveSMSItem]
     let activeCalls: [String]
     let socks5Running: Bool
     let installedAgentManifest: AgentManifest?
@@ -475,11 +474,6 @@ echo "@@END@@"
             installedManifest = try? JSONDecoder().decode(AgentManifest.self, from: data)
         }
 
-        var smsItems: [LiveSMSItem] = []
-        if !agentServiceActive && modemState != "failed" && modemState != "unknown" {
-            smsItems = (try? fetchSMSList(serial: serial)) ?? []
-        }
-
         return LiveStickSnapshot(
             serial: serial,
             boardID: boardID,
@@ -521,7 +515,6 @@ echo "@@END@@"
             supportedBands: bands,
             voiceEmergencyOnly: voiceEmergencyOnly,
             hasSoundCard: hasSoundCard,
-            smsItems: smsItems,
             activeCalls: [],
             socks5Running: socksRunning,
             installedAgentManifest: installedManifest,
@@ -638,38 +631,6 @@ echo "@@END@@"
     }
 
     // MARK: - Private helpers
-
-    private func fetchSMSList(serial: String) throws -> [LiveSMSItem] {
-        let listRaw = try runADB(serial: serial, shellCommand: "LC_ALL=C mmcli -m any --messaging-list-sms", timeout: 6)
-        var ids: [String] = []
-        for line in listRaw.split(whereSeparator: \.isNewline) {
-            if let range = line.range(of: #"/SMS/(\d+)"#, options: .regularExpression) {
-                let id = String(line[range]).replacingOccurrences(of: "/SMS/", with: "")
-                ids.append(id)
-            }
-        }
-        var items: [LiveSMSItem] = []
-        for id in ids.prefix(20) {
-            guard let detail = try? runADB(serial: serial, shellCommand: "LC_ALL=C mmcli --sms=\(id) -K", timeout: 4) else { continue }
-            var num = "未知"
-            var text = ""
-            var ts = ""
-            var st = "received"
-            for line in detail.split(whereSeparator: \.isNewline) {
-                guard let sep = line.firstIndex(of: ":") else { continue }
-                let k = line[..<sep].trimmingCharacters(in: .whitespaces)
-                let v = line[line.index(after: sep)...].trimmingCharacters(in: .whitespaces)
-                if k == "sms.content.number" { num = v }
-                else if k == "sms.content.text" { text = v }
-                else if k == "sms.properties.timestamp" { ts = v }
-                else if k == "sms.properties.state" { st = v }
-            }
-            if !text.isEmpty {
-                items.append(LiveSMSItem(id: id, number: num, text: text, timestamp: ts, state: st))
-            }
-        }
-        return items
-    }
 
     private func requireADB() throws -> String {
         guard let path = findADBPath() else { throw ADBError.adbNotFound }

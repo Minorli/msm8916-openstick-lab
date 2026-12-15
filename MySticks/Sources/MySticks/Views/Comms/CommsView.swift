@@ -20,6 +20,14 @@ struct CommsView: View {
             }
             switch tab {
             case .sms:
+                if stick.isLiveHardware, case .notInstalled = stick.agentSyncState {
+                    Label("短信由设备服务 stickd 读取和归档。请在「设备 → 设备服务」安装后查看。", systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 MessagesView(store: store, stick: stick)
             case .calls:
                 PhoneView(store: store, stick: stick)

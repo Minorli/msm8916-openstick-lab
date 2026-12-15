@@ -96,3 +96,18 @@ test('lock clears the PIN and asks again', () => {
   context.lockConsole()
   assert.equal(field('pinModal').style.display, 'flex')
 })
+
+test('PIN lockout shows a countdown and blocks retries', async () => {
+  let calls = 0
+  const { field, context } = page(async () => {
+    calls++
+    return { status: 429, ok: false, headers: { get: h => h === 'Retry-After' ? '31' : null },
+      async json() { return { error: 'PIN 尝试过多，请 31 秒后重试' } } }
+  })
+  field('pinInput').value = '1234'
+  await context.submitPin()
+  assert.equal(field('pinBtn').disabled, true)
+  assert.match(field('pinHint').textContent, /^尝试过多，请 3[01] 秒后再试$/)
+  await context.submitPin()
+  assert.equal(calls, 1)
+})

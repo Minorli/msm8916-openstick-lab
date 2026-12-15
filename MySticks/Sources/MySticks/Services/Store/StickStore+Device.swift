@@ -140,6 +140,15 @@ extension StickStore {
         NSWorkspace.shared.open(dir)
     }
 
+    func rotateDeviceToken(for id: String) {
+        guard !demoModeEnabled else { showToast("演示模式不会修改设备"); return }
+        runHardwareAction(stickID: id, label: "重置设备令牌") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.rotateDeviceToken(for: id)
+            await MainActor.run { self.showToast("已重置设备令牌") }
+        }
+    }
+
     func toggleFlashGuard(for id: String) {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
         let target = !stick.flashGuardEnabled

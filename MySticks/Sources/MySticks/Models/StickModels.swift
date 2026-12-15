@@ -432,6 +432,10 @@ struct StickDevice: Identifiable, Hashable {
     var agentSyncState: AgentSyncState
     var installedAgentSHA: String
     var agentCapabilities: [String]
+    /// Whether the running stickd advertises a capability. Demo sticks support everything.
+    func supports(_ capability: String) -> Bool {
+        !isLiveHardware || agentCapabilities.contains(capability)
+    }
     var hasSoundCard: Bool
     var voiceEmergencyOnly: Bool
     var sensorValues = ""

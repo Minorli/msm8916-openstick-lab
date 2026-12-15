@@ -35,6 +35,7 @@ var routeTable = []route{
 	{"/api/v1/version", (*Server).handleHealth, routePolicy{Read: true, Public: true}},
 	{"/api/v1/auth/verify", (*Server).handleAuthVerify, routePolicy{Public: true, NoLock: true}},
 	{"/api/v1/auth/pin", (*Server).handleAuthPIN, routePolicy{Read: true, MacOnly: true}},
+	{"/api/v1/auth/token", (*Server).handleAuthToken, routePolicy{MacOnly: true, DuringTrial: true}},
 
 	{"/api/v1/status", (*Server).handleStatus, read},
 	{"/api/v1/preflight", (*Server).handlePreflight, read},

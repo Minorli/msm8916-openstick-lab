@@ -4,7 +4,7 @@ import "time"
 
 // AgentVersion and ProtocolVersion are injected or bumped on release.
 var (
-	AgentVersion    = "1.2.0"
+	AgentVersion    = "1.3.0"
 	ProtocolVersion = 1
 	BinarySHA256    = "dev"
 )
@@ -21,7 +21,7 @@ type Manifest struct {
 func DefaultCapabilities() []string {
 	return []string{
 		"telemetry.v1", "snapshot.v2", "network.trial", "sms.delivery", "policy.v1",
-		"auth.token", "preflight.v1",
+		"auth.token", "auth.rotate", "preflight.v1", "preflight.v2",
 		"wifi.ap",
 		"wifi.sta",
 		"usb.gadget.configfs",

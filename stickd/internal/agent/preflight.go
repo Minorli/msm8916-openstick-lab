@@ -152,6 +152,34 @@ func Preflight(st StatusSnapshot, cfg AgentConfig, trialUntil int64, f preflight
 		add("home", "回家隧道", "warn", "隧道已启用，家庭地址未响应", false)
 	}
 
+	apn := strings.TrimSpace(st.APN)
+	apnUnset := apn == "" || apn == "未配置"
+	switch {
+	case apnUnset && !st.DataEnabled && !cfg.UserDisabledData && !cfg.AirplaneMode && st.ModemState != "failed":
+		add("apn", "APN", "warn", "未拨号且未设置 APN。部分境外或物联网卡需要手动设置", false)
+	case apnUnset:
+		add("apn", "APN", "ok", "使用运营商默认 APN", false)
+	default:
+		add("apn", "APN", "ok", "APN "+apn, false)
+	}
+
+	switch {
+	case st.Temperature != nil && *st.Temperature >= 75:
+		add("power", "供电与温度", "warn", fmt.Sprintf("温度 %.0f °C，注意散热，避免放在密闭包内", *st.Temperature), true)
+	case st.PowerSource == "power_bank" && st.Voltage != nil && *st.Voltage < 4.6:
+		add("power", "供电与温度", "warn", fmt.Sprintf("充电宝供电电压 %.2f V 偏低，可能导致断流或重启", *st.Voltage), true)
+	case st.Temperature == nil && st.Voltage == nil:
+		add("power", "供电与温度", "unknown", "系统未提供温度或电压读数", true)
+	default:
+		add("power", "供电与温度", "ok", "温度与供电正常", true)
+	}
+
+	if st.TrafficWarning != "" {
+		add("traffic", "流量统计", "warn", st.TrafficWarning, false)
+	} else {
+		add("traffic", "流量统计", "ok", "按 "+firstNonEmpty(st.TrafficSource, "设备")+" 计数", false)
+	}
+
 	ready := true
 	for _, it := range items {
 		ready = ready && it.Status != "fail"

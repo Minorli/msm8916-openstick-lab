@@ -21,13 +21,28 @@ async function api(path, body){
       savedPin = '';
       document.getElementById('pinModal').style.display='flex';
     }
-    throw Object.assign(new Error(d?.error || ('HTTP '+r.status)), {status:r.status});
+    const retry = r.status === 429 ? parseInt(r.headers?.get?.('Retry-After') || '', 10) : NaN;
+    throw Object.assign(new Error(d?.error || ('HTTP '+r.status)), {status:r.status, retryAfter: retry > 0 ? retry : 0});
   }
   return d;
 }
+let pinWaitUntil = 0;
+function pinCountdown(){
+  const left = Math.ceil((pinWaitUntil - Date.now())/1000);
+  const btn = document.getElementById('pinBtn'), hint = document.getElementById('pinHint');
+  if(left > 0){
+    btn.disabled = true;
+    hint.textContent = `尝试过多，请 ${left} 秒后再试`;
+    setTimeout(pinCountdown, 1000);
+  }else{
+    btn.disabled = false;
+    hint.textContent = '';
+  }
+  return left;
+}
 async function submitPin(){
   const p = document.getElementById('pinInput').value.trim();
-  if(!p) return;
+  if(!p || Date.now() < pinWaitUntil) return;
   try{
     await api('/api/v1/auth/verify',{pin:p});
     savedPin = p;
@@ -35,7 +50,10 @@ async function submitPin(){
     document.getElementById('pinModal').style.display='none';
     toast('已解锁');
     refresh();
-  }catch(e){toast(e.message);}
+  }catch(e){
+    if(e.retryAfter){ pinWaitUntil = Date.now() + e.retryAfter*1000; pinCountdown(); }
+    else toast(e.message);
+  }
 }
 async function refresh(){
   try{

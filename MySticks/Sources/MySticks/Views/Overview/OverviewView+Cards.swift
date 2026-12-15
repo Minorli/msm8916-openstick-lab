@@ -82,8 +82,9 @@ extension OverviewView {
                         store.selectedSection = .travel
                     } label: {
                         if let report = store.preflight[stick.id] {
-                            Label("自检：\(report.verdict)", systemImage: report.ready ? "checkmark.seal" : "exclamationmark.triangle")
-                                .foregroundStyle(report.ready ? Color.green : Color.orange)
+                            let verdict = MacChecks.verdict(report.items + MacChecks.items(for: stick))
+                            Label("自检：\(verdict.text)", systemImage: verdict.ready ? "checkmark.seal" : "exclamationmark.triangle")
+                                .foregroundStyle(verdict.ready ? Color.green : Color.orange)
                         } else {
                             Label("尚未运行出发前自检", systemImage: "checklist")
                                 .foregroundStyle(.secondary)

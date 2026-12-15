@@ -4,7 +4,9 @@
 
 # MSM8916 OpenStick Lab
 
-> **2026-12-15 · v1.2.0**（未经实机验收）USB 入口鉴权、全量短信归档、按需采样、出发前自检和通用主备切换，见 [1.0.2–1.2 发布说明](docs/RELEASE_1.2.md)。
+> **2026-12-15 · v1.3.0**（未经实机验收）界面按任务重组为概览、通信、网络、出行、设备，网页改为底部标签，新增出发前清单、令牌重置和 PIN 限速倒计时，见 [1.3 发布说明](docs/RELEASE_1.3.md)。截图仍为 1.2 界面。
+>
+> v1.2.0：USB 入口鉴权、全量短信归档、按需采样、出发前自检和通用主备切换，见 [1.0.2–1.2 发布说明](docs/RELEASE_1.2.md)。
 >
 > v1.0.1 已通过 MySticks 自动升级 1917。[审查修复与实机验收](docs/RELEASE_1.0.1.md)涵盖设备配对、热点网段、网络试用和六项问题。1679 保留历史实测记录。[1.0 发布与验收](docs/RELEASE_1.0.md) · [出行助手与归档使用说明](docs/ITERATION_0.8.md)
 
@@ -46,7 +48,7 @@ msm8916-openstick-lab/
 
 ```text
 Mac (MySticks.app · 零系统配置)
-  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.2.0 (:17917)
+  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.0 (:17917)
   │     ├── ModemManager / QMI (LTE · SMS归档 · Webhook · Voice · lpac eUICC)
   │     ├── NetworkManager / dnsmasq (Option 121 回家分流 · Split-DNS · AP/STA)
   │     ├── Linux configfs (免插拔软切 CDC NCM / ECM / RNDIS + ADB)
