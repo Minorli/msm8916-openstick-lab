@@ -24,7 +24,10 @@ type CommandRunner interface {
 type OSRunner struct{}
 
 func (OSRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
 	cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8", "LANG=C.UTF-8")
 	out, err := cmd.CombinedOutput()
 	return strings.ReplaceAll(string(out), "\r", ""), err
@@ -47,7 +50,7 @@ func NewCollector(r CommandRunner) *Collector {
 }
 
 func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort int) StatusSnapshot {
-	snap := StatusSnapshot{
+	snap := StatusSnapshot{DeviceID: boardID(),
 		CollectedAt:         time.Now().UTC(),
 		AgentVersion:        AgentVersion,
 		AgentSHA256:         BinarySHA256,
@@ -140,6 +143,10 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 		}
 	}
 
+	snap.Temperature = readSensor("/sys/class/thermal/thermal_zone*/temp", 1000, -40, 150)
+	snap.Voltage = readSensor("/sys/class/power_supply/*/voltage_now", 1e6, 0, 30)
+	snap.Current = readSensor("/sys/class/power_supply/*/current_now", 1e6, -20, 20)
+
 	// USB Gadget functions & UDC power-source state
 	snap.UDCState = ReadUDCState()
 	snap.PowerSource = ClassifyPowerSource(snap.UDCState)
@@ -174,17 +181,25 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 				snap.WiFiIP = ipv4
 			case "wwan0":
 				snap.WWANIP = ipv4
+				for _, addr := range f[2:] {
+					if strings.Contains(addr, ":") && !strings.HasPrefix(addr, "fe80:") {
+						snap.IPv6 = strings.Split(addr, "/")[0]
+						break
+					}
+				}
 			}
 		}
 	}
 	// Cellular hardware byte counters (MSM8916 bam_dmux wwan0 sysfs is always 0, so read QMI WDS first)
 	cellRx, cellTx, okQMI := c.collectCellularBytes(ctx)
 	if okQMI {
+		snap.TrafficSource = "qmi"
 		snap.RxBytesTotal = cellRx
 		snap.TxBytesTotal = cellTx
 		snap.SessionRxBytes = cellRx
 		snap.SessionTxBytes = cellTx
 	} else {
+		snap.TrafficSource = "estimate"
 		// Fallback when QMI WDS is unavailable: sum host-facing interfaces (usb0/wlan0 tx = download)
 		usbRx := readUint64File("/sys/class/net/usb0/statistics/rx_bytes")
 		usbTx := readUint64File("/sys/class/net/usb0/statistics/tx_bytes")
@@ -279,19 +294,15 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 	snap.MSSClampingActive = ctrlTmp.IsMSSClampingActive(ctx)
 	if c.Config != nil {
 		cfg := c.Config.Get()
+		snap.Airplane = cfg.AirplaneMode
+		snap.DataAllowed = !cfg.UserDisabledData
+		snap.Standalone = cfg.Standalone
 		snap.WebPINConfigured = cfg.WebPIN != ""
 		snap.WebhookConfigured = strings.TrimSpace(cfg.WebhookURL) != ""
 	}
-	if c.Traffic != nil {
-		rec := c.Traffic.Update(snap.SessionRxBytes, snap.SessionTxBytes, false)
-		snap.MonthlyRxBytes = rec.RxBytes
-		snap.MonthlyTxBytes = rec.TxBytes
-		snap.TodayRxBytes, snap.TodayTxBytes = c.Traffic.TodayBytes()
-		snap.DailyTraffic = rec.Daily
-	}
 	snap.LEDsMuted = ReadLEDsMuted()
 	if c.SMS != nil {
-		snap.SMSArchiveCount = len(c.SMS.List())
+		snap.ArchiveRevision, snap.SMSArchiveCount = c.SMS.stats()
 	}
 
 	// VPN status
@@ -377,10 +388,38 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 	}
 
 	if snap.ModemState != "failed" && snap.ModemState != "unknown" {
-		snap.SMSItems = c.collectSMS(ctx)
+		// SMS is read once by the archive worker, independent of viewer count.
 		snap.ActiveCalls = c.collectCalls(ctx)
 	}
 
+	if c.Traffic != nil {
+		rec := c.Traffic.read()
+		if snap.ICCID != "" {
+			snap.SIMKey = digest("sim", snap.ICCID)[:20]
+		}
+		if okQMI && snap.SIMKey != "" && ctx.Err() == nil {
+			var err error
+			rec, err = c.Traffic.sample(snap.SIMKey, cellRx, cellTx, false)
+			if err != nil {
+				snap.TrafficWarning = "流量账本等待对时或存储恢复"
+			}
+		} else {
+			snap.TrafficWarning = "等待 SIM 或基带计数，估算不入账"
+		}
+		if rec.SIM != "" && rec.SIM != snap.SIMKey {
+			rec = TrafficRecord{Daily: []DailyTrafficEntry{}}
+		}
+
+		snap.MonthlyRxBytes = rec.RxBytes
+		snap.MonthlyTxBytes = rec.TxBytes
+		for _, d := range rec.Daily {
+			if d.Date == time.Now().Format("2006-01-02") {
+				snap.TodayRxBytes = d.RxBytes
+				snap.TodayTxBytes = d.TxBytes
+			}
+		}
+		snap.DailyTraffic = rec.Daily
+	}
 	return snap
 }
 
@@ -396,7 +435,7 @@ func (c *Collector) collectWiFiClients(ctx context.Context) []ConnectedClient {
 				if name == "*" {
 					name = f[1]
 				}
-				clients = append(clients, ConnectedClient{Name: name, IPAddress: f[2], SignalRSSI: -55})
+				clients = append(clients, ConnectedClient{Name: name, IPAddress: f[2], SignalRSSI: 0})
 			}
 		}
 	}
@@ -415,7 +454,7 @@ func (c *Collector) collectWiFiClients(ctx context.Context) []ConnectedClient {
 						break
 					}
 				}
-				clients = append(clients, ConnectedClient{Name: name, IPAddress: f[0], SignalRSSI: -60})
+				clients = append(clients, ConnectedClient{Name: name, IPAddress: f[0], SignalRSSI: 0})
 			}
 		}
 	}
@@ -661,10 +700,19 @@ func ParseOption121Config(conf string) ([]string, string) {
 	subnets := []string{}
 	mode := "full"
 	for _, raw := range nonEmptyLines(conf) {
+		if strings.HasPrefix(raw, "# standby=") {
+			mode = "reserve"
+			for _, n := range strings.Split(strings.TrimPrefix(raw, "# standby="), ",") {
+				if n != "" {
+					subnets = append(subnets, n)
+				}
+			}
+			continue
+		}
 		if strings.HasPrefix(raw, "#") {
 			continue
 		}
-		if raw == "dhcp-option=usb0,3" {
+		if raw == "dhcp-option=usb0,3" && mode != "reserve" {
 			mode = "split"
 		}
 		if strings.HasPrefix(raw, "dhcp-option=") && strings.Contains(raw, ",121,") {
@@ -707,7 +755,9 @@ func BuildOption121AndDNSConfigWithGateway(subnets []string, mode, homeDNS strin
 	}
 
 	var lines []string
-	if mode == "split" {
+	if mode == "reserve" {
+		lines = append(lines, "# standby="+strings.Join(cleaned, ","), "dhcp-option=usb0,3", "dhcp-option=usb0,6")
+	} else if mode == "split" {
 		lines = append(lines,
 			"# Managed by stickd (Stick-Side Split-Routing: Home Only, No Default Gateway)",
 			"dhcp-option=usb0,3",
@@ -987,6 +1037,22 @@ func nonEmptyLines(s string) []string {
 		}
 	}
 	return out
+}
+
+func readSensor(pattern string, scale, low, high float64) *float64 {
+	paths, _ := filepath.Glob(pattern)
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		v, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		value := float64(v) / scale
+		if err == nil && value >= low && value <= high {
+			return &value
+		}
+	}
+	return nil
 }
 
 func firstNonEmptyLine(s string) string {

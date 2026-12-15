@@ -26,9 +26,9 @@ final class AppLogger: @unchecked Sendable {
         let line = "\(Self.timestamp()) [\(level)] [\(stickID)] \(message)\n"
         switch level {
         case "WARN":
-            osLog.warning("[\(stickID, privacy: .public)] \(message, privacy: .public)")
+            osLog.warning("[\(stickID, privacy: .public)] \(message, privacy: .private)")
         default:
-            osLog.info("[\(stickID, privacy: .public)] \(message, privacy: .public)")
+            osLog.info("[\(stickID, privacy: .public)] \(message, privacy: .private)")
         }
 
         queue.async { [logDirectoryURL, logFileURL, maxFileBytes] in

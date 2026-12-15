@@ -51,8 +51,10 @@ struct LiveStickSnapshot: Sendable {
     let activeCalls: [String]
     let socks5Running: Bool
     let installedAgentManifest: AgentManifest?
+    let agentDisabled: Bool
     let agentServiceActive: Bool
     let agentDiskBinarySHA: String
+    let agentRunningVersion: String
     let agentRunningHealthSHA: String
 }
 
@@ -91,7 +93,6 @@ enum ADBError: LocalizedError {
 }
 
 actor ADBStickBridge {
-    private let socksPort = 10808
     private let option121ConfPath = "/etc/NetworkManager/dnsmasq-shared.d/mysticks-home-routes.conf"
 
     nonisolated func findADBPath() -> String? {
@@ -130,7 +131,7 @@ actor ADBStickBridge {
             let serial = parts[0]
             let state = parts[1]
             let model = parts.first(where: { $0.hasPrefix("model:") })?.replacingOccurrences(of: "model:", with: "") ?? "OpenStick"
-            if state == "device" {
+            if state == "device", ["openstick-1917", "openstick-1679"].contains(serial) {
                 result.append(ADBDeviceSummary(serial: serial, state: state, model: model))
             }
         }
@@ -172,6 +173,7 @@ actor ADBStickBridge {
     func probeStick(serial: String) async throws -> LiveStickSnapshot {
         let script = #"""
 export LC_ALL=C.UTF-8
+grep -aqi ufi /sys/firmware/devicetree/base/model && [ "$(uname -m)" = aarch64 ] && echo "@@VERIFIED@@" && echo yes
 echo "@@HOST@@"
 hostname 2>/dev/null || echo unknown
 echo "@@BOARDID@@"
@@ -243,10 +245,12 @@ echo "@@AGENTMANIFEST@@"
 cat /opt/mysticks/manifest.json 2>/dev/null || true
 echo "@@AGENTACTIVE@@"
 systemctl is-active mysticks-agent.service 2>/dev/null || echo inactive
+echo "@@DISABLED@@"
+if [ -e /opt/mysticks/.agent-disabled ]; then echo yes; fi
 echo "@@AGENTDISKSHA@@"
 sha256sum /opt/mysticks/bin/stickd 2>/dev/null | awk '{print $1}' || true
 echo "@@AGENTHEALTHSHA@@"
-python3 -c "import urllib.request,json; print(json.loads(urllib.request.urlopen('http://127.0.0.1:17917/healthz',timeout=1).read()).get('sha256',''))" 2>/dev/null || true
+python3 -c "import urllib.request,json; h=json.load(urllib.request.urlopen('http://127.0.0.1:17917/healthz',timeout=2));print(h['sha256']);print('@@AGENTVERSION@@');print(h['agent_version'])" 2>/dev/null || true
 echo "@@END@@"
 """#
         let raw = try runADB(serial: serial, shellCommand: script, timeout: 8)
@@ -255,6 +259,10 @@ echo "@@END@@"
         let hostname = firstLine(sections["HOST"]) ?? "openstick"
         let boardID = firstLine(sections["BOARDID"]) ?? serial
         let label = extractLabel(from: hostname, fallback: serial)
+        guard firstLine(sections["VERIFIED"]) == "yes", serial == "openstick-"+label,
+              boardID.hasPrefix("0x"), boardID.count >= 6 else {
+            throw ADBError.commandFailed("板型、USB 序列号或板号未通过核验")
+        }
         let kernel = firstLine(sections["KERNEL"]) ?? "Linux"
         let osName = firstLine(sections["OS"]) ?? "Debian Linux"
         let uptime = Int(firstLine(sections["UPTIME"]) ?? "0") ?? 0
@@ -338,7 +346,7 @@ echo "@@END@@"
                 let ip = parts[2]
                 let host = parts[3] == "*" ? parts[1] : parts[3]
                 if seenIPs.insert(ip).inserted {
-                    clients.append(ConnectedClient(name: host, ipAddress: ip, signalRSSI: -55))
+                    clients.append(ConnectedClient(name: host, ipAddress: ip, signalRSSI: 0))
                 }
             }
         }
@@ -347,7 +355,7 @@ echo "@@END@@"
             if parts.count >= 4, parts[0].contains("."), !line.contains("FAILED"), !seenIPs.contains(parts[0]) {
                 seenIPs.insert(parts[0])
                 let mac = parts.firstIndex(of: "lladdr").flatMap { $0 + 1 < parts.count ? parts[$0 + 1] : nil } ?? parts[0]
-                clients.append(ConnectedClient(name: mac, ipAddress: parts[0], signalRSSI: -60))
+                clients.append(ConnectedClient(name: mac, ipAddress: parts[0], signalRSSI: 0))
             }
         }
 
@@ -427,7 +435,7 @@ echo "@@END@@"
         }
 
         var smsItems: [LiveSMSItem] = []
-        if modemState != "failed" && modemState != "unknown" {
+        if !agentServiceActive && modemState != "failed" && modemState != "unknown" {
             smsItems = (try? fetchSMSList(serial: serial)) ?? []
         }
 
@@ -476,296 +484,12 @@ echo "@@END@@"
             activeCalls: [],
             socks5Running: socksRunning,
             installedAgentManifest: installedManifest,
+            agentDisabled: firstLine(sections["DISABLED"]) == "yes",
             agentServiceActive: agentServiceActive,
             agentDiskBinarySHA: agentDiskBinarySHA,
+            agentRunningVersion: firstLine(sections["AGENTVERSION"]) ?? "",
             agentRunningHealthSHA: agentRunningHealthSHA
         )
-    }
-
-    // MARK: - Wi-Fi AP & STA Controls
-
-    func setHotspotEnabled(serial: String, enabled: Bool) async throws {
-        let cmd = enabled
-            ? "nmcli dev disconnect wlan0 2>/dev/null || true; nmcli con up WIFI"
-            : "nmcli con down WIFI 2>/dev/null || nmcli dev disconnect wlan0 2>/dev/null || true"
-        _ = try runADB(serial: serial, shellCommand: cmd, timeout: 12)
-    }
-
-    func updateHotspotConfig(serial: String, ssid: String, password: String?, channel: Int) async throws {
-        let safeSSID = shellQuote(ssid)
-        var cmd = "nmcli con modify WIFI 802-11-wireless.ssid \(safeSSID) 802-11-wireless.channel \(channel)"
-        if let password, password.count >= 8 {
-            cmd += " wifi-sec.psk \(shellQuote(password))"
-        }
-        cmd += " && nmcli con up WIFI"
-        _ = try runADB(serial: serial, shellCommand: cmd, timeout: 12)
-    }
-
-    /// Scans nearby 2.4GHz Wi-Fi networks using NetworkManager (temporarily pauses AP if needed).
-    /// Uses LC_ALL=C.UTF-8 and `-c no` to avoid ANSI color codes or mangled Chinese SSIDs in adbd PTY.
-    func scanWiFiNetworks(serial: String) async throws -> [ScannedWiFiNetwork] {
-        let script = """
-        export LC_ALL=C.UTF-8 LANG=C.UTF-8
-        was_ap=0
-        if nmcli -c no -t -f DEVICE,STATE,CONNECTION dev status | grep -q '^wlan0:connected:WIFI$'; then
-            was_ap=1
-            nmcli -c no con down WIFI >/dev/null 2>&1 || true
-            sleep 0.8
-        fi
-        echo "@@WIFILIST@@"
-        nmcli -c no -t -f IN-USE,SIGNAL,CHAN,SECURITY,SSID dev wifi list --rescan yes 2>/dev/null || true
-        echo "@@WIFIEND@@"
-        if [ "$was_ap" -eq 1 ]; then
-            nmcli -c no con up WIFI >/dev/null 2>&1 || true
-        fi
-        """
-        let raw = try runADB(serial: serial, shellCommand: script, timeout: 18)
-        let sections = parseSections(raw)
-        let body = sections["WIFILIST"] ?? raw
-
-        var networks: [ScannedWiFiNetwork] = []
-        var seenSSIDs = Set<String>()
-        for line in lines(body) {
-            let parts = splitNMCLITerseLine(line, expectedFields: 5)
-            guard parts.count == 5 else { continue }
-            let inUse = parts[0].trimmingCharacters(in: .whitespaces) == "*"
-            guard let signal = Int(parts[1].trimmingCharacters(in: .whitespaces)),
-                  let channel = Int(parts[2].trimmingCharacters(in: .whitespaces)) else {
-                continue
-            }
-            let security = parts[3].trimmingCharacters(in: .whitespaces).isEmpty ? "开放" : parts[3].trimmingCharacters(in: .whitespaces)
-            let ssid = parts[4].trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !ssid.isEmpty, ssid != "--", seenSSIDs.insert(ssid).inserted else { continue }
-            networks.append(ScannedWiFiNetwork(ssid: ssid, signal: signal, security: security, channel: channel, inUse: inUse))
-        }
-        return networks.sorted { $0.signal > $1.signal }
-    }
-
-    /// Switches hardware SIM MUX via /sys/class/leds/sim:* GPIOs (verified on 1917):
-    /// - slot 1: External physical SIM tray (en=0 sel=1 en2=0 sel2=0)
-    /// - slot 2: Onboard soldered MFF2 IoT chip (en=0 sel=0 en2=0 sel2=1)
-    func switchSIMSlot(serial: String, slot: Int) async throws {
-        let sel = (slot == 2) ? 0 : 1
-        let sel2 = (slot == 2) ? 1 : 0
-        let script = """
-        set -e
-        [ -w /sys/class/leds/sim:sel/brightness ] || { echo "当前板型未暴露 sim:sel GPIO" >&2; exit 1; }
-        qmicli -p -d /dev/wwan0qmi0 --uim-sim-power-off=1 >/dev/null 2>&1 || true
-        echo 0 > /sys/class/leds/sim:en/brightness
-        echo \(sel) > /sys/class/leds/sim:sel/brightness
-        echo 0 > /sys/class/leds/sim:en2/brightness
-        echo \(sel2) > /sys/class/leds/sim:sel2/brightness
-        sleep 0.3
-        qmicli -p -d /dev/wwan0qmi0 --uim-sim-power-on=1 >/dev/null 2>&1 || true
-        sleep 1.2
-        systemctl restart ModemManager >/dev/null 2>&1 || true
-        """
-        _ = try runADB(serial: serial, shellCommand: script, timeout: 14)
-    }
-
-    func connectWiFiSTA(serial: String, ssid: String, password: String) async throws {
-        let cmd: String
-        if password.isEmpty {
-            cmd = "nmcli con down WIFI 2>/dev/null || true; nmcli dev wifi connect \(shellQuote(ssid)) ifname wlan0"
-        } else {
-            cmd = "nmcli con down WIFI 2>/dev/null || true; nmcli dev wifi connect \(shellQuote(ssid)) password \(shellQuote(password)) ifname wlan0"
-        }
-        _ = try runADB(serial: serial, shellCommand: cmd, timeout: 18)
-    }
-
-    // MARK: - Home Split-Routing (RFC 3442 DHCP Option 121)
-
-    /// Configures dnsmasq on usb0 to push Classless Static Routes (Option 121) to macOS without modifying any macOS settings:
-    /// - splitHomeOnly: suppresses default gateway (Option 3/6) & pushes ONLY home subnets -> NEVER steals Mac Wi-Fi even on a brand-new Mac!
-    /// - full4GAndHome: pushes home subnets + 0.0.0.0/0 -> routes both internet & home traffic over 4G stick.
-    func applyHomeRoutesOption121(serial: String, subnets: [String], mode: HomeRoutingMode, gatewayIP: String = "192.168.68.1") async throws {
-        let gw = (gatewayIP.isEmpty || gatewayIP == "—") ? "192.168.68.1" : gatewayIP
-        let cleaned = subnets
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && $0.contains("/") && $0 != "0.0.0.0/0" }
-
-        let script: String
-        if cleaned.isEmpty && mode == .full4GAndHome {
-            script = """
-            rm -f \(option121ConfPath)
-            nmcli con down usb >/dev/null 2>&1 || true
-            ip link set usb0 down 2>/dev/null || true
-            sleep 0.8
-            ip link set usb0 up 2>/dev/null || true
-            nmcli con up usb >/dev/null 2>&1 || true
-            echo cleared
-            """
-        } else {
-            let pairs = cleaned.map { "\($0),\(gw)" }.joined(separator: ",")
-            let confBody: String
-            switch mode {
-            case .splitHomeOnly:
-                var lines = [
-                    "# Managed by MySticks (Stick-Side Split-Routing: Home Only, No Default Gateway)",
-                    "dhcp-option=usb0,3",
-                    "dhcp-option=usb0,6"
-                ]
-                if !pairs.isEmpty {
-                    lines.append("dhcp-option=usb0,121,\(pairs)")
-                }
-                confBody = lines.joined(separator: "\n")
-            case .full4GAndHome:
-                let opt121 = pairs.isEmpty
-                    ? "dhcp-option=usb0,121,0.0.0.0/0,\(gw)"
-                    : "dhcp-option=usb0,121,\(pairs),0.0.0.0/0,\(gw)"
-                confBody = "# Managed by MySticks (Stick-Side Full 4G + Home)\n\(opt121)"
-            }
-            script = """
-            mkdir -p /etc/NetworkManager/dnsmasq-shared.d
-            printf '%s\\n' \(shellQuote(confBody)) > \(option121ConfPath)
-            nmcli con down usb >/dev/null 2>&1 || true
-            ip link set usb0 down 2>/dev/null || true
-            sleep 0.8
-            ip link set usb0 up 2>/dev/null || true
-            nmcli con up usb >/dev/null 2>&1 || true
-            cat \(option121ConfPath)
-            """
-        }
-        _ = try runADB(serial: serial, shellCommand: script, timeout: 12)
-    }
-
-    // MARK: - Modem & USB Gadget Controls
-
-    func setAPN(serial: String, apn: String) async throws {
-        let cmd = "nmcli con modify modem gsm.apn \(shellQuote(apn))"
-        _ = try runADB(serial: serial, shellCommand: cmd, timeout: 8)
-    }
-
-    func setAirplaneMode(serial: String, enabled: Bool) async throws {
-        let cmd = enabled
-            ? "nmcli radio wwan off; mmcli -m any --disable 2>/dev/null || true"
-            : "nmcli radio wwan on; mmcli -m any --enable 2>/dev/null || true"
-        _ = try runADB(serial: serial, shellCommand: cmd, timeout: 10)
-    }
-
-    /// Safely switches USB gadget protocol using pure Linux configfs + systemd-run + adbd restart + auto-fallback.
-    /// Does NOT touch /usr/sbin/linux-usb-gadget so replugging always restores stock firmware config.
-    func switchUSBProtocol(serial: String, mode: USBProtocolMode) async throws {
-        let funcDir: String
-        let devClass: String
-        let devSubClass: String
-        let devProtocol: String
-        let pid: String
-
-        switch mode {
-        case .cdcNCM:
-            funcDir = "ncm.usb0"
-            devClass = "0xef"; devSubClass = "0x02"; devProtocol = "0x01"; pid = "0xd002"
-        case .cdcECM:
-            funcDir = "ecm.usb0"
-            devClass = "0xef"; devSubClass = "0x02"; devProtocol = "0x01"; pid = "0xd003"
-        case .rndis:
-            funcDir = "rndis.rndis.1"
-            devClass = "0x00"; devSubClass = "0x00"; devProtocol = "0x00"; pid = "0xd001"
-        case .adbOnly:
-            funcDir = ""
-            devClass = "0x00"; devSubClass = "0x00"; devProtocol = "0x00"; pid = "0xd001"
-        }
-
-        let createNetBlock: String
-        if funcDir.isEmpty {
-            createNetBlock = "# ADB only"
-        } else {
-            createNetBlock = """
-            mkdir -p "$G/functions/\(funcDir)"
-            echo "02:19:17:00:00:01" > "$G/functions/\(funcDir)/dev_addr" 2>/dev/null || true
-            echo "02:19:17:00:00:02" > "$G/functions/\(funcDir)/host_addr" 2>/dev/null || true
-            ln -s "$G/functions/\(funcDir)" "$G/configs/c1.1/\(funcDir)"
-            """
-        }
-
-        let ensureSafeDHCP = (mode == .cdcNCM || mode == .cdcECM) ? """
-        if [ ! -f \(option121ConfPath) ]; then
-            mkdir -p /etc/NetworkManager/dnsmasq-shared.d
-            printf '# Safe default by MySticks: do not steal Mac Wi-Fi default route\\ndhcp-option=usb0,3\\ndhcp-option=usb0,6\\n' > \(option121ConfPath)
-        fi
-        """ : ""
-
-        let script = """
-        \(ensureSafeDHCP)
-        cat > /tmp/mysticks_usb_switch.sh <<'EOF'
-        #!/bin/sh
-        set -u
-        exec >/tmp/mysticks_usb_switch.log 2>&1
-        G=/sys/kernel/config/usb_gadget/g1
-        UDC=$(ls /sys/class/udc | head -n 1)
-        sleep 0.5
-        echo "" > "$G/UDC" || true
-        pkill -x adbd || true
-        sleep 0.5
-        for l in "$G/configs/c1.1"/*; do
-            [ -L "$l" ] || continue
-            target=$(basename "$(readlink "$l")")
-            case "$target" in
-                ffs.*) ;;
-                *) rm -f "$l" ;;
-            esac
-        done
-        for d in "$G/functions"/rndis.* "$G/functions"/ecm.* "$G/functions"/ncm.*; do
-            [ -d "$d" ] && rmdir "$d" || true
-        done
-        echo \(devClass) > "$G/bDeviceClass" || true
-        echo \(devSubClass) > "$G/bDeviceSubClass" || true
-        echo \(devProtocol) > "$G/bDeviceProtocol" || true
-        echo \(pid) > "$G/idProduct" || true
-        \(createNetBlock)
-        umount /dev/usb-ffs/adb || true
-        mkdir -p /dev/usb-ffs/adb
-        mount -t functionfs adb /dev/usb-ffs/adb
-        adbd -D &
-        i=0
-        while [ ! -e /dev/usb-ffs/adb/ep1 ] && [ "$i" -lt 30 ]; do
-            sleep 0.2
-            i=$((i + 1))
-        done
-        if ! echo "$UDC" > "$G/UDC"; then
-            pkill -x adbd || true
-            umount /dev/usb-ffs/adb || true
-            /usr/sbin/linux-usb-gadget setup || true
-        fi
-        sleep 1.5
-        nmcli con up usb || true
-        EOF
-        chmod +x /tmp/mysticks_usb_switch.sh
-        systemd-run -p KillMode=none --unit=mysticks-usb-switch --collect /tmp/mysticks_usb_switch.sh
-        """
-        _ = try runADB(serial: serial, shellCommand: script, timeout: 6)
-    }
-
-    func sendSMS(serial: String, number: String, body: String) async throws {
-        let escapedBody = body.replacingOccurrences(of: "'", with: "")
-        let escapedNum = number.replacingOccurrences(of: "'", with: "")
-        let cmd = """
-        set -e
-        out=$(mmcli -m any --messaging-create-sms="text='\(escapedBody)',number='\(escapedNum)'")
-        sms_id=$(printf '%s' "$out" | sed -n 's|.*/SMS/\\([0-9][0-9]*\\).*|\\1|p' | head -n 1)
-        [ -n "$sms_id" ] || { echo "无法创建短信对象: $out" >&2; exit 1; }
-        mmcli -s "$sms_id" --send
-        """
-        _ = try runADB(serial: serial, shellCommand: cmd, timeout: 12)
-    }
-
-    func startCall(serial: String, number: String) async throws -> String {
-        let safeNum = number.filter { "0123456789+*#".contains($0) }
-        guard !safeNum.isEmpty else { throw ADBError.commandFailed("无效号码") }
-        let cmd = """
-        set -e
-        out=$(mmcli -m any --voice-create-call="number=\(safeNum)")
-        call_id=$(printf '%s' "$out" | sed -n 's|.*/Call/\\([0-9][0-9]*\\).*|\\1|p' | head -n 1)
-        [ -n "$call_id" ] || { echo "$out" >&2; exit 1; }
-        mmcli -o "$call_id" --start
-        echo "$call_id"
-        """
-        return try runADB(serial: serial, shellCommand: cmd, timeout: 10)
-    }
-
-    func hangupAllCalls(serial: String) async throws {
-        _ = try runADB(serial: serial, shellCommand: "mmcli -m any --voice-hangup-all", timeout: 8)
     }
 
     // MARK: - Embedded stickd Agent Atomic Deploy / Upgrade / Uninstall
@@ -778,34 +502,58 @@ echo "@@END@@"
         return 17919 + abs(hash % 80)
     }
 
-    func deployOrUpgradeAgent(serial: String, payload: BundledAgentPayload, localPort: Int = 17917) async throws -> String {
-        let adb = try requireADB()
-        _ = try runADB(serial: serial, shellCommand: "mkdir -p /opt/mysticks/staging", timeout: 6)
-        _ = try runLocal(executable: adb, arguments: ["-s", serial, "push", payload.binaryURL.path, "/opt/mysticks/staging/stickd.new"], timeout: 30)
-        _ = try runLocal(executable: adb, arguments: ["-s", serial, "push", payload.manifestURL.path, "/opt/mysticks/staging/manifest.json.new"], timeout: 10)
-        _ = try runLocal(executable: adb, arguments: ["-s", serial, "push", payload.installerURL.path, "/opt/mysticks/staging/install-update.sh"], timeout: 10)
-
-        let out = try runADB(
-            serial: serial,
-            shellCommand: "chmod +x /opt/mysticks/staging/install-update.sh && sh /opt/mysticks/staging/install-update.sh \(shellQuote(payload.manifest.sha256))",
-            timeout: 25
-        )
-        // Legacy adbd on OpenStick always returns exit code 0; verify explicit success sentinel.
-        guard out.contains("[stickd] Atomic deploy/upgrade succeeded") else {
-            throw ADBError.commandFailed(out.trimmingCharacters(in: .whitespacesAndNewlines))
+    private func checkTarget(serial: String, boardID: String) throws {
+        let expected = try runADB(serial: serial, shellCommand: "cat /sys/block/mmcblk0/device/serial", timeout: 5)
+        guard serial == "openstick-1917" || serial == "openstick-1679",
+              expected.trimmingCharacters(in: .whitespacesAndNewlines) == boardID, boardID.hasPrefix("0x") else {
+            throw ADBError.commandFailed("设备已更换，请刷新后重试")
         }
-        _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "tcp:\(localPort)", "tcp:17917"], timeout: 5)
-        return out
     }
 
-    func uninstallAgent(serial: String, installerURL: URL, localPort: Int = 17917) async throws -> String {
+    /// Verify locally, copy an immutable snapshot into a per-attempt directory,
+    /// then let the on-device installer lock, validate and replace the service.
+    func deployOrUpgradeAgent(serial: String, boardID: String, payload: BundledAgentPayload,
+                              localPort: Int = 17917, uninstall: Bool = false) async throws -> String {
         let adb = try requireADB()
-        _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "--remove", "tcp:\(localPort)"], timeout: 4)
-        _ = try runADB(serial: serial, shellCommand: "mkdir -p /tmp/mysticks-uninst", timeout: 5)
-        _ = try runLocal(executable: adb, arguments: ["-s", serial, "push", installerURL.path, "/tmp/mysticks-uninst/install-update.sh"], timeout: 10)
-        let out = try runADB(serial: serial, shellCommand: "sh /tmp/mysticks-uninst/install-update.sh --uninstall && rm -rf /tmp/mysticks-uninst", timeout: 15)
-        guard out.contains("[stickd] Cleanly uninstalled.") else {
-            throw ADBError.commandFailed(out.trimmingCharacters(in: .whitespacesAndNewlines))
+        let operation = UUID().uuidString
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent("MySticks-" + operation)
+        defer { try? FileManager.default.removeItem(at: local) }
+        let appVersion = Bundle.main.bundleURL.pathExtension == "app"
+            ? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String : nil
+        let copy = try payload.stage(in: local, appVersion: appVersion)
+        try checkTarget(serial: serial, boardID: boardID)
+        let remote = "/opt/mysticks/staging/" + operation
+        let initCommand = "umask 077; mkdir -p /opt/mysticks/staging && chmod 700 /opt/mysticks /opt/mysticks/staging && mkdir \(remote) && echo READY"
+        let initialized = try runADB(serial: serial, shellCommand: initCommand, timeout: 6)
+        guard initialized.contains("READY") else { throw ADBError.commandFailed("棒端暂存目录创建失败") }
+        defer {
+            let cleanup = "cd \(remote) && rm -f stickd.new manifest.json.new install-update.sh stickd.candidate && rmdir \(remote)"
+            _ = try? runADB(serial: serial, shellCommand: cleanup, timeout: 6)
+        }
+        let files = uninstall ? [copy.installerURL] : [copy.binaryURL, copy.manifestURL, copy.installerURL]
+        for file in files {
+            _ = try runLocal(executable: adb, arguments: ["-s", serial, "push", file.path, remote + "/" + file.lastPathComponent], timeout: 35)
+        }
+        try checkTarget(serial: serial, boardID: boardID)
+        let installerSHA = try BundledAgentPayload.checksum(Data(contentsOf: copy.installerURL))
+        let action = uninstall ? "--uninstall" : shellQuote(copy.manifest.sha256) + " " + shellQuote(operation)
+        let cmd = "cd \(remote) && echo '\(installerSHA)  install-update.sh' | sha256sum -c - && sh ./install-update.sh \(action)"
+        let out = try runADB(serial: serial, shellCommand: cmd, timeout: 95)
+        // Legacy adbd reports zero even for shell failures. Only trust explicit sentinels.
+        let sentinel = uninstall ? "[stickd] Cleanly uninstalled." : "[stickd] Atomic deploy/upgrade succeeded (sha256=\(copy.manifest.sha256))."
+        guard out.contains(sentinel) else {
+            if out.contains("Confirm or revert") { throw ADBError.commandFailed("请先确认或回退网络试用，再更新服务") }
+            if out.contains("Downgrade blocked") { throw ADBError.commandFailed("棒端服务版本更高，已阻止降级") }
+            if out.contains("Restoring prior") {
+                throw ADBError.commandFailed(out.contains("Rollback verified") ? "更新未通过健康检查，已验证原版服务恢复" : "更新未完成，请复查棒端服务状态")
+            }
+            let detail = out.split(separator: "\n").last.map(String.init) ?? "未收到完成标志"
+            throw ADBError.commandFailed("棒端安装器未完成操作。\(detail.prefix(160))")
+        }
+        if uninstall {
+            _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "--remove", "tcp:\(localPort)"], timeout: 4)
+        } else {
+            await ensureAgentForward(serial: serial, localPort: localPort)
         }
         return out
     }
@@ -817,114 +565,9 @@ echo "@@END@@"
 
     // MARK: - SOCKS5 over ADB
 
-    func startSOCKS5Proxy(serial: String) async throws -> Int {
-        let pyScript = #"""
-import asyncio, os, socket, struct
-
-HOST = "127.0.0.1"
-PORT = 10808
-
-async def pipe(reader, writer):
-    try:
-        while True:
-            data = await reader.read(16384)
-            if not data:
-                break
-            writer.write(data)
-            await writer.drain()
-    except Exception:
-        pass
-    finally:
-        try:
-            writer.close()
-        except Exception:
-            pass
-
-async def handle(reader, writer):
-    try:
-        hdr = await reader.readexactly(2)
-        if hdr[0] != 5:
-            writer.close(); return
-        nmethods = hdr[1]
-        await reader.readexactly(nmethods)
-        writer.write(b"\x05\x00")
-        await writer.drain()
-
-        req = await reader.readexactly(4)
-        ver, cmd, _, atyp = req
-        if ver != 5 or cmd != 1:
-            writer.write(b"\x05\x07\x00\x01\x00\x00\x00\x00\x00\x00")
-            await writer.drain(); writer.close(); return
-
-        if atyp == 1:
-            addr = socket.inet_ntoa(await reader.readexactly(4))
-        elif atyp == 3:
-            ln = (await reader.readexactly(1))[0]
-            addr = (await reader.readexactly(ln)).decode("utf-8", errors="ignore")
-        elif atyp == 4:
-            addr = socket.inet_ntop(socket.AF_INET6, await reader.readexactly(16))
-        else:
-            writer.close(); return
-        port = struct.unpack("!H", await reader.readexactly(2))[0]
-
-        try:
-            r_reader, r_writer = await asyncio.wait_for(asyncio.open_connection(addr, port), timeout=10)
-        except Exception:
-            writer.write(b"\x05\x04\x00\x01\x00\x00\x00\x00\x00\x00")
-            await writer.drain(); writer.close(); return
-
-        writer.write(b"\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00")
-        await writer.drain()
-        await asyncio.gather(pipe(reader, r_writer), pipe(r_reader, writer))
-    except Exception:
-        try:
-            writer.close()
-        except Exception:
-            pass
-
-async def main():
-    with open("/tmp/mysticks_socks5.pid", "w") as f:
-        f.write(str(os.getpid()))
-    server = await asyncio.start_server(handle, HOST, PORT)
-    async with server:
-        await server.serve_forever()
-
-asyncio.run(main())
-"""#
-        let deployCmd = """
-        if [ -f /tmp/mysticks_socks5.pid ]; then
-            kill "$(cat /tmp/mysticks_socks5.pid)" 2>/dev/null || true
-            rm -f /tmp/mysticks_socks5.pid
-        fi
-        cat > /tmp/mysticks_socks5.py <<'PYEOF'
-        \(pyScript)
-        PYEOF
-        systemd-run --unit=mysticks-socks5 --collect /usr/bin/python3 /tmp/mysticks_socks5.py
-        sleep 0.6
-        if [ -f /tmp/mysticks_socks5.pid ] && kill -0 "$(cat /tmp/mysticks_socks5.pid)" 2>/dev/null; then
-            echo OK
-        else
-            echo "SOCKS5 启动失败" >&2
-            exit 1
-        fi
-        """
-        _ = try runADB(serial: serial, shellCommand: deployCmd, timeout: 8)
-        let adb = try requireADB()
-        _ = try runLocal(executable: adb, arguments: ["-s", serial, "forward", "tcp:\(socksPort)", "tcp:\(socksPort)"], timeout: 5)
-        return socksPort
-    }
-
-    func stopSOCKS5Proxy(serial: String) async throws {
-        let stopCmd = """
-        systemctl stop mysticks-socks5 2>/dev/null || true
-        if [ -f /tmp/mysticks_socks5.pid ]; then
-            kill "$(cat /tmp/mysticks_socks5.pid)" 2>/dev/null || true
-            rm -f /tmp/mysticks_socks5.pid
-        fi
-        """
-        _ = try runADB(serial: serial, shellCommand: stopCmd, timeout: 6)
-        let adb = try requireADB()
-        _ = try? runLocal(executable: adb, arguments: ["-s", serial, "forward", "--remove", "tcp:\(socksPort)"], timeout: 4)
+    func forwardProxy(serial: String, port: Int, enabled: Bool) throws {
+        let args = enabled ? ["tcp:\(port)", "tcp:10808"] : ["--remove", "tcp:\(port)"]
+        _ = try runLocal(executable: try requireADB(), arguments: ["-s", serial, "forward"] + args, timeout: 5)
     }
 
     func runDiagnostic(serial: String?, preset: DiagnosticPreset) async throws -> String {

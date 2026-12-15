@@ -4,6 +4,8 @@
 
 # MySticks
 
+> [v1.0.0 发布与验收](../docs/RELEASE_1.0.md) · 已验证 1917 更新流程，包含混包检测、降级保护与更新后实机核验。[出行助手使用说明](../docs/ITERATION_0.8.md)。下方截图和双棒历史实测保留作参考。
+
 面向 MSM8916 OpenStick 4G 随身棒（`1917` / `1679`）的纯原生 macOS 控制中心（SwiftUI + AppKit + Swift Charts），配套棒内轻量 Go Agent（[`stickd`](../stickd/README.md)）。
 
 ## 界面预览
@@ -41,7 +43,7 @@
 | **本地 SOCKS5 分流** | 通过 `stickd` 内建 Go SOCKS5 + `adb forward` 暴露 `127.0.0.1:10808` | ✅ RFC 1928 握手通过 |
 | **短信与通话** | 仿原生「信息」气泡界面 + 验证码自动提取一键复制 + macOS 原生通知；拨号盘与语音能力提示 | ⏳ 待插正规 SIM 卡实测 |
 | **Agent 生命周期** | 三校验同步（`bundle_sha256` + 磁盘哈希 + 内存 `/healthz`）、双棒无人值守自动升级、故障自动回滚、干净卸载 | ✅ 含异常回滚实测通过 |
-| **防变砖与安全护盾** | 无电池 RTC 自动对时（误差 ≤1s）、一键冷备份 `fsg/fsc/modemst1/modemst2` 至本机 Application Support、eMMC 闪存延寿（`journald` 内存模式）、热点 Web PIN 保护 | ✅ 1917 & 1679 全部实机验收 |
+| **防变砖与安全护盾** | 无电池 RTC 自动对时（误差 ≤1s）、一键在线备份 `fsg/fsc/modemst1/modemst2` 至本机 Application Support、eMMC 闪存延寿（`journald` 内存模式）、热点 Web PIN 保护 | ✅ 1917 & 1679 全部实机验收 |
 | **自动化与隧道闭环** | 优先 `stickd` HTTP 毫秒直连、Mac 休眠唤醒自恢复、随 Mac Wi-Fi 断网自动切换 4G 接管（`NWPathMonitor`，零改 Mac 设置）、WireGuard 管理、短信归档与 Bark/Webhook 推送、eUICC `lpac` 接口 | ✅ 已完成并验证 |
 
 ## 构建与运行

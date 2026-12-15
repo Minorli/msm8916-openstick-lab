@@ -1,0 +1,251 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+type Event struct {
+	At      int64  `json:"at"`
+	Message string `json:"message"`
+}
+type Timeline struct {
+	mu      sync.Mutex
+	path    string
+	entries []Event
+}
+
+func (t *Timeline) add(message string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n := len(t.entries)
+	if n > 0 && t.entries[n-1].Message == message {
+		return
+	}
+	t.entries = append(t.entries, Event{time.Now().Unix(), message})
+	if len(t.entries) > 60 {
+		t.entries = t.entries[len(t.entries)-60:]
+	}
+	if t.path != "" {
+		_ = persistJSON(t.path, t.entries)
+	}
+}
+func (t *Timeline) list() []Event {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]Event{}, t.entries...)
+}
+
+type snapshotFeed struct {
+	mu             sync.RWMutex
+	value          StatusSnapshot
+	ready          chan struct{}
+	refresh        chan struct{}
+	cellular, home *bool
+	archiveErr     string
+}
+
+func (s *Server) Start(ctx context.Context) error {
+	if s.SMS.loadErr != nil {
+		return fmt.Errorf("短信归档无法读取，拒绝覆盖")
+	}
+	if s.Config.err != nil {
+		return fmt.Errorf("无法加载配置")
+	}
+	c := s.Controller
+	c.Config = s.Config
+	c.timeline.path = "/opt/mysticks/data/events.json"
+	_ = readJSON(c.timeline.path, &c.timeline.entries)
+	if err := c.trial.recover(c); err != nil {
+		return err
+	}
+	cfg := c.policy()
+	if cfg.LEDsMuted != nil {
+		_ = c.SetLEDsMuted(*cfg.LEDsMuted)
+	}
+	if cfg.AirplaneMode {
+		_ = c.applyAirplane(ctx, true)
+	} else if cfg.UserDisabledData {
+		_ = c.applyData(ctx, false)
+	}
+	f := &snapshotFeed{ready: make(chan struct{}), refresh: make(chan struct{}, 1)}
+	s.feed = f
+	go func() {
+		for ctx.Err() == nil {
+			// A single writer samples the hardware. Readers never initiate modem work.
+			sc, cancel := context.WithTimeout(ctx, 16*time.Second)
+			v := s.Collector.Collect(sc, c.Socks != nil && c.Socks.IsRunning(), s.SOCKS5Port)
+			if v.WGActive {
+				out, _ := c.Runner.Run(sc, "wg", "show", "home", "latest-handshakes")
+				v.WGHandshake = latestHandshake(out)
+			}
+			cancel()
+			f.mu.Lock()
+			old := f.value
+			if old.SIMKey != v.SIMKey || !v.DataEnabled || !v.DataAllowed || v.Airplane {
+				f.cellular = nil
+				f.home = nil
+			}
+			if !v.WGActive {
+				f.home = nil
+			}
+			v.Sequence = old.Sequence + 1
+			f.value = v
+			if v.Sequence == 1 {
+				close(f.ready)
+			}
+			f.mu.Unlock()
+			if old.ModemState != v.ModemState {
+				c.timeline.add("蜂窝状态 · " + v.ModemState)
+			}
+			if old.WGEgressMode != v.WGEgressMode {
+				c.timeline.add("回家出口 · " + v.WGEgressMode)
+			}
+			delay := 2500 * time.Millisecond
+			if v.PowerSource == "power_bank" {
+				delay = 8 * time.Second
+			}
+			if cfg := c.policy(); cfg.Standalone == "inbox" {
+				delay = 12 * time.Second
+			}
+			if len(v.ActiveCalls) > 0 {
+				delay = time.Second
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-f.refresh:
+			case <-time.After(delay):
+			}
+		}
+	}()
+	go func() {
+		// A failed first upgrade must leave the plaintext archive readable by the old agent.
+		if f, e := os.Open("/opt/mysticks/.upgrade-lock"); e == nil {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_SH)
+			_ = f.Close()
+		}
+		for ctx.Err() == nil {
+			sc, cancel := context.WithTimeout(ctx, 20*time.Second)
+			err := s.Collector.archiveOnce(sc, c, s.Config.Get(), s.SMS)
+			cancel()
+			if err == nil {
+				err = s.SMS.deliver(ctx, s.Config.Get())
+			}
+			f.mu.Lock()
+			f.archiveErr = ""
+			if err != nil {
+				f.archiveErr = "归档或清理未完成，将重试"
+			}
+			f.mu.Unlock()
+			if err != nil {
+				c.timeline.add("短信归档或清理未完成")
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(15 * time.Second):
+			}
+		}
+	}()
+	StartPowerBankWatchdog(ctx, c)
+	go s.guard(ctx)
+	return nil
+}
+
+func (s *Server) kick() {
+	if s.feed != nil {
+		select {
+		case s.feed.refresh <- struct{}{}:
+		default:
+		}
+	}
+}
+func (f *snapshotFeed) get() StatusSnapshot {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	st := f.value
+	st.HomeReachable = f.home
+	st.CellularReachable = f.cellular
+	st.ArchiveError = f.archiveErr
+	return st
+}
+func latestHandshake(raw string) int64 {
+	var latest int64
+	for _, line := range nonEmptyLines(raw) {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		if ts, err := strconv.ParseInt(f[1], 10, 64); err == nil && ts > latest {
+			latest = ts
+		}
+	}
+	return latest
+}
+func homeTarget() string {
+	data, _ := os.ReadFile(Option121ConfPath)
+	dns, _ := ParseSplitDNSConfig(string(data))
+	if ip := net.ParseIP(dns); ip != nil && ip.IsPrivate() {
+		return dns
+	}
+	networks, _ := ParseOption121Config(string(data))
+	for _, cidr := range networks {
+		_, n, err := net.ParseCIDR(cidr)
+		if err == nil && n.IP.IsPrivate() && n.IP.To4() != nil {
+			v := n.IP.To4()
+			v[3] |= 1
+			return v.String()
+		}
+	}
+	return ""
+}
+func (c *Controller) probe(ctx context.Context, iface, addr string) bool {
+	if addr == "" {
+		return false
+	}
+	args := []string{"-I", iface, "-c", "1", "-W", "2", addr}
+	_, err := c.Runner.Run(ctx, "ping", args...)
+	return err == nil
+}
+
+func (c *Controller) refreshEndpoint(ctx context.Context) bool {
+	raw, err := os.ReadFile(WireGuardConfPath)
+	if err != nil || peerCount(string(raw)) != 1 {
+		return false
+	}
+	var peer, endpoint string
+	for _, line := range nonEmptyLines(string(raw)) {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "publickey":
+			peer = strings.TrimSpace(v)
+		case "endpoint":
+			endpoint = strings.TrimSpace(v)
+		}
+	}
+	host, port, err := net.SplitHostPort(endpoint)
+	if err != nil || net.ParseIP(host) != nil || peer == "" {
+		return false
+	}
+	// Resolve on the underlay even if forwarding DNS over home is broken.
+	resolver := &net.Resolver{PreferGo: true, Dial: underlayDNS}
+	lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ips, err := resolver.LookupIP(lookup, "ip4", host)
+	if err != nil || len(ips) == 0 {
+		return false
+	}
+	_, err = c.Runner.Run(ctx, "wg", "set", "home", "peer", peer, "endpoint", net.JoinHostPort(ips[0].String(), port))
+	return err == nil
+}

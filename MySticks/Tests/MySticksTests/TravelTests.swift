@@ -1,0 +1,89 @@
+import Foundation
+import Testing
+@testable import MySticks
+
+@Test func pathsAndPresets() {
+    #expect(PathInspector.contains("172.16.0.0/16", "172.16.44.1"))
+    #expect(!PathInspector.contains("172.16.0.0/16", "172.17.0.1"))
+    #expect(PathReport.homeTarget("", ["172.16.0.0/16"]) == "172.16.0.1")
+    #expect(!PathReport().viaUSB)
+    #expect(TravelPreset.hotel.plan.route == "split")
+    #expect(TravelPreset.global.plan.wg == "global")
+    #expect(TravelPreset.inbox.plan.standalone == "inbox")
+    #expect(TravelPreset.reserve.plan.route == "reserve")
+}
+
+@Test func hardwareIdentityAndPorts() {
+    let bridge = ADBStickBridge()
+    #expect(DeviceIdentity.board("0x10") != DeviceIdentity.board("0x11"))
+    #expect(bridge.localAgentPort(for: "1917", serial: "") != bridge.localAgentPort(for: "1679", serial: ""))
+}
+
+@Test func positionNoise() {
+    var p = PositionResult(name: "desk", cell: "a")
+    p.sinr = [1, 10, 3, 7]
+    p.rsrq = [-11,-9,-10]
+    #expect(p.median == 5)
+    #expect(p.score == 4)
+}
+
+@Test @MainActor func demoIsIsolated() {
+    let store = StickStore(startServices: false)
+    store.toggleDemoMode()
+    #expect(store.demoModeEnabled)
+    for stick in store.sticks {
+        #expect(stick.adbSerial == nil)
+        #expect(!stick.isLiveHardware)
+        store.startPlan(TravelPreset.global.plan, id: stick.id)
+        store.resetMonthlyTraffic(for: stick.id)
+        store.saveWireGuard(config: "test", enabled: true, for: stick.id)
+        #expect(!store.isBusyAction)
+    }
+}
+
+@Test func rejectUnverifiedBackup() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    for p in ModemBackupVault.criticalPartitions {
+        try Data([0]).write(to: folder.appendingPathComponent(p+".bin"))
+    }
+    #expect(ModemBackupVault.verify(folder, boardID: "fixture") == nil)
+}
+
+// Set only when running the optional, read-only USB acceptance test.
+@Test func connectedDevice() async throws {
+    guard let serial = ProcessInfo.processInfo.environment["MYSTICKS_TEST_SERIAL"] else { return }
+    let bridge = ADBStickBridge()
+    let snapshot = try await bridge.probeStick(serial: serial)
+    let port = bridge.localAgentPort(for: snapshot.label, serial: serial)
+    await bridge.ensureAgentForward(serial: serial, localPort: port)
+    let http = StickHTTPClient()
+    let (st, _) = try await http.fetchStatus(for: snapshot.label, localPort: port, boardID: snapshot.boardID)
+    #expect(st.label == snapshot.label)
+    #expect(st.smsItems.isEmpty)
+    let messages = try await http.fetchSMSArchive(for: snapshot.label)
+    #expect(messages.count == st.smsArchiveCount)
+    #expect(st.deviceID == DeviceIdentity.board(snapshot.boardID))
+    #expect(snapshot.agentServiceActive)
+    #expect(snapshot.agentDiskBinarySHA == snapshot.agentRunningHealthSHA)
+    #expect(snapshot.agentRunningHealthSHA == st.agentSHA256)
+    #expect(snapshot.agentRunningVersion == st.agentVersion)
+    #expect(snapshot.installedAgentManifest?.agentVersion == st.agentVersion)
+    if let path = ProcessInfo.processInfo.environment["MYSTICKS_TEST_APP"] {
+        let app = URL(fileURLWithPath: path).appendingPathComponent("Contents")
+        let info = try Data(contentsOf: app.appendingPathComponent("Info.plist"))
+        let plist = try PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any]
+        #expect(plist?["CFBundleShortVersionString"] as? String == st.agentVersion)
+        let dir = app.appendingPathComponent("Resources/agent")
+        let manifest = try JSONDecoder().decode(AgentManifest.self, from: Data(contentsOf: dir.appendingPathComponent("manifest.json")))
+        let binary = try Data(contentsOf: dir.appendingPathComponent("stickd-linux-arm64"))
+        let installer = try Data(contentsOf: dir.appendingPathComponent("install-update.sh"))
+        #expect(BundledAgentPayload.checksum(binary) == st.agentSHA256)
+        #expect(BundledAgentPayload.checksum(binary + installer) == manifest.effectiveBundleSHA)
+        let state = manifest.state(device: snapshot.installedAgentManifest, active: snapshot.agentServiceActive,
+            disk: snapshot.agentDiskBinarySHA, running: snapshot.agentRunningHealthSHA, version: snapshot.agentRunningVersion)
+        #expect(state == .upToDate(version: st.agentVersion, shaPrefix: String(st.agentSHA256.prefix(10))))
+        #expect(!state.needsAction)
+    }
+}

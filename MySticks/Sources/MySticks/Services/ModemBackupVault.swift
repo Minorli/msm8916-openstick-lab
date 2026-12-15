@@ -24,61 +24,74 @@ enum ModemBackupVault {
             .appendingPathComponent(folder, isDirectory: true)
     }
 
-    static func inspectStatus(boardID: String) -> ModemBackupStatus {
-        guard !boardID.isEmpty else {
-            return ModemBackupStatus(isBackedUp: false, partitionCount: 0, directoryURL: nil, updatedAt: nil)
+    struct Manifest: Codable {
+        struct Entry: Codable {
+            let bytes: Int
+            let sha256: String
         }
-        let dir = backupDirectory(for: boardID)
-        var count = 0
-        var latestDate: Date?
-        for part in criticalPartitions {
-            let file = dir.appendingPathComponent("\(part).bin")
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
-               let size = attrs[.size] as? NSNumber, size.intValue > 0 {
-                count += 1
-                if let mdate = attrs[.modificationDate] as? Date {
-                    if latestDate == nil || mdate > latestDate! { latestDate = mdate }
-                }
-            }
-        }
-        return ModemBackupStatus(
-            isBackedUp: count == criticalPartitions.count,
-            partitionCount: count,
-            directoryURL: count > 0 ? dir : nil,
-            updatedAt: latestDate
-        )
+        let board: String
+        let created: Date
+        let entries: [String: Entry]
     }
 
-    static func performColdBackup(adbPath: String, serial: String, boardID: String) throws -> ModemBackupStatus {
-        let dir = backupDirectory(for: boardID)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    static func inspectStatus(boardID: String) -> ModemBackupStatus {
+        let root = backupDirectory(for: boardID)
+        let empty = ModemBackupStatus(isBackedUp: false, partitionCount: 0, directoryURL: nil, updatedAt: nil)
+        guard !boardID.isEmpty, let name = try? String(contentsOf: root.appendingPathComponent("current"), encoding: .utf8),
+              UUID(uuidString: name) != nil else { return empty }
+        return verify(root.appendingPathComponent(name), boardID: boardID) ?? empty
+    }
 
-        // Legacy OpenStick adbd does not support `adb exec-out`; stage to /tmp then `adb pull` and clean up.
-        _ = try runADB(adbPath: adbPath, args: ["-s", serial, "shell", "rm -rf /tmp/mysticks-bkp && mkdir -p /tmp/mysticks-bkp"])
-        defer {
-            _ = try? runADB(adbPath: adbPath, args: ["-s", serial, "shell", "rm -rf /tmp/mysticks-bkp"])
-        }
-
-        var shaLines: [String] = []
+    static func verify(_ dir: URL, boardID: String) -> ModemBackupStatus? {
+        guard let raw = try? Data(contentsOf: dir.appendingPathComponent("manifest.json")),
+              let manifest = try? JSONDecoder().decode(Manifest.self, from: raw), manifest.board == boardID else { return nil }
         for part in criticalPartitions {
-            let remotePath = "/tmp/mysticks-bkp/\(part).bin"
-            let outURL = dir.appendingPathComponent("\(part).bin")
-            _ = try runADB(
-                adbPath: adbPath,
-                args: ["-s", serial, "shell", "dd if=/dev/disk/by-partlabel/\(part) of=\(remotePath) bs=65536 2>/dev/null && sync"]
-            )
-            _ = try runADB(adbPath: adbPath, args: ["-s", serial, "pull", remotePath, outURL.path])
-            let data = try Data(contentsOf: outURL)
-            guard !data.isEmpty else {
-                throw ADBError.commandFailed("读取分区 \(part) 返回空数据")
-            }
-            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            shaLines.append("\(digest)  \(part).bin")
+            guard let entry = manifest.entries[part], entry.bytes >= 512, entry.bytes % 512 == 0,
+                  let data = try? Data(contentsOf: dir.appendingPathComponent(part + ".bin")),
+                  data.count == entry.bytes, digest(data) == entry.sha256 else { return nil }
         }
+        return .init(isBackedUp: true, partitionCount: criticalPartitions.count, directoryURL: dir, updatedAt: manifest.created)
+    }
 
-        let manifestText = shaLines.joined(separator: "\n") + "\n"
-        try manifestText.write(to: dir.appendingPathComponent("SHA256SUMS.txt"), atomically: true, encoding: .utf8)
-        return inspectStatus(boardID: boardID)
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func performOnlineBackup(adbPath: String, serial: String, boardID: String) throws -> ModemBackupStatus {
+        guard !boardID.isEmpty else { throw ADBError.commandFailed("无法确认板号") }
+        let name = UUID().uuidString
+        let root = backupDirectory(for: boardID)
+        let dir = root.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let remote = "/tmp/mysticks-" + name
+        func shell(_ cmd: String) throws -> String {
+            try runADB(adbPath: adbPath, args: ["-s", serial, "shell", cmd]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard try shell("cat /sys/block/mmcblk0/device/serial") == boardID,
+              try shell("umask 077 && mkdir \(remote) && echo ok") == "ok" else { throw ADBError.commandFailed("设备身份或临时目录异常") }
+        defer { _ = try? shell("rm -f \(remote)/*.bin && rmdir \(remote)") }
+        var entries: [String: Manifest.Entry] = [:]
+        for part in criticalPartitions {
+            let device = "/dev/disk/by-partlabel/" + part
+            let tmp = remote + "/" + part + ".bin"
+            let file = dir.appendingPathComponent(part + ".bin")
+            let result = try shell("umask 077 && blockdev --getsize64 \(device) && dd if=\(device) of=\(tmp) bs=65536 2>/dev/null && sha256sum \(tmp)")
+            let fields = result.split(whereSeparator: \.isWhitespace)
+            guard fields.count == 3, let size = Int(fields[0]), size >= 512, fields[1].count == 64 else {
+                throw ADBError.commandFailed("棒端读取 \(part) 失败")
+            }
+            _ = try runADB(adbPath: adbPath, args: ["-s", serial, "pull", tmp, file.path])
+            let data = try Data(contentsOf: file)
+            guard data.count == size, digest(data) == fields[1] else { throw ADBError.commandFailed("\(part) 长度或校验值不符") }
+            entries[part] = .init(bytes: size, sha256: String(fields[1]))
+        }
+        let manifest = Manifest(board: boardID, created: Date(), entries: entries)
+        try JSONEncoder().encode(manifest).write(to: dir.appendingPathComponent("manifest.json"), options: .atomic)
+        guard let status = verify(dir, boardID: boardID), try shell("cat /sys/block/mmcblk0/device/serial") == boardID else {
+            throw ADBError.commandFailed("设备或文件校验失败，仍使用上次备份")
+        }
+        try name.write(to: root.appendingPathComponent("current"), atomically: true, encoding: .utf8)
+        return status
     }
 
     private static func runADB(adbPath: String, args: [String]) throws -> String {

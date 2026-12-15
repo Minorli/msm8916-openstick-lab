@@ -142,7 +142,19 @@ func RedactWireGuardConfig(raw string) string {
 }
 
 // MergeWireGuardSecrets restores preserved PrivateKey / PresharedKey from existingConf when sentinels are present.
+func peerCount(s string) int {
+	n := 0
+	for _, line := range nonEmptyLines(s) {
+		if strings.EqualFold(strings.TrimSpace(strings.SplitN(line, "#", 2)[0]), "[Peer]") {
+			n++
+		}
+	}
+	return n
+}
 func MergeWireGuardSecrets(newConf, existingConf string) string {
+	if peerCount(existingConf) > 1 || peerCount(newConf) > 1 {
+		return existingConf
+	}
 	var existingPriv, existingPSK string
 	for _, line := range strings.Split(strings.ReplaceAll(existingConf, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -205,6 +217,9 @@ func ReadWireGuardEgressMode(active bool) string {
 // RewriteWireGuardAllowedIPs rewrites AllowedIPs between "home" (split tunnel) and "global" (0.0.0.0/0)
 // while preserving the original home AllowedIPs in a comment header and inferring the best home DNS IP.
 func RewriteWireGuardAllowedIPs(confText, mode string, fallbackHomeSubnets []string) (rewritten string, inferredGateway string) {
+	if peerCount(confText) > 1 {
+		return confText, ""
+	}
 	lines := strings.Split(strings.ReplaceAll(confText, "\r\n", "\n"), "\n")
 	savedHome := ""
 	currentAllowed := ""
@@ -311,28 +326,42 @@ func RewriteWireGuardAllowedIPs(confText, mode string, fallbackHomeSubnets []str
 	return strings.TrimSpace(strings.Join(out, "\n")) + "\n", inferredGateway
 }
 
-func (c *Controller) applyWGGlobalDNS(ctx context.Context, enable bool, dnsIP string) {
+func (c *Controller) applyWGGlobalDNS(ctx context.Context, enable bool, dnsIP string) error {
 	if enable && strings.TrimSpace(dnsIP) != "" {
 		content := fmt.Sprintf("# Managed by stickd: forward client DNS via home gateway in WireGuard global mode\nno-resolv\nserver=%s\n", strings.TrimSpace(dnsIP))
-		_ = os.MkdirAll(filepath.Dir(WGGlobalDNSConfPath), 0o755)
-		_ = os.WriteFile(WGGlobalDNSConfPath, []byte(content), 0o644)
-	} else {
-		_ = os.Remove(WGGlobalDNSConfPath)
+		if err := writeAtomic(WGGlobalDNSConfPath, []byte(content), 0644); err != nil {
+			return err
+		}
+	} else if err := restoreFile(WGGlobalDNSConfPath, nil, 0644); err != nil {
+		return err
 	}
-	// Reload usb0 dnsmasq cleanly without dropping ADB
-	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "usb")
+	if c.usbActive(ctx) {
+		_, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "usb")
+		return err
+	}
+	return nil
 }
 
 // SetWireGuardEgressMode switches between "off", "home" (split home subnets), and "global" (full tunnel via home gateway).
 func (c *Controller) SetWireGuardEgressMode(ctx context.Context, mode string, homeSubnets []string, homeDNS string) error {
 	mode = strings.ToLower(strings.TrimSpace(mode))
+	if err := validateRoutes(homeSubnets, "full", homeDNS, nil); err != nil {
+		return err
+	}
+	if raw, _ := os.ReadFile(WireGuardConfPath); peerCount(string(raw)) > 1 {
+		return fmt.Errorf("多 Peer 配置仅支持查看")
+	}
 	switch mode {
 	case "off":
-		c.applyWGGlobalDNS(ctx, false, "")
 		if _, _, active := WireGuardState(ctx, c.Runner); active {
-			return c.SetWireGuardEnabled(ctx, false)
+			if err := c.SetWireGuardEnabled(ctx, false); err != nil {
+				return err
+			}
 		}
-		return nil
+		if err := c.applyWGGlobalDNS(ctx, false, ""); err != nil {
+			return err
+		}
+		return c.changePolicy(func(p *AgentConfig) { p.WGMode = "off" })
 	case "home", "global":
 		if _, err := c.Runner.Run(ctx, "which", "wg-quick"); err != nil {
 			return fmt.Errorf("棒内尚未安装 wireguard-tools（请联网后执行 apt install -y wireguard-tools）")
@@ -342,54 +371,93 @@ func (c *Controller) SetWireGuardEgressMode(ctx context.Context, mode string, ho
 			return fmt.Errorf("尚未配置 WireGuard（请先导入 /opt/mysticks/wg/home.conf）")
 		}
 		rewritten, inferredGW := RewriteWireGuardAllowedIPs(string(raw), mode, homeSubnets)
-		if err := os.WriteFile(WireGuardConfPath, []byte(rewritten), 0o600); err != nil {
+		_, _, active := WireGuardState(ctx, c.Runner)
+		if active {
+			if err := c.SetWireGuardEnabled(ctx, false); err != nil {
+				return err
+			}
+		}
+		recoverOld := func() {
+			if writeAtomic(WireGuardConfPath, raw, 0600) == nil && active {
+				_ = c.SetWireGuardEnabled(context.Background(), true)
+			}
+		}
+		if err := writeAtomic(WireGuardConfPath, []byte(rewritten), 0600); err != nil {
+			recoverOld()
 			return err
 		}
-		c.EnsureMSSClamping(ctx)
-		if _, _, active := WireGuardState(ctx, c.Runner); active {
-			_, _ = c.Runner.Run(ctx, "wg-quick", "down", WireGuardConfPath)
-		}
-		if out, err := c.Runner.Run(ctx, "wg-quick", "up", WireGuardConfPath); err != nil {
-			c.applyWGGlobalDNS(ctx, false, "")
-			return fmt.Errorf("wg-quick up 失败: %s", strings.TrimSpace(out))
+		if err := c.SetWireGuardEnabled(ctx, true); err != nil {
+			recoverOld()
+			return err
 		}
 		if mode == "global" {
 			dnsTarget := strings.TrimSpace(homeDNS)
 			if dnsTarget == "" {
 				dnsTarget = inferredGW
 			}
-			c.applyWGGlobalDNS(ctx, true, dnsTarget)
+			if err := c.applyWGGlobalDNS(ctx, true, dnsTarget); err != nil {
+				return err
+			}
 		} else {
-			c.applyWGGlobalDNS(ctx, false, "")
+			if err := c.applyWGGlobalDNS(ctx, false, ""); err != nil {
+				return err
+			}
 		}
-		return nil
+		return c.changePolicy(func(p *AgentConfig) { p.WGMode = mode })
 	default:
 		return fmt.Errorf("不支持的 WireGuard 出口模式: %s", mode)
 	}
 }
 
 // SaveAndToggleWireGuard manages /opt/mysticks/wg/home.conf (mode 0600) and toggles wg-quick.
-func (c *Controller) SaveWireGuardConfig(confText string) error {
+func (c *Controller) prepareWireGuard(confText string) ([]byte, error) {
 	trimmed := strings.TrimSpace(confText)
-	if trimmed == "" {
-		_ = os.Remove(WireGuardConfPath)
-		return nil
+	old, _ := os.ReadFile(WireGuardConfPath)
+	if peerCount(string(old)) > 1 || peerCount(trimmed) != 1 || !strings.Contains(trimmed, "[Interface]") {
+		return nil, fmt.Errorf("仅支持单 Peer 配置，空白不会删除现有文件")
 	}
-	if !strings.Contains(trimmed, "[Interface]") || !strings.Contains(trimmed, "[Peer]") {
-		return fmt.Errorf("配置格式无效：必须包含 [Interface] 与 [Peer] 段")
+	for _, line := range nonEmptyLines(trimmed) {
+		if strings.ContainsAny(line, "\r\x00") {
+			return nil, fmt.Errorf("配置包含无效字符")
+		}
+		if strings.HasPrefix(line, "#") || line == "[Interface]" || line == "[Peer]" {
+			continue
+		}
+		k, _, ok := strings.Cut(line, "=")
+		if !ok {
+			return nil, fmt.Errorf("配置行无效")
+		}
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "privatekey", "publickey", "presharedkey", "address", "endpoint", "allowedips", "mtu", "persistentkeepalive", "listenport", "dns":
+		case "table", "postup", "postdown":
+			if !strings.Contains("\n"+string(old)+"\n", "\n"+line+"\n") {
+				return nil, fmt.Errorf("不能导入或修改脚本与策略表")
+			}
+		default:
+			return nil, fmt.Errorf("不支持的 WireGuard 参数")
+		}
 	}
+	for _, line := range strings.Split(trimmed, "\n") {
+		if strings.Contains(line, WireGuardKeepPrivSentinel) && strings.TrimSpace(line) != "PrivateKey = "+WireGuardKeepPrivSentinel {
+			return nil, fmt.Errorf("私钥占位符位置错误")
+		}
+		if strings.Contains(line, WireGuardKeepPSKSentinel) && strings.TrimSpace(line) != "PresharedKey = "+WireGuardKeepPSKSentinel {
+			return nil, fmt.Errorf("预共享密钥占位符位置错误")
+		}
+	}
+	trimmed = MergeWireGuardSecrets(trimmed, string(old))
 	if strings.Contains(trimmed, WireGuardKeepPrivSentinel) || strings.Contains(trimmed, WireGuardKeepPSKSentinel) {
-		if existing, err := os.ReadFile(WireGuardConfPath); err == nil {
-			trimmed = MergeWireGuardSecrets(trimmed, string(existing))
-		}
-		if strings.Contains(trimmed, WireGuardKeepPrivSentinel) {
-			return fmt.Errorf("未找到已有私钥，请粘贴真实 PrivateKey")
-		}
+		return nil, fmt.Errorf("未找到原密钥")
 	}
-	if err := os.MkdirAll(filepath.Dir(WireGuardConfPath), 0o700); err != nil {
+	return []byte(trimmed + "\n"), nil
+}
+
+func (c *Controller) SaveWireGuardConfig(confText string) error {
+	raw, err := c.prepareWireGuard(confText)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(WireGuardConfPath, []byte(trimmed+"\n"), 0o600)
+	return writeAtomic(WireGuardConfPath, raw, 0600)
 }
 
 func (c *Controller) SetWireGuardEnabled(ctx context.Context, enabled bool) error {
@@ -404,9 +472,9 @@ func (c *Controller) SetWireGuardEnabled(ctx context.Context, enabled bool) erro
 		action = "up"
 		c.EnsureMSSClamping(ctx)
 	}
-	out, err := c.Runner.Run(ctx, "wg-quick", action, WireGuardConfPath)
+	_, err := c.Runner.Run(ctx, "wg-quick", action, WireGuardConfPath)
 	if err != nil {
-		return fmt.Errorf("wg-quick %s 失败: %s", action, strings.TrimSpace(out))
+		return fmt.Errorf("wg-quick %s 失败，请检查配置和对时", action)
 	}
 	return nil
 }
@@ -419,8 +487,12 @@ func WireGuardState(ctx context.Context, r CommandRunner) (installed, configured
 		configured = true
 	}
 	if installed {
-		if out, err := r.Run(ctx, "wg", "show", "interfaces"); err == nil && strings.TrimSpace(out) != "" {
-			active = true
+		if out, err := r.Run(ctx, "wg", "show", "interfaces"); err == nil {
+			for _, iface := range strings.Fields(out) {
+				if iface == "home" {
+					active = true
+				}
+			}
 		}
 	}
 	return

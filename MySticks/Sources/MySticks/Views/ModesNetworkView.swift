@@ -437,7 +437,7 @@ struct ModesNetworkView: View {
 
             HStack(spacing: 16) {
                 Toggle("蜂窝数据", isOn: Binding(
-                    get: { stick.dataEnabled },
+                    get: { stick.dataAllowed },
                     set: { _ in store.toggleCellularData(for: stick.id) }
                 ))
                 .toggleStyle(.switch)
@@ -737,7 +737,7 @@ struct ModesNetworkView: View {
     private var usbProtocolSection: some View {
         DisclosureGroup(isExpanded: $showUSBProtocols) {
             VStack(spacing: 8) {
-                ForEach(USBProtocolMode.allCases) { proto in
+                ForEach(USBProtocolMode.allCases.filter { $0 != .adbOnly }) { proto in
                     let selected = stick.usbProtocol == proto
                     Button {
                         store.setUSBProtocol(proto, for: stick.id)

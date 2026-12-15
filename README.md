@@ -4,6 +4,8 @@
 
 # MSM8916 OpenStick Lab
 
+> **2026-12-15 · v1.0.0** 已通过 MySticks 的自动更新流程升级 1917。1679 保留历史实测记录。[1.0 发布与验收](docs/RELEASE_1.0.md) · [出行助手与归档使用说明](docs/ITERATION_0.8.md)
+
 面向两只已刷 OpenStick（Debian 12 arm64）的高通骁龙 410 随身 4G Wi-Fi 棒（实物标签 **1917** / **1679**）的硬件实验记录与全栈控制方案。
 
 目标：**「棒子完全自治，Mac 零系统配置」**——插上任意一台 Mac 免驱上网、智能分流回家、管理短信与通话；拔下来插充电宝自动变身随身 Wi-Fi + 手机 Web 控制台；回家接入 Homelab 做备用 WAN 与带外管理。
@@ -42,14 +44,14 @@ msm8916-openstick-lab/
 
 ```text
 Mac (MySticks.app · 零系统配置)
-  ├── USB CDC NCM (192.168.68.x) / ADB Forward ──▶ stickd v0.5.0 (:17917, ~5 MB RAM)
+  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.0.0 (:17917)
   │     ├── ModemManager / QMI (LTE · SMS归档 · Webhook · Voice · lpac eUICC)
   │     ├── NetworkManager / dnsmasq (Option 121 回家分流 · Split-DNS · AP/STA)
   │     ├── Linux configfs (免插拔软切 CDC NCM / ECM / RNDIS + ADB)
   │     ├── GPIO SIM MUX (外置实体卡槽 ⇄ 板载贴片卡)
   │     ├── 内建 SOCKS5 代理 (:10808) + WireGuard + TCP MSS 防黑洞
-  │     └── 充电宝自适应热点看门狗 + 10.5 KB 内嵌 Web 控制台 (PIN 保护)
-  └── 换插充电宝 ──▶ 手机连热点访问 http://10.42.0.1:17917/ 或 ssh root@10.42.0.1
+  │     └── 充电宝自适应热点看门狗 + 内嵌 Web 控制台 (PIN 保护)
+  └── 换插充电宝 ──▶ 手机连热点访问 https://10.42.0.1:17943/ 或 ssh root@10.42.0.1
 ```
 
 ### 快速开始
@@ -62,7 +64,7 @@ sh Scripts/build-app.sh
 open dist/MySticks.app
 ```
 
-2. **插入棒子即可自动接管**：`MySticks.app` 通过 eMMC 唯一序列号区分多只棒子，自动执行三校验握手（`bundle_sha256` + 磁盘二进制哈希 + 内存 `/healthz` 自算哈希），静默原子推送升级 `stickd`（失败自动回滚）、自动校准无电池 RTC 时钟，并可一键将基带校准分区冷备份至本机 `Application Support`。
+2. **插入棒子即可自动接管**：`MySticks.app` 通过 eMMC 唯一序列号区分多只棒子，自动执行三校验握手（`bundle_sha256` + 磁盘二进制哈希 + 内存 `/healthz` 自算哈希），静默原子推送升级 `stickd`（失败自动回滚）、自动校准无电池 RTC 时钟，并可一键将基带校准分区在线备份至本机 `Application Support`。
 
 > 详细文档：[MySticks 客户端文档](MySticks/README.md) · [stickd 棒内 Agent 与 API 文档](stickd/README.md) · [迭代规格书](MySticks/ROADMAP.md) · [Mac 接入与双向语音调研](macos.md)
 
@@ -70,7 +72,7 @@ open dist/MySticks.app
 
 ## 2026-12-14 实机盘点与验收记录
 
-两只棒子均已自动升级至 **`stickd v0.5.0`**，完成无电池 RTC 自动对时、eMMC 闪存延寿（`journald Storage=volatile`）、热点 Web PIN 保护、TCP MSS 防黑洞以及本机基带校准分区（`fsg / fsc / modemst1 / modemst2`）冷备份。
+历史记录中，两只棒子均曾自动升级至 **`stickd v0.5.0`**，完成无电池 RTC 自动对时、eMMC 闪存延寿（`journald Storage=volatile`）、热点 Web PIN 保护、TCP MSS 防黑洞以及本机基带校准分区（`fsg / fsc / modemst1 / modemst2`）在线备份。
 
 | 项目 | 1917 | 1679 |
 | --- | --- | --- |
@@ -83,7 +85,7 @@ open dist/MySticks.app
 | 基带版本 | `UFI103_CT 20220801` | `UFI103_CT 20220801` |
 | 短信 / 通话接口 | QMI WMS 1.10、VOICE 2.1，ALSA 无声卡（二期拟走 `q6voice`） | QMI WMS 1.10、VOICE 2.1，ALSA 无声卡 |
 | SIM / eSIM | 外置实体卡槽 + 板载中国电信 MFF2 贴片卡（GPIO `sim:en=0, sim:sel2=1` 可软切；非可写 eUICC；基带 QMI UIM 1.36 支持外置 eUICC + `lpac`） | 同左（12 组 GPIO 组合全测，1 外置槽 + 1 板载电信 MFF2） |
-| `stickd` 状态 | v0.5.0 自动同步在线（~5.3 MB RAM），已冷备份基带分区 | v0.5.0 自动同步在线（~4.5 MB RAM），已冷备份基带分区 |
+| `stickd` 状态 | v1.0.0 实机在线，已验证应用自动升级、归档和分流 | v0.5.0 历史记录，待接入复测 |
 | PCB 丝印与版本 | 待核对 | 待核对 |
 
 两只的 `soc_id` 都是 206，revision 1.0，CPU part 为 `0xd03`。设备树的内存区为 512 MiB，内核报告 `MemTotal: 381596 kB`。eMMC 精确容量为 7,566,524,416 字节，根分区约 6.7 GiB，可用约 5.5 GiB。
@@ -117,7 +119,7 @@ sh identify.sh 1679
 | 用法 | 前置条件 | 验收 |
 | --- | --- | --- |
 | USB 直连电脑 + 智能回家分流 | 切换 `CDC NCM + ADB`，棒内配置 Option 121（`split` / `full`） | 有 Wi-Fi 时仅回家网段走 4G；断 Wi-Fi 时自动切全量 4G（`NWPathMonitor` 联动，零改 Mac 配置） |
-| 充电宝独立热点 | `stickd` `powerbank.watchdog` 自动感知非 USB 主机供电 | 开机 15 秒自动拉起 Wi-Fi 热点，手机连上打开 `http://10.42.0.1:17917/`（PIN 解锁）可全功能管理 |
+| 充电宝独立热点 | `stickd` `powerbank.watchdog` 自动感知非 USB 主机供电 | 开机 15 秒自动拉起 Wi-Fi 热点，手机连上打开 `https://10.42.0.1:17943/`（自签名证书，PIN 解锁） |
 | 随身路由器的 USB WAN | 路由器支持棒子当前的 USB 网络模式（NCM / ECM / RNDIS） | 路由器获得上游地址，Wi-Fi 客户端可用，拔插可重连 |
 | 出差访问家中服务 | 棒内运行 WireGuard 或 Tailscale（自动启用 TCP MSS Clamping） | 回家子网与内网域名（Split-DNS）访问流畅，大文件/HTTPS 无 PMTU 卡死 |
 

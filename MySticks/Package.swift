@@ -21,6 +21,7 @@ let package = Package(
                 .linkedFramework("Network"),
                 .linkedFramework("UserNotifications")
             ]
-        )
+        ),
+        .testTarget(name: "MySticksTests", dependencies: ["MySticks"])
     ]
 )

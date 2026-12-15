@@ -1,0 +1,144 @@
+import Foundation
+import Darwin
+
+struct PathReport: Hashable, Sendable {
+    var checked = Date.distantPast
+    var defaultInterface = ""
+    var internet = ""
+    var domestic = ""
+    var virtualRoute: Bool { [internet,domestic,defaultInterface].contains { $0.hasPrefix("utun") } }
+    var home = ""
+    var usb = ""
+    var target = ""
+    var viaUSB: Bool { !usb.isEmpty && home == usb }
+    var caption: String {
+        guard !internet.isEmpty else { return "等待路由" }
+        return "公网 \(internet)  ·  家庭 \(viaUSB ? "经 USB" : (home.isEmpty ? "待验证" : home))"
+    }
+    static func homeTarget(_ dns: String, _ networks: [String]) -> String {
+        if inet_addr(dns) != INADDR_NONE && !dns.isEmpty { return dns }
+        for cidr in networks {
+            let parts = cidr.split(separator: "/")
+            guard parts.count == 2, let bits = Int(parts[1]), (1...30).contains(bits) else { continue }
+            let ip = String(parts[0])
+            guard inet_addr(ip) != INADDR_NONE else { continue }
+            let address = in_addr(s_addr: (UInt32(bigEndian: inet_addr(ip)) | 1).bigEndian)
+            return String(cString: inet_ntoa(address))
+        }
+        return ""
+    }
+}
+
+actor PathInspector {
+    private func read(_ file: String, _ args: [String]) -> String {
+        let proc = Process()
+        let pipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: file)
+        proc.arguments = args
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do { try proc.run() } catch { return "" }
+        let deadline = Date().addingTimeInterval(3)
+        while proc.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        if proc.isRunning { proc.terminate(); return "" }
+        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    }
+
+    func route(_ ip: String) -> String {
+        guard ip == "default" || (!ip.isEmpty && inet_addr(ip) != INADDR_NONE) else { return "" }
+        let raw = read("/sbin/route", ["-n", "get", ip])
+        for line in raw.split(separator: "\n") where line.contains("interface:") {
+            return String(line.split(separator: ":").last ?? "").trimmingCharacters(in: .whitespaces)
+        }
+        return ""
+    }
+
+    func measure(usb: String, target: String) -> PathReport {
+        let iface = route(usb)
+        let local = iface.isEmpty ? "" : read("/usr/sbin/ipconfig", ["getifaddr", iface]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let direct = !local.isEmpty && Self.contains(usb + "/24", local)
+        return PathReport(checked: Date(), defaultInterface: route("default"), internet: route("1.1.1.1"), domestic: route("223.5.5.5"), home: route(target), usb: direct ? iface : "", target: target)
+    }
+
+    func lookup(_ host: String, networks: [String]) -> String {
+        guard host.contains("."), host.range(of: #"^[A-Za-z0-9.-]+$"#, options:.regularExpression) != nil else { return "请输入完整的家庭域名" }
+        let out = read("/usr/bin/dscacheutil", ["-q","host","-a","name",host])
+        for line in out.split(separator:"\n") where line.hasPrefix("ip_address:") {
+            let addr = String(line.split(separator:" ").last ?? "")
+            if networks.contains(where: { Self.contains($0, addr) }) {
+                return "\(addr)  ·  \(route(addr))"
+            }
+        }
+        return "未解析到已配置的家庭网段"
+    }
+    static func contains(_ cidr: String, _ host: String) -> Bool {
+        let p = cidr.split(separator:"/")
+        guard p.count == 2, inet_addr(String(p[0])) != INADDR_NONE, let n = Int(p[1]), (1...32).contains(n), inet_addr(host) != INADDR_NONE else { return false }
+        let mask = UInt32.max << (32-n)
+        return UInt32(bigEndian:inet_addr(String(p[0]))) & mask == UInt32(bigEndian:inet_addr(host)) & mask
+    }
+}
+
+struct PositionResult: Identifiable, Hashable {
+    let id = UUID()
+    let name: String
+    let cell: String
+    var sinr: [Double] = []
+    var rsrq: [Int] = []
+    var rsrp: [Int] = []
+    var link: [Bool] = []
+    var median: Double {
+        let sorted = sinr.sorted()
+        let n = sorted.count
+        return n == 0 ? 0 : (sorted[n/2] + sorted[(n-1)/2])/2
+    }
+    var variation: Int { (rsrq.max() ?? 0) - (rsrq.min() ?? 0) }
+    var meanPower: Int { rsrp.reduce(0,+)/max(1,rsrp.count) }
+    var score: Double { median - Double(variation) * 0.5 }
+    var description: String {
+        if sinr.isEmpty { return "等待基带采样" }
+        return String(format: "SINR %.1f dB   ·   RSRP %d dBm   ·   RSRQ 波动 %d dB", median,meanPower,variation)
+    }
+}
+
+enum TravelPreset: String, CaseIterable, Identifiable {
+    case hotel = "酒店办公"
+    case mobile = "移动办公"
+    case global = "全局回家"
+    case power = "充电宝"
+    case inbox = "独立收信"
+    case reserve = "备用宽带"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .hotel: return "building.2"
+        case .mobile: return "laptopcomputer"
+        case .global: return "globe"
+        case .power: return "battery.100"
+        case .inbox: return "envelope"
+        case .reserve: return "arrow.triangle.swap"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .hotel: return "保留 Wi-Fi 上网，只让家庭网段经 USB 回家"
+        case .mobile: return "USB 提供 IPv4 默认路由，家庭网段经隧道"
+        case .global: return "USB 接管 IPv4，棒子通过家庭网关访问公网"
+        case .power: return "打开热点并保留 USB 网卡，拔线后可继续管理"
+        case .inbox: return "关闭热点，减少采样，不改变数据开关。离线时推送需等待联网"
+        case .reserve: return "保留 USB 管理，暂停下发默认和家庭路由，供主备接管"
+        }
+    }
+    var plan: NetworkPlan {
+        switch self {
+        case .hotel: return NetworkPlan(route:"split", work:"hybrid",wg:"home",standalone:"auto")
+        case .mobile: return NetworkPlan(route:"full", work:"hybrid",wg:"home",standalone:"auto")
+        case .global: return NetworkPlan(route:"full", work:"hybrid",wg:"global",standalone:"auto")
+        case .power: return NetworkPlan(work:"hybrid",standalone:"auto")
+        case .inbox: return NetworkPlan(work:"usb_direct",standalone:"inbox")
+        case .reserve: return NetworkPlan(route:"reserve",standalone:"auto")
+        }
+    }
+}

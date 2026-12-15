@@ -7,10 +7,7 @@ REPO_DIR=$(CDPATH= cd -- "$PROJECT_DIR/.." && pwd)
 CONFIG="${1:-debug}"
 
 # 1. Test and cross-compile embedded linux/arm64 stickd agent
-if [ -x "$REPO_DIR/stickd/Scripts/build-agent.sh" ]; then
-    sh "$REPO_DIR/stickd/Scripts/build-agent.sh"
-fi
-
+sh "$REPO_DIR/stickd/Scripts/build-agent.sh"
 cd "$PROJECT_DIR"
 
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -43,20 +40,21 @@ BIN_DIR=$(swift build -c "$CONFIG" \
     --show-bin-path)
 BIN_PATH="$BIN_DIR/MySticks"
 
-APP_DIR="$PROJECT_DIR/dist/MySticks.app"
+mkdir -p "$PROJECT_DIR/dist"
+PUBLISH="$PROJECT_DIR/dist/MySticks.app"
+TEMP_BUILD=$(mktemp -d "$PROJECT_DIR/dist/.build.XXXXXXXX")
+APP_DIR="$TEMP_BUILD/MySticks.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
-rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$BIN_PATH" "$MACOS_DIR/MySticks"
 chmod +x "$MACOS_DIR/MySticks"
 
 # Generate native macOS .icns icon and 1024px preview directly
-swift -module-cache-path /tmp/mysticks-clang-cache "$SCRIPT_DIR/generate-icon.swift" "$RESOURCES_DIR/AppIcon.icns" "$PROJECT_DIR/Resources/AppIcon-1024.png"
-cp -f "$PROJECT_DIR/Resources/AppIcon-1024.png" "$RESOURCES_DIR/AppIcon.png"
+swift -module-cache-path /tmp/mysticks-clang-cache "$SCRIPT_DIR/generate-icon.swift" "$RESOURCES_DIR/AppIcon.icns" "$RESOURCES_DIR/AppIcon.png"
 
 # Embed arm64 stickd agent payload into app bundle Resources/agent/
 if [ -d "$PROJECT_DIR/Resources/agent" ]; then
@@ -89,9 +87,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.0</string>
+    <string>GENERATED</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>100</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>NSPrincipalClass</key>
@@ -99,11 +97,48 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
+</plist>
 PLIST
+# Use the exact release just embedded. Do not publish a partial or mixed application.
+VERSION=$(python3 - "$RESOURCES_DIR/agent" <<'CHECK'
+import hashlib,json,pathlib,re,sys
+root=pathlib.Path(sys.argv[1])
+manifest=json.loads((root/"manifest.json").read_bytes())
+binary=(root/"stickd-linux-arm64").read_bytes()
+installer=(root/"install-update.sh").read_bytes()
+if (manifest["sha256"]!=hashlib.sha256(binary).hexdigest()
+    or manifest["bundle_sha256"]!=hashlib.sha256(binary+installer).hexdigest()
+    or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",manifest["agent_version"])):
+    raise SystemExit("Refusing to publish mixed agent resources")
+print(manifest["agent_version"])
+CHECK
+)
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$CONTENTS_DIR/Info.plist"
+plutil -lint "$CONTENTS_DIR/Info.plist"
 
 # Ad-hoc sign and refresh LaunchServices icon cache so Dock/Finder display AppIcon immediately
-codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
-touch "$APP_DIR"
+codesign --force --deep --sign - "$APP_DIR"
+codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+# Swap complete app bundles in one filesystem operation. Keep the published
+# application untouched until the new bundle passes validation.
+python3 - "$APP_DIR" "$PUBLISH" <<'PUBLISH_APP'
+import ctypes,os,pathlib,shutil,sys
+src,dst=map(pathlib.Path,sys.argv[1:])
+if dst.is_symlink():
+    raise SystemExit("Refusing to replace a symlink")
+if dst.exists():
+    if not (dst / "Contents/MacOS/MySticks").is_file():
+        raise SystemExit("Unexpected item at the application path")
+    libc=ctypes.CDLL(None,use_errno=True)
+    if libc.renamex_np(os.fsencode(src),os.fsencode(dst),2)!=0: # Darwin RENAME_SWAP
+        raise OSError(ctypes.get_errno(),"Cannot swap app bundles")
+    shutil.rmtree(src)
+else:
+    os.rename(src,dst)
+src.parent.rmdir()
+PUBLISH_APP
+APP_DIR="$PUBLISH"
+echo "Verified MySticks and stickd v$VERSION"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" >/dev/null 2>&1 || true
 
 echo "Built bundle: $APP_DIR"

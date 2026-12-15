@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minorli/msm8916-openstick-lab/stickd/internal/socks5"
@@ -17,6 +18,11 @@ import (
 type Controller struct {
 	Runner           CommandRunner
 	Socks            *socks5.Server
+	ops              sync.Mutex
+	policyMu         sync.Mutex
+	Config           *ConfigStore
+	timeline         Timeline
+	trial            TrialManager
 	AirplaneMode     bool
 	UserDisabledData bool
 }
@@ -43,8 +49,12 @@ func (c *Controller) SetHotspotEnabled(ctx context.Context, enabled bool) error 
 		}
 		return nil
 	}
-	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "WIFI")
-	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "dev", "disconnect", "wlan0")
+	if _, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "dev", "disconnect", "wlan0"); err != nil {
+		state, e := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE", "dev", "status")
+		if e != nil || !(strings.Contains(state, "wlan0:disconnected") || strings.Contains(state, "wlan0:unavailable")) {
+			return fmt.Errorf("无线连接未关闭")
+		}
+	}
 	return nil
 }
 
@@ -171,19 +181,27 @@ func (c *Controller) DetectUSBGatewayIP(ctx context.Context) string {
 }
 
 func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode, homeDNS string, domains []string) error {
+	if err := validateRoutes(subnets, mode, homeDNS, domains); err != nil {
+		return err
+	}
 	gw := c.DetectUSBGatewayIP(ctx)
 	content := BuildOption121AndDNSConfigWithGateway(subnets, mode, homeDNS, domains, gw)
 	if content == "" {
-		_ = os.Remove(Option121ConfPath)
+		if err := os.Remove(Option121ConfPath); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	} else {
 		if err := os.MkdirAll(filepath.Dir(Option121ConfPath), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(Option121ConfPath, []byte(content), 0o644); err != nil {
+		if err := writeAtomic(Option121ConfPath, []byte(content), 0o644); err != nil {
 			return err
 		}
 	}
 	c.EnsureMSSClamping(ctx)
+	if !c.usbActive(ctx) {
+		return nil
+	}
 	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "usb")
 	_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "down")
 	time.Sleep(800 * time.Millisecond)
@@ -225,7 +243,7 @@ func (c *Controller) SwitchUSBProtocol(ctx context.Context, mode string) error {
 	case "RNDIS":
 		funcDir, devClass, devSubClass, devProto, pid = "rndis.rndis.1", "0x00", "0x00", "0x00", "0xd001"
 	case "仅 ADB 调试":
-		funcDir, devClass, devSubClass, devProto, pid = "", "0x00", "0x00", "0x00", "0x4ee7"
+		return fmt.Errorf("当前硬件不支持安全切换仅 ADB")
 	default:
 		return fmt.Errorf("不支持的 USB 协议: %s", mode)
 	}
@@ -331,20 +349,52 @@ func (c *Controller) SetAPN(ctx context.Context, apn string) error {
 }
 
 func (c *Controller) SetAirplane(ctx context.Context, enabled bool) error {
-	c.AirplaneMode = enabled
-	if enabled {
-		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wwan", "off")
-		_, _ = c.Runner.Run(ctx, "mmcli", "-m", "any", "--disable")
+	c.policyMu.Lock()
+	defer c.policyMu.Unlock()
+	if err := c.changePolicy(func(p *AgentConfig) { p.AirplaneMode = enabled }); err != nil {
+		return err
+	}
+	return c.applyAirplane(ctx, enabled)
+}
+
+func (c *Controller) policy() AgentConfig {
+	if c.Config != nil {
+		return c.Config.Get()
+	}
+	return AgentConfig{AirplaneMode: c.AirplaneMode, UserDisabledData: c.UserDisabledData}
+}
+func (c *Controller) changePolicy(f func(*AgentConfig)) error {
+	if c.Config != nil {
+		return c.Config.Update(f)
+	}
+	p := c.policy()
+	f(&p)
+	c.AirplaneMode = p.AirplaneMode
+	c.UserDisabledData = p.UserDisabledData
+	return nil
+}
+func (c *Controller) applyAirplane(ctx context.Context, on bool) error {
+	state := "on"
+	if on {
+		state = "off"
+	}
+	if _, err := c.Runner.Run(ctx, "nmcli", "radio", "wwan", state); err != nil {
+		return fmt.Errorf("设置蜂窝射频失败")
+	}
+	if on {
 		return nil
 	}
-	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wwan", "on")
-	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-set-operating-mode=online")
-	_, _ = c.Runner.Run(ctx, "mmcli", "-m", "any", "--enable")
-	return nil
+	_, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "--enable")
+	return err
 }
 
 // SetRadioPolicy locks cellular access mode (e.g. "4g" vs "2g|3g|4g") and/or LTE bands (e.g. ["eutran-1","eutran-3"]).
 func (c *Controller) SetRadioPolicy(ctx context.Context, allowedMode string, bands []string) error {
+	c.policyMu.Lock()
+	defer c.policyMu.Unlock()
+	if c.policy().AirplaneMode {
+		return fmt.Errorf("请先退出飞行模式")
+	}
 	mode := strings.TrimSpace(allowedMode)
 	if mode != "" {
 		args := []string{"-m", "any", "--set-allowed-modes=" + mode}
@@ -374,7 +424,7 @@ func (c *Controller) SetRadioPolicy(ctx context.Context, allowedMode string, ban
 			}
 		}
 	}
-	if mode != "" || len(bands) > 0 {
+	if (mode != "" || len(bands) > 0) && !c.policy().UserDisabledData {
 		time.Sleep(1500 * time.Millisecond)
 		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
 	}
@@ -427,6 +477,9 @@ func (c *Controller) SetLEDsMuted(muted bool) error {
 
 // SoftResetModem wakes a stuck baseband/SIM session via QMI and restarts ModemManager.
 func (c *Controller) SoftResetModem(ctx context.Context) error {
+	if c.policy().AirplaneMode {
+		return fmt.Errorf("请先退出飞行模式")
+	}
 	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-set-operating-mode=online")
 	_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--uim-sim-power-off=1")
 	time.Sleep(500 * time.Millisecond)
@@ -460,17 +513,17 @@ func (c *Controller) ensureUSBUp(ctx context.Context) error {
 func (c *Controller) SetWorkMode(ctx context.Context, mode string) error {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "usb_direct":
-		if err := c.SetHotspotEnabled(ctx, false); err != nil {
+		if err := c.ensureUSBUp(ctx); err != nil {
 			return err
 		}
-		return c.ensureUSBUp(ctx)
+		return c.SetHotspotEnabled(ctx, false)
 	case "wifi_hotspot":
 		if err := c.SetHotspotEnabled(ctx, true); err != nil {
 			return err
 		}
 		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "usb")
-		_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "down")
-		return nil
+		_, err := c.Runner.Run(ctx, "ip", "link", "set", "usb0", "down")
+		return err
 	case "hybrid":
 		if err := c.SetHotspotEnabled(ctx, true); err != nil {
 			return err
@@ -483,14 +536,37 @@ func (c *Controller) SetWorkMode(ctx context.Context, mode string) error {
 
 // SetCellularData connects or disconnects the cellular data bearer without disabling SMS/voice radio.
 func (c *Controller) SetCellularData(ctx context.Context, enabled bool) error {
-	c.UserDisabledData = !enabled
-	if enabled {
-		if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem"); err != nil {
-			return fmt.Errorf("开启蜂窝数据失败: %s", strings.TrimSpace(out))
-		}
-		return nil
+	c.policyMu.Lock()
+	defer c.policyMu.Unlock()
+	if enabled && c.policy().AirplaneMode {
+		return fmt.Errorf("请先退出飞行模式")
 	}
-	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "modem")
+	if err := c.changePolicy(func(p *AgentConfig) { p.UserDisabledData = !enabled }); err != nil {
+		return err
+	}
+	return c.applyData(ctx, enabled)
+}
+func (c *Controller) applyData(ctx context.Context, enabled bool) error {
+	auto, action := "no", "down"
+	if enabled {
+		auto, action = "yes", "up"
+	}
+	_, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "modify", "modem", "connection.autoconnect", auto)
+	if err != nil && enabled {
+		return fmt.Errorf("无法启用自动连接")
+	}
+	_, actErr := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", action, "modem")
+	if err != nil {
+		return fmt.Errorf("无法保存自动连接策略")
+	}
+	if actErr != nil {
+		if !enabled {
+			if out, e := c.Runner.Run(ctx, "nmcli", "-t", "-f", "NAME", "con", "show", "--active"); e == nil && !strings.Contains("\n"+out+"\n", "\nmodem\n") {
+				return nil
+			}
+		}
+		return fmt.Errorf("蜂窝连接状态变更失败，等待复查")
+	}
 	return nil
 }
 
@@ -503,7 +579,7 @@ func (c *Controller) SetDataRoaming(ctx context.Context, allowRoaming bool) erro
 	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "modify", "modem", "gsm.home-only", homeOnly); err != nil {
 		return fmt.Errorf("修改漫游设置失败: %s", strings.TrimSpace(out))
 	}
-	return nil
+	return c.changePolicy(func(p *AgentConfig) { p.Roaming = &allowRoaming })
 }
 
 // RebootStick schedules a clean reboot 1 second later so HTTP response returns cleanly first.

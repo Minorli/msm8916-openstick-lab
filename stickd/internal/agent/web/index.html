@@ -58,6 +58,15 @@ pre{background:var(--fill);padding:10px 12px;border-radius:10px;font-size:11px;o
   </header>
 
   <div class="card">
+    <div id="trial" hidden><b id="deadline"></b>
+      <button id="confirmTrial" onclick="plan({},'confirm')">确认保留</button>
+      <button onclick="plan({},'rollback')">恢复原配置</button>
+    </div>
+    <div id="reach" class="sub">正在读取链路状态…</div>
+    <div id="archiveError"></div>
+    <details><summary>近期事件</summary><div class="sub" style="white-space:pre-line" id="timeline"></div></details>
+  </div>
+  <div class="card">
     <div class="card-hd">
       <h2>状态</h2>
       <button class="sm" onclick="refresh()">刷新</button>
@@ -143,6 +152,7 @@ pre{background:var(--fill);padding:10px 12px;border-radius:10px;font-size:11px;o
       <h2>短信</h2>
       <button class="sm" onclick="loadSmsArchive()">同步</button>
     </div>
+    <input id="query" placeholder="搜索号码、正文" oninput="pageSize=20;renderSMS()">
     <div id="smsList" class="sub">暂无短信</div>
     <div class="row" style="margin-top:10px">
       <input id="smsNum" placeholder="号码" style="flex:1;min-width:110px">
@@ -181,12 +191,15 @@ pre{background:var(--fill);padding:10px 12px;border-radius:10px;font-size:11px;o
 
 <script>
 let lastStatus = null;
-let savedPin = localStorage.getItem('mysticks_pin') || '';
+localStorage.removeItem('mysticks_pin');
+let savedPin = '', archive = [], lastRev = null, pageSize = 20, sending = false;
 function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.style.display='block';clearTimeout(window._tt);window._tt=setTimeout(()=>t.style.display='none',2200);}
 function fmtBytes(b){if(!b||b<=0)return '0 B';const u=['B','KB','MB','GB'];let i=0,v=b;while(v>=1024&&i<u.length-1){v/=1024;i++;}return (i>=2?v.toFixed(1):Math.round(v))+' '+u[i];}
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 async function api(path, body){
   const headers = {};
+  if(lastStatus) headers['X-MySticks-Device'] = lastStatus.device_id;
+  if(path.endsWith('/sms/send')) headers['Idempotency-Key'] = crypto.getRandomValues(new Uint32Array(4)).join('-');
   if(savedPin) headers['X-MySticks-PIN'] = savedPin;
   if(body) headers['Content-Type'] = 'application/json';
   const opt = body ? {method:'POST',headers,body:JSON.stringify(body)} : {headers};
@@ -205,17 +218,24 @@ async function submitPin(){
   try{
     await api('/api/v1/auth/verify',{pin:p});
     savedPin = p;
-    localStorage.setItem('mysticks_pin', p);
+    document.getElementById('pinInput').value='';
     document.getElementById('pinModal').style.display='none';
     toast('已解锁');
     refresh();
-    loadSmsArchive();
   }catch(e){toast(e.message);}
 }
 async function refresh(){
   try{
     const s = await api('/api/v1/status');
     lastStatus = s;
+    if (lastRev !== s.archive_revision) await loadSmsArchive();
+    const state = value => value==null?'尚未探测':value?'可达':'未响应';
+    document.getElementById('reach').textContent = '棒端探测 · 蜂窝 '+state(s.cellular_reachable)+' · 家庭 '+state(s.home_reachable);
+    document.getElementById('timeline').textContent = (s.events||[]).slice(-8).reverse().map(e=>new Date(e.at*1000).toLocaleTimeString()+'  '+e.message).join('\n');
+    document.getElementById('trial').hidden = !s.trial_until;
+    document.getElementById('deadline').textContent = s.trial_until===1?'回退未完成，请重试':('试用剩余约 '+Math.max(0,s.trial_until-s.system_time_unix)+' 秒');
+    document.getElementById('confirmTrial').disabled = s.trial_until<=s.system_time_unix;
+    document.getElementById('archiveError').textContent = s.archive_error || '';
     document.getElementById('title').textContent = 'MySticks · ' + s.label;
     const mins = Math.floor((s.uptime_seconds||0)/60);
     const up = mins >= 60 ? `${Math.floor(mins/60)}h ${mins%60}m` : `${mins}m`;
@@ -238,7 +258,7 @@ async function refresh(){
     const today = (s.today_rx_bytes||0)+(s.today_tx_bytes||0);
     const month = (s.monthly_rx_bytes||0)+(s.monthly_tx_bytes||0);
     document.getElementById('kTraffic').textContent = `${fmtBytes(today)} / ${fmtBytes(month)}`;
-    document.getElementById('kWWAN').textContent = s.wwan_ip && s.wwan_ip !== '—' ? `IP ${s.wwan_ip}` : (s.data_enabled ? '已连接' : '数据已关闭');
+    document.getElementById('kWWAN').textContent = s.wwan_ip && s.wwan_ip !== '—' ? `IP ${s.wwan_ip}` : (s.data_allowed ? '等待连接' : '数据已关闭');
 
     document.getElementById('kWifi').textContent = s.wifi_enabled ? s.wifi_ssid : (s.wifi_role==='sta' ? 'STA · '+s.connected_sta_ssid : '热点关闭');
     document.getElementById('kUsb').textContent = `${s.detected_usb_protocol} · ${s.usb_ip}`;
@@ -254,8 +274,8 @@ async function refresh(){
     document.getElementById('wgGlobal').className = wgMode==='global' ? 'active' : '';
 
     const bData = document.getElementById('btnData');
-    bData.textContent = s.data_enabled ? '蜂窝数据：开' : '蜂窝数据：关';
-    bData.className = s.data_enabled ? 'sm primary' : 'sm';
+    bData.textContent = s.data_allowed ? '蜂窝数据：开' : '蜂窝数据：关';
+    bData.className = s.data_allowed ? 'sm primary' : 'sm';
     const bRoam = document.getElementById('btnRoam');
     bRoam.textContent = s.data_roaming ? '数据漫游：开' : '数据漫游：关';
     bRoam.className = s.data_roaming ? 'sm primary' : 'sm';
@@ -282,33 +302,53 @@ async function refresh(){
 async function loadSmsArchive(){
   try{
     const d = await api('/api/v1/sms/archive');
-    const items = (d.items||[]).slice(0, 20);
-    const box = document.getElementById('smsList');
-    if(!items.length){box.innerHTML='<div class="sub">暂无短信</div>';return;}
-    box.innerHTML = items.map(m=>`<div class="sms-item"><div class="sms-top"><span class="sms-meta">${esc(m.number)} · ${esc(m.timestamp||m.state)}</span><span>${m.otp?`<span class="otp" onclick="copyText('${esc(m.otp)}')">复制 ${esc(m.otp)}</span> `:''}<button class="sm" onclick="delSms('${esc(m.key)}','${esc(m.id)}')">删除</button></span></div><div>${esc(m.text)}</div></div>`).join('');
-  }catch(e){}
-}
-function copyText(txt){navigator.clipboard&&navigator.clipboard.writeText(txt).then(()=>toast('已复制 '+txt)).catch(()=>toast(txt));}
-async function setWG(mode){
-  try{
-    const homeSubnets = (lastStatus&&lastStatus.home_subnets)||[];
-    const homeDNS = (lastStatus&&lastStatus.home_dns_server)||'';
-    await api('/api/v1/vpn/wireguard',{egress_mode:mode,home_subnets:homeSubnets,home_dns_server:homeDNS});
-    toast('已切换隧道出口');
-    setTimeout(refresh,900);
+    archive = d.items || [];
+    lastRev = d.revision;
+    renderSMS();
   }catch(e){toast(e.message);}
 }
-async function toggleData(){if(!lastStatus)return;const next=!lastStatus.data_enabled;try{await api('/api/v1/modem/data',{enabled:next});toast(next?'已开启蜂窝数据':'已关闭蜂窝数据');setTimeout(refresh,1200);}catch(e){toast(e.message);}}
-async function toggleRoaming(){if(!lastStatus)return;const next=!lastStatus.data_roaming;try{await api('/api/v1/modem/roaming',{enabled:next});toast(next?'已允许数据漫游':'已关闭数据漫游');setTimeout(refresh,800);}catch(e){toast(e.message);}}
-async function toggleHotspot(){if(!lastStatus)return;const next=!lastStatus.wifi_enabled;try{await api('/api/v1/wifi/hotspot',{enabled:next});toast(next?'已开启热点':'已关闭热点');setTimeout(refresh,900);}catch(e){toast(e.message);}}
-async function toggleLED(){if(!lastStatus)return;const next=!lastStatus.leds_muted;try{await api('/api/v1/system/leds',{muted:next});toast(next?'指示灯已熄灭':'指示灯已恢复');setTimeout(refresh,400);}catch(e){toast(e.message);}}
-async function setWorkMode(mode){try{await api('/api/v1/work-mode',{mode});toast('正在切换工作方式…');setTimeout(refresh,2500);}catch(e){toast(e.message);}}
-async function setRouteMode(mode){
-  const subnets=(lastStatus&&lastStatus.home_subnets)||[];
-  const dns=(lastStatus&&lastStatus.home_dns_server)||'';
-  const suffixes=(lastStatus&&lastStatus.home_dns_suffixes)||[];
-  try{await api('/api/v1/routes/home',{subnets,mode,home_dns_server:dns,home_dns_suffixes:suffixes});toast(mode==='full'?'已设为 USB 全部流量':'已设为 USB 仅内网分流');setTimeout(refresh,1200);}catch(e){toast(e.message);}
+function renderSMS(){
+  const box=document.getElementById('smsList');
+  box.replaceChildren();
+  const q=document.getElementById('query').value.toLowerCase();
+  const matches=archive.filter(m=>(m.number+' '+m.text).toLowerCase().includes(q));
+  if(!matches.length) box.textContent='没有匹配的短信';
+  function button(el,label,action){
+    const b=document.createElement('button');
+    b.className='sm'; b.textContent=label; b.onclick=action; el.append(b);
+  }
+  for(const m of matches.slice(0,pageSize)){
+    const row=document.createElement('div');
+    row.className='sms-item';
+    const meta=document.createElement('div');
+    meta.className='sms-meta';
+    meta.textContent=[m.number,m.timestamp||m.saved_at,m.state,m.delivery].filter(Boolean).join(' · ');
+    row.append(meta);
+    const body=document.createElement('div');
+    body.textContent=m.text; row.append(body);
+    const age=Date.now()-Date.parse(m.timestamp||m.saved_at);
+    if(m.otp&&age>=0&&age<300000)button(row,'复制验证码',()=>copyText(m.otp));
+    button(row,'删归档',()=>delSms(m.key,''));
+    if(m.id&&m.state==='received')button(row,'同时删除设备短信',()=>delSms(m.key,m.id));
+    box.append(row);
+  }
+  if(matches.length>pageSize)button(box,'更多短信',()=>{pageSize+=20;renderSMS();});
 }
+function copyText(txt){navigator.clipboard?.writeText(txt).then(()=>toast('已复制')).catch(()=>toast('无法复制，请手动选择'));}
+async function plan(fields,action='start'){
+  try{
+    await api('/api/v1/network/trial',{action,...fields});
+    toast(action==='start'?'请在 90 秒内确认，超时自动恢复':'已处理');
+    await refresh();
+  }catch(e){toast(e.message);}
+}
+function setWG(wg){return plan({wg});}
+async function toggleData(){if(!lastStatus)return;const next=!lastStatus.data_allowed;try{await api('/api/v1/modem/data',{enabled:next});toast(next?'已开启蜂窝数据':'已关闭蜂窝数据');setTimeout(refresh,1200);}catch(e){toast(e.message);}}
+async function toggleRoaming(){if(!lastStatus)return;const next=!lastStatus.data_roaming;try{await api('/api/v1/modem/roaming',{enabled:next});toast(next?'已允许数据漫游':'已关闭数据漫游');setTimeout(refresh,800);}catch(e){toast(e.message);}}
+function toggleHotspot(){ if(lastStatus)return plan({work:lastStatus.wifi_enabled?'usb_direct':'hybrid'}); }
+async function toggleLED(){if(!lastStatus)return;const next=!lastStatus.leds_muted;try{await api('/api/v1/system/leds',{muted:next});toast(next?'指示灯已熄灭':'指示灯已恢复');setTimeout(refresh,400);}catch(e){toast(e.message);}}
+function setWorkMode(work){return plan({work});}
+function setRouteMode(route){return plan({route});}
 async function runSpeed(region){
   const out=document.getElementById('stResult');
   out.textContent = region==='global' ? '正在测国际链路…' : '正在测国内链路…';
@@ -323,24 +363,31 @@ async function scanWifi(){
   const box=document.getElementById('wifiList');
   box.innerHTML='<div class="sub">正在扫描附近 Wi-Fi…</div>';
   try{
-    const d=await api('/api/v1/wifi/scan');
+    const d=await api('/api/v1/wifi/scan',{});
     const nets=d.networks||[];
     if(!nets.length){box.innerHTML='<div class="sub">未发现可用网络</div>';return;}
-    box.innerHTML=nets.map(n=>`<div class="sms-item" style="display:flex;justify-content:space-between;align-items:center"><div><b>${esc(n.ssid)}</b><div class="sub">信号 ${n.signal}% · 信道 ${n.channel} · ${esc(n.security)}</div></div><button class="sm" onclick="connectWifi('${esc(n.ssid).replace(/'/g,"\\'")}')">连接</button></div>`).join('');
+    box.replaceChildren();
+    for (const n of nets) {
+      const row=document.createElement('button');
+      row.textContent=n.ssid+' · '+n.signal+'% · '+n.security;
+      row.onclick=()=>connectWifi(n.ssid); box.append(row);
+    }
   }catch(e){box.innerHTML='<div class="sub">扫描失败: '+esc(e.message)+'</div>';}
 }
 async function connectWifi(ssid){
   const pwd=prompt('输入「'+ssid+'」密码（开放网络留空）：','');
   if(pwd===null)return;
-  try{await api('/api/v1/wifi/connect',{ssid,password:pwd});toast('已连接 '+ssid);setTimeout(refresh,1200);}catch(e){toast(e.message);}
+  await plan({ssid,password:pwd,standalone:'sta'});
 }
 async function sendSms(){
   const number=document.getElementById('smsNum').value.trim();
   const text=document.getElementById('smsTxt').value.trim();
   if(!number||!text){toast('请填写号码和内容');return;}
-  try{await api('/api/v1/sms/send',{number,text});document.getElementById('smsTxt').value='';toast('已发送');setTimeout(loadSmsArchive,1000);}catch(e){toast(e.message);}
+  if(sending)return;
+  sending=true;
+  try{await api('/api/v1/sms/send',{number,text});document.getElementById('smsTxt').value='';toast('已发送');setTimeout(loadSmsArchive,1000);}catch(e){toast('结果待确认，请检查设备记录，勿重复提交');}finally{sending=false;}
 }
-async function delSms(key,id){try{await api('/api/v1/sms/delete',{key,id});loadSmsArchive();}catch(e){toast(e.message);}}
+async function delSms(key,id){if(!confirm(id?'同时删除设备短信和归档？':'仅删除归档？设备中的短信可能重新出现。'))return;try{await api('/api/v1/sms/delete',{key,id});loadSmsArchive();}catch(e){toast(e.message);}}
 async function softReset(){if(!confirm('重置基带会短暂中断 4G 连接，是否继续？'))return;try{toast('正在重置基带…');await api('/api/v1/modem/reset',{});toast('已重置');setTimeout(refresh,3000);}catch(e){toast(e.message);}}
 async function rebootStick(){if(!confirm('确定重启设备？'))return;try{await api('/api/v1/system/reboot',{});toast('设备即将重启');}catch(e){toast(e.message);}}
 async function runDiag(preset){
@@ -349,7 +396,6 @@ async function runDiag(preset){
   catch(e){document.getElementById('diagOut').textContent='错误: '+e.message;}
 }
 refresh();
-loadSmsArchive();
 setInterval(refresh, 5000);
 </script>
 </body>

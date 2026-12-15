@@ -42,7 +42,7 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
         configured = true
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        let copyAction = UNNotificationAction(identifier: copyActionID, title: "复制验证码", options: [])
+        let copyAction = UNNotificationAction(identifier: copyActionID, title: "复制验证码", options: [.authenticationRequired])
         let category = UNNotificationCategory(identifier: categoryID, actions: [copyAction], intentIdentifiers: [])
         center.setNotificationCategories([category])
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
@@ -52,8 +52,8 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
         guard isAppBundle else { return }
         setupIfPossible()
         let content = UNMutableNotificationContent()
-        content.title = otp != nil ? "验证码 \(otp!) · \(sender)" : "新短信 · \(sender)"
-        content.body = body
+        content.title = otp == nil ? "新短信" : "收到验证码"
+        content.body = "打开 MySticks 查看详情"
         content.sound = .default
         if let otp {
             content.categoryIdentifier = categoryID
@@ -68,7 +68,7 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
         setupIfPossible()
         let content = UNMutableNotificationContent()
         content.title = "来电提醒 · \(stickLabel)"
-        content.body = "来自 \(number) 的来电，请在 MySticks「通话」页接听或挂断。"
+        content.body = "请在 MySticks「通话」页查看来电。"
         content.sound = .default
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
@@ -79,7 +79,7 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if response.actionIdentifier == copyActionID,
+        if response.actionIdentifier == copyActionID, Date().timeIntervalSince(response.notification.date) < 300,
            let otp = response.notification.request.content.userInfo["otp"] as? String {
             Task { @MainActor in
                 NSPasteboard.general.clearContents()

@@ -8,7 +8,7 @@ struct OverviewView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if stick.isLiveHardware && stick.agentSyncState.needsAction {
+                if stick.isLiveHardware && stick.agentSyncState.showBanner {
                     agentSyncBanner
                 }
 
@@ -80,17 +80,19 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(stick.agentSyncState.badgeText)
                     .font(.subheadline.weight(.semibold))
-                Text("将设备端服务同步至最新版本以启用全部功能。")
+                Text(stick.agentSyncState.detail ?? "更新前校验应用包，完成后核对设备上的文件与运行版本。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("立即更新") {
-                store.deployOrUpgradeAgent(for: stick.id)
+            if stick.agentSyncState.needsAction {
+                Button("立即更新") { store.deployOrUpgradeAgent(for: stick.id) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(store.isBusyAction || stick.trialUntil != 0)
+            } else if store.isBusyAction {
+                ProgressView().controlSize(.small)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .disabled(store.isBusyAction)
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.blue.opacity(0.08)))
@@ -163,7 +165,8 @@ struct OverviewView: View {
         if !stick.isConnected { return "离线" }
         if stick.airplaneMode { return "飞行模式" }
         if stick.isSIMMissing { return "未插卡" }
-        if !stick.dataEnabled { return "数据已关" }
+        if !stick.dataAllowed { return "数据已关" }
+        if !stick.dataEnabled { return "等待连接" }
         return stick.rf.networkType.isEmpty ? "已连接" : stick.rf.networkType
     }
 
@@ -350,7 +353,7 @@ struct OverviewView: View {
                         .font(.subheadline)
                     Spacer(minLength: 8)
                     Toggle("", isOn: Binding(
-                        get: { stick.dataEnabled },
+                        get: { stick.dataAllowed },
                         set: { _ in store.toggleCellularData(for: stick.id) }
                     ))
                     .labelsHidden()

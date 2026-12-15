@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 struct AgentManifest: Codable, Hashable, Sendable {
     let agentVersion: String
@@ -32,16 +33,33 @@ enum AgentSyncState: Hashable, Sendable {
     case upToDate(version: String, shaPrefix: String)
     case deploying(stage: String)
     case failed(String)
+    case newerOnDevice(String)
+    case blocked(String)
 
     var badgeText: String {
         switch self {
         case .unknown: return "检测中"
         case .notInstalled(let v): return "未安装服务 (v\(v))"
-        case .updateAvailable(let old, let cur): return "可更新 v\(old) → v\(cur)"
+        case .updateAvailable(let old, let cur): return old == cur ? "v\(cur) 需要修复" : "可更新 v\(old) → v\(cur)"
         case .upToDate(let v, _): return "v\(v) 已最新"
         case .deploying(let stage): return stage
-        case .failed: return "更新失败"
+        case .failed: return "更新未完成"
+        case .newerOnDevice(let v): return "设备版本 v\(v) 更高"
+        case .blocked: return "请检查应用包"
         }
+    }
+
+    var detail: String? {
+        switch self {
+        case .failed(let reason), .blocked(let reason): return reason
+        case .newerOnDevice: return "为避免降级，已保留设备上的服务。请更新 Mac 应用。"
+        default: return nil
+        }
+    }
+
+    var showBanner: Bool {
+        if case .deploying = self { return true }
+        return needsAction || detail != nil
     }
 
     var needsAction: Bool {
@@ -57,6 +75,61 @@ struct BundledAgentPayload: Sendable {
     let binaryURL: URL
     let manifestURL: URL
     let installerURL: URL
+
+    static func checksum(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Pin the exact three files for this operation. A rebuild may replace the app
+    /// bundle while this process still holds its launch-time manifest.
+    func stage(in dir: URL, appVersion: String?) throws -> BundledAgentPayload {
+        let raw = try Data(contentsOf: manifestURL)
+        let current = try JSONDecoder().decode(AgentManifest.self, from: raw)
+        guard current.agentVersion == manifest.agentVersion, current.sha256 == manifest.sha256,
+              current.effectiveBundleSHA == manifest.effectiveBundleSHA,
+              appVersion == nil || appVersion == current.agentVersion else {
+            throw ADBError.commandFailed("应用文件已更新，请退出并重新打开 MySticks。尚未向棒子写入文件。")
+        }
+        guard current.protocolVersion == 1, current.arch == "linux/arm64",
+              AgentManifest.validVersion(current.agentVersion) else {
+            throw ADBError.commandFailed("内置服务版本、架构或协议不兼容")
+        }
+        let binary = try Data(contentsOf: binaryURL)
+        let script = try Data(contentsOf: installerURL)
+        guard Self.checksum(binary) == current.sha256,
+              Self.checksum(binary + script) == current.bundleSHA256 else {
+            throw ADBError.commandFailed("应用内的服务程序或安装脚本与清单不一致，请重新打开完整的 MySticks.app。")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let copy = BundledAgentPayload(manifest: current, binaryURL: dir.appendingPathComponent("stickd.new"),
+            manifestURL: dir.appendingPathComponent("manifest.json.new"), installerURL: dir.appendingPathComponent("install-update.sh"))
+        try binary.write(to: copy.binaryURL, options: .atomic)
+        try raw.write(to: copy.manifestURL, options: .atomic)
+        try script.write(to: copy.installerURL, options: .atomic)
+        return copy
+    }
+}
+
+extension AgentManifest {
+    static func validVersion(_ value: String) -> Bool {
+        value.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil
+    }
+
+    func state(device: AgentManifest?, active: Bool, disk: String, running: String, version: String) -> AgentSyncState {
+        for v in [device?.agentVersion, version].compactMap({ $0 }) where !v.isEmpty {
+            guard Self.validVersion(v) else { return .blocked("设备版本格式异常，已暂停自动更新") }
+            if agentVersion.compare(v, options: .numeric) == .orderedAscending {
+                return .newerOnDevice(v)
+            }
+        }
+        guard let device else { return .notInstalled(bundledVersion: agentVersion) }
+        if active && device.agentVersion == agentVersion && version == agentVersion &&
+            device.effectiveBundleSHA == effectiveBundleSHA && device.sha256 == sha256 &&
+            disk == sha256 && running == sha256 && device.protocolVersion == protocolVersion && device.arch == arch {
+            return .upToDate(version: agentVersion, shaPrefix: String(sha256.prefix(10)))
+        }
+        return .updateAvailable(installedVersion: device.agentVersion, bundledVersion: agentVersion)
+    }
 }
 
 enum AgentPayloadLocator {
@@ -65,10 +138,12 @@ enum AgentPayloadLocator {
         if let resURL = Bundle.main.resourceURL {
             candidates.append(resURL.appendingPathComponent("agent", isDirectory: true))
         }
-        // Fallback for `swift run` during development
-        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        candidates.append(cwd.appendingPathComponent("Resources/agent", isDirectory: true))
-        candidates.append(cwd.appendingPathComponent("MySticks/Resources/agent", isDirectory: true))
+        // Never fall back to the working directory for a packaged app.
+        if Bundle.main.bundleURL.pathExtension != "app" {
+            let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            candidates.append(cwd.appendingPathComponent("Resources/agent", isDirectory: true))
+            candidates.append(cwd.appendingPathComponent("MySticks/Resources/agent", isDirectory: true))
+        }
 
         for dir in candidates {
             let manifestURL = dir.appendingPathComponent("manifest.json")

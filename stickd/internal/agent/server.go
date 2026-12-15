@@ -4,6 +4,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"log"
+	"sort"
+
 	"net/http"
 	"os"
 	"strings"
@@ -14,6 +16,8 @@ import (
 var embeddedWebUI []byte
 
 type Server struct {
+	feed       *snapshotFeed
+	attempts   pinLimiter
 	Collector  *Collector
 	Controller *Controller
 	Config     *ConfigStore
@@ -26,6 +30,7 @@ type Server struct {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleWebUI)
+	mux.HandleFunc("/api/v1/network/trial", s.handleTrial)
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/api/v1/version", s.handleHealth)
 	mux.HandleFunc("/api/v1/auth/verify", s.handleAuthVerify)
@@ -66,7 +71,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/socks5", s.handleSOCKS5)
 	mux.HandleFunc("/api/v1/diagnostics", s.handleDiagnostics)
 	mux.HandleFunc("/api/v1/logs", s.handleSystemLogs)
-	return localOnlyMiddleware(s.requestLogMiddleware(s.pinAuthMiddleware(mux)))
+	return s.access(s.requestLogMiddleware(s.pinAuthMiddleware(s.commandGate(mux))))
 }
 
 type statusCaptureWriter struct {
@@ -139,7 +144,11 @@ func (s *Server) handleAuthVerify(w http.ResponseWriter, r *http.Request) {
 	if s.Config != nil {
 		expected = s.Config.Get().WebPIN
 	}
-	if expected == "" || strings.TrimSpace(req.PIN) == expected {
+	if !s.attempts.check(clientIP(r.RemoteAddr).String(), strings.TrimSpace(req.PIN) != expected) {
+		writeError(w, 429, "请稍后重试")
+		return
+	}
+	if expected != "" && strings.TrimSpace(req.PIN) == expected {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
@@ -179,8 +188,27 @@ func (s *Server) handleAuthPIN(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	socksRunning := s.Controller.Socks != nil && s.Controller.Socks.IsRunning()
-	snap := s.Collector.Collect(r.Context(), socksRunning, s.SOCKS5Port)
+	if s.feed == nil {
+		writeError(w, 503, "采集未启动")
+		return
+	}
+	select {
+	case <-s.feed.ready:
+	case <-time.After(2200 * time.Millisecond):
+		writeError(w, 503, "采集中")
+		return
+	}
+	snap := s.feed.get()
+	snap.SystemTimeUnix = time.Now().Unix()
+	snap.Events = s.Controller.timeline.list()
+	snap.TrialUntil = s.Controller.trial.until()
+	snap.ArchiveRevision, snap.SMSArchiveCount = s.SMS.stats()
+	if !isLoopback(r) {
+		snap.ICCID = ""
+		snap.IMSI = ""
+		snap.IMEI = ""
+		snap.OwnNumber = ""
+	}
 	writeJSON(w, http.StatusOK, snap)
 }
 
@@ -240,6 +268,10 @@ func (s *Server) handleLEDs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if err := s.Config.Update(func(cfg *AgentConfig) { cfg.LEDsMuted = &req.Muted }); err != nil {
+		writeError(w, 500, "指示灯策略保存失败")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "leds_muted": ReadLEDsMuted()})
 }
 
@@ -267,7 +299,11 @@ func (s *Server) handleTrafficReset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "流量统计未初始化")
 		return
 	}
-	rec := s.Traffic.ResetMonthly()
+	rec, err := s.Traffic.reset()
+	if err != nil {
+		writeError(w, 500, "清零未保存")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "record": rec})
 }
 
@@ -450,7 +486,13 @@ func (s *Server) handleHomeRoutes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.Controller.ApplyHomeRoutes(r.Context(), req.Subnets, req.Mode, req.HomeDNSServer, req.HomeDNSSuffixes); err != nil {
+	if err := validateRoutes(req.Subnets, req.Mode, req.HomeDNSServer, req.HomeDNSSuffixes); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	if err := s.Controller.tryNetwork(r.Context(), previousNetwork{ChangedRoute: true}, func() error {
+		return s.Controller.ApplyHomeRoutes(r.Context(), req.Subnets, req.Mode, req.HomeDNSServer, req.HomeDNSSuffixes)
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -484,22 +526,46 @@ func (s *Server) handleWireGuard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	c, ctx := s.Controller, r.Context()
+	var confBytes []byte
+	var err error
 	if req.Config != nil {
-		if err := s.Controller.SaveWireGuardConfig(*req.Config); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+		confBytes, err = c.prepareWireGuard(*req.Config)
+		if err != nil {
+			writeError(w, 400, err.Error())
 			return
 		}
 	}
-	if req.EgressMode != nil && strings.TrimSpace(*req.EgressMode) != "" {
-		if err := s.Controller.SetWireGuardEgressMode(r.Context(), *req.EgressMode, req.HomeSubnets, req.HomeDNSServer); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+	if req.Config == nil && req.Enabled == nil && req.EgressMode == nil {
+		writeError(w, 400, "缺少隧道变更")
+		return
+	}
+	err = c.tryNetwork(ctx, previousNetwork{ChangedWG: true}, func() error {
+		wasActive := c.trial.state.Active
+		if confBytes != nil {
+			if wasActive {
+				if e := c.SetWireGuardEnabled(ctx, false); e != nil {
+					return e
+				}
+			}
+			if e := writeAtomic(WireGuardConfPath, confBytes, 0600); e != nil {
+				return e
+			}
 		}
-	} else if req.Enabled != nil {
-		if err := s.Controller.SetWireGuardEnabled(r.Context(), *req.Enabled); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+		if req.EgressMode != nil {
+			return c.SetWireGuardEgressMode(ctx, *req.EgressMode, req.HomeSubnets, req.HomeDNSServer)
 		}
+		if req.Enabled != nil {
+			return c.SetWireGuardEgressMode(ctx, map[bool]string{true: "home", false: "off"}[*req.Enabled], req.HomeSubnets, req.HomeDNSServer)
+		}
+		if wasActive {
+			return c.SetWireGuardEnabled(ctx, true)
+		}
+		return nil
+	})
+	if err != nil {
+		writeError(w, 409, err.Error())
+		return
 	}
 	inst, conf, act := WireGuardState(r.Context(), s.Controller.Runner)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -589,13 +655,28 @@ func (s *Server) handleSendSMS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	smsID, err := s.Controller.SendSMS(r.Context(), req.Number, req.Text)
+	smsID, err := s.once(r.Header.Get("Idempotency-Key"), "sms", req, func() (string, error) {
+		id, err := s.Controller.SendSMS(r.Context(), req.Number, req.Text)
+		if err != nil {
+			return "", err
+		}
+		if s.SMS != nil && s.Collector != nil {
+			ctx := r.Context()
+			msg := LiveSMSItem{ID: id, Number: req.Number, Text: req.Text, Timestamp: time.Now().UTC().Format(time.RFC3339), State: "sent"}
+			if out, e := s.Collector.Runner.Run(ctx, "mmcli", "--sms="+id, "-J"); e == nil {
+				if live, ok := ParseMMCLISMSJSON(id, out); ok && live.State == "sent" {
+					msg = live
+				}
+			}
+			if _, err = s.SMS.merge([]LiveSMSItem{msg}, s.Collector.currentSIM(ctx), AgentConfig{}); err != nil {
+				return "", err
+			}
+		}
+		return id, nil
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
-	}
-	if s.SMS != nil {
-		s.SMS.RecordSent(smsID, req.Number, req.Text)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": smsID})
 }
@@ -613,11 +694,24 @@ func (s *Server) handleDeleteSMS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.ID != "" {
-		_ = s.Controller.DeleteModemSMS(r.Context(), req.ID)
+	if s.SMS == nil || req.Key == "" {
+		writeError(w, 400, "请从归档选择短信")
+		return
 	}
-	if s.SMS != nil {
-		s.SMS.Delete(req.Key, req.ID)
+	msg, found := s.SMS.find(req.Key)
+	if !found {
+		writeError(w, 404, "归档不存在")
+		return
+	}
+	if req.ID != "" {
+		if req.ID != msg.ID || s.Collector == nil || s.Collector.deleteVerified(r.Context(), s.Controller, msg) != nil {
+			writeError(w, 409, "设备短信已变化或不在线，归档已保留。可单独删除归档")
+			return
+		}
+	}
+	if err := s.SMS.remove(req.Key, ""); err != nil {
+		writeError(w, 500, "删除归档失败")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -634,7 +728,7 @@ func (s *Server) handleVoiceDial(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	callID, err := s.Controller.DialCall(r.Context(), req.Number)
+	callID, err := s.once(r.Header.Get("Idempotency-Key"), "dial", req, func() (string, error) { return s.Controller.DialCall(r.Context(), req.Number) })
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -669,7 +763,10 @@ func (s *Server) handleVoiceHangup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID string `json:"id"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, 400, "无效请求")
+		return
+	}
 	if err := s.Controller.HangupCall(r.Context(), req.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -711,7 +808,16 @@ func (s *Server) handleSMSArchive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []ArchivedSMS{}})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": s.SMS.List()})
+	if s.SMS.loadErr != nil {
+		writeError(w, 503, "无法读取短信归档，原始文件已保留")
+		return
+	}
+	revision, items := s.SMS.snapshot()
+	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+		items[i], items[j] = items[j], items[i]
+	}
+	sort.SliceStable(items, func(i, j int) bool { return stamp(items[i]).After(stamp(items[j])) })
+	writeJSON(w, 200, map[string]any{"items": items, "revision": revision})
 }
 
 func (s *Server) handleSMSWebhook(w http.ResponseWriter, r *http.Request) {
@@ -722,6 +828,7 @@ func (s *Server) handleSMSWebhook(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		cfg := s.Config.Get()
 		writeJSON(w, http.StatusOK, map[string]any{
+			"webhook_filter":       cfg.WebhookFilter,
 			"webhook_url":          cfg.WebhookURL,
 			"webhook_kind":         cfg.WebhookKind,
 			"auto_clean_sim_slots": cfg.AutoCleanSIMSlots,
@@ -729,6 +836,7 @@ func (s *Server) handleSMSWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		WebhookFilter     string `json:"webhook_filter"`
 		WebhookURL        string `json:"webhook_url"`
 		WebhookKind       string `json:"webhook_kind"`
 		AutoCleanSIMSlots bool   `json:"auto_clean_sim_slots"`
@@ -739,6 +847,7 @@ func (s *Server) handleSMSWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.Config.Update(func(c *AgentConfig) {
 		c.WebhookURL = strings.TrimSpace(req.WebhookURL)
+		c.WebhookFilter = strings.TrimSpace(req.WebhookFilter)
 		if req.WebhookKind != "" {
 			c.WebhookKind = req.WebhookKind
 		}

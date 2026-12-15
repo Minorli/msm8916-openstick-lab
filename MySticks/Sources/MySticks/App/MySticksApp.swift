@@ -39,7 +39,7 @@ struct MySticksApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
+        NSApp.setActivationPolicy(UserDefaults.standard.bool(forKey: "mysticks.menuOnly") ? .accessory : .regular)
         if let pngURL = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
            let img = NSImage(contentsOf: pngURL) {
             NSApp.applicationIconImage = img

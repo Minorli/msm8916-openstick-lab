@@ -10,6 +10,8 @@ struct MenuBarPopoverView: View {
 
         VStack(spacing: 12) {
             headerSection(stick)
+            if stick.isConnected { Text(stick.paths.caption).font(.caption).foregroundStyle(.secondary) }
+            NetworkTrialBar(store:store)
 
             // Quick device switcher pills
             HStack(spacing: 6) {
@@ -93,7 +95,7 @@ struct MenuBarPopoverView: View {
                 HStack(spacing: 8) {
                     controlTile(
                         title: "蜂窝数据",
-                        subtitle: stick.dataEnabled ? (stick.isRoaming ? "漫游中" : stick.rf.networkType) : "已关闭",
+                        subtitle: stick.dataAllowed ? (stick.dataEnabled ? (stick.isRoaming ? "漫游中" : stick.rf.networkType) : "等待连接") : "已关闭",
                         symbol: "antenna.radiowaves.left.and.right",
                         isActive: stick.isConnected && stick.dataEnabled && !stick.airplaneMode,
                         activeColor: .blue

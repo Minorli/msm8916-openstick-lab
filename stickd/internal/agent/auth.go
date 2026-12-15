@@ -2,11 +2,9 @@ package agent
 
 import (
 	"crypto/rand"
-	"encoding/json"
 	"math/big"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 )
@@ -14,17 +12,26 @@ import (
 const ConfigFilePath = "/opt/mysticks/config.json"
 
 type AgentConfig struct {
-	WebPIN             string `json:"web_pin"`
-	AutoCleanSIMSlots  bool   `json:"auto_clean_sim_slots"`
-	WebhookURL         string `json:"webhook_url"`
-	WebhookKind        string `json:"webhook_kind"` // "bark" | "json" | "telegram"
-	HomeDNSSuffixes    []string `json:"home_dns_suffixes,omitempty"`
-	HomeDNSServer      string `json:"home_dns_server,omitempty"`
+	AirplaneMode     bool   `json:"airplane_mode"`
+	UserDisabledData bool   `json:"user_disabled_data"`
+	LEDsMuted        *bool  `json:"leds_muted,omitempty"`
+	Standalone       string `json:"standalone,omitempty"`
+	WGMode           string `json:"wg_mode,omitempty"`
+	Roaming          *bool  `json:"roaming,omitempty"`
+
+	WebPIN            string   `json:"web_pin"`
+	AutoCleanSIMSlots bool     `json:"auto_clean_sim_slots"`
+	WebhookFilter     string   `json:"webhook_filter,omitempty"`
+	WebhookURL        string   `json:"webhook_url"`
+	WebhookKind       string   `json:"webhook_kind"` // "bark" | "json" | "telegram"
+	HomeDNSSuffixes   []string `json:"home_dns_suffixes,omitempty"`
+	HomeDNSServer     string   `json:"home_dns_server,omitempty"`
 }
 
 type ConfigStore struct {
 	mu   sync.RWMutex
 	path string
+	err  error
 	cfg  AgentConfig
 }
 
@@ -40,21 +47,14 @@ func NewConfigStore(path string) *ConfigStore {
 func (c *ConfigStore) loadOrInit() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if data, err := os.ReadFile(c.path); err == nil {
-		if err := json.Unmarshal(data, &c.cfg); err == nil {
-			if c.cfg.WebPIN == "" {
-				c.cfg.WebPIN = generateRandomPIN(6)
-				_ = c.saveLocked()
-			}
-			return
-		}
+	c.cfg.WebhookKind = "json"
+	if c.err = readJSON(c.path, &c.cfg); c.err != nil {
+		return
 	}
-	c.cfg = AgentConfig{
-		WebPIN:            generateRandomPIN(6),
-		AutoCleanSIMSlots: false,
-		WebhookKind:       "json",
+	if c.cfg.WebPIN == "" {
+		c.cfg.WebPIN = generateRandomPIN(6)
+		c.err = persistJSON(c.path, c.cfg)
 	}
-	_ = c.saveLocked()
 }
 
 func (c *ConfigStore) Get() AgentConfig {
@@ -66,23 +66,16 @@ func (c *ConfigStore) Get() AgentConfig {
 func (c *ConfigStore) Update(mutate func(*AgentConfig)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	mutate(&c.cfg)
-	return c.saveLocked()
-}
-
-func (c *ConfigStore) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(c.path), 0o700); err != nil {
+	if c.err != nil {
+		return c.err
+	}
+	next := c.cfg
+	mutate(&next)
+	if err := persistJSON(c.path, next); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(c.cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := c.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, c.path)
+	c.cfg = next
+	return nil
 }
 
 func generateRandomPIN(digits int) string {
@@ -118,7 +111,7 @@ func RequiresPIN(remoteAddr, path string) bool {
 
 func (s *Server) pinAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !RequiresPIN(r.RemoteAddr, r.URL.Path) {
+		if !RequiresPIN(r.RemoteAddr, r.URL.Path) && !(r.Context().Value(apContext{}) == true && strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/v1/auth/verify") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -127,7 +120,7 @@ func (s *Server) pinAuthMiddleware(next http.Handler) http.Handler {
 			pin = s.Config.Get().WebPIN
 		}
 		if pin == "" {
-			next.ServeHTTP(w, r)
+			writeError(w, 403, "管理 PIN 尚未配置")
 			return
 		}
 		provided := strings.TrimSpace(r.Header.Get("X-MySticks-PIN"))
@@ -136,6 +129,11 @@ func (s *Server) pinAuthMiddleware(next http.Handler) http.Handler {
 			if strings.HasPrefix(auth, "Bearer ") {
 				provided = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
 			}
+		}
+		ip := clientIP(r.RemoteAddr).String()
+		if !s.attempts.check(ip, provided != "" && provided != pin) {
+			writeError(w, 429, "请稍后重试")
+			return
 		}
 		if provided != pin {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{

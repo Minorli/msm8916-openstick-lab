@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 struct MessagesView: View {
     @Bindable var store: StickStore
@@ -9,12 +11,46 @@ struct MessagesView: View {
     @State private var newRecipient: String = ""
     @State private var isComposingNew: Bool = false
 
-    private var activeThread: SMSThread? {
-        if let selectedContact,
-           let thread = stick.smsThreads.first(where: { $0.contact == selectedContact }) {
-            return thread
+    @State private var query = ""
+    @State private var filter = "全部"
+    @State private var exportPrompt = false
+    private var filteredThreads: [SMSThread] {
+        stick.smsThreads.compactMap { thread in
+            var result = thread
+            result.messages = thread.messages.filter { msg in
+                let match = query.isEmpty || thread.contact.contains(query) || msg.body.localizedCaseInsensitiveContains(query)
+                switch filter {
+                case "验证码": return match && msg.extractedOTP != nil
+                case "当前卡": return match && !stick.simKey.isEmpty && msg.sim == stick.simKey
+                case "转发异常": return match && ["pending", "failed", "expired", "cancelled"].contains(msg.delivery)
+                default: return match
+                }
+            }
+            return result.messages.isEmpty ? nil : result
         }
-        return stick.smsThreads.first
+    }
+
+    private var activeThread: SMSThread? {
+        let list = filteredThreads
+        return list.first { $0.contact == selectedContact } ?? list.first
+    }
+
+    private func exportSelection() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "MySticks-\(stick.label).json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let rows = filteredThreads.flatMap { thread in
+            thread.messages.map { message in
+                ["number": thread.contact, "text": message.body, "delivery": message.delivery, "sim": message.sim,
+                 "timestamp": message.date.ISO8601Format(), "direction": message.isIncoming ? "received" : "sent"]
+            }
+        }
+        do {
+            try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys]).write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            store.showToast("已导出 \(rows.count) 条短信")
+        } catch { store.showToast("导出失败，请检查保存位置") }
     }
 
     var body: some View {
@@ -78,7 +114,19 @@ struct MessagesView: View {
 
             Divider()
 
-            List(stick.smsThreads, selection: $selectedContact) { thread in
+            VStack(spacing: 6) {
+                TextField("搜索号码或正文", text: $query)
+                HStack {
+                    Picker("筛选", selection: $filter) {
+                        ForEach(["全部","验证码","当前卡","转发异常"], id: \.self) { Text($0) }
+                    }.labelsHidden()
+                    Button("导出") { exportPrompt = true }.disabled(filteredThreads.isEmpty)
+                        .confirmationDialog("将筛选出的短信保存为明文 JSON，可能包含验证码。", isPresented: $exportPrompt) {
+                            Button("选取保存位置", action: exportSelection)
+                        }
+                }
+            }.padding(10)
+            List(filteredThreads, selection: $selectedContact) { thread in
                 HStack(alignment: .top, spacing: 9) {
                     Circle()
                         .fill(thread.unreadCount > 0 ? Color.blue : Color.clear)
@@ -165,8 +213,8 @@ struct MessagesView: View {
                                 onCopyOTP: { otp in
                                     store.copyToClipboard(otp, label: "已复制验证码")
                                 },
-                                onDelete: {
-                                    store.deleteSMS(msg, for: stick.id)
+                                onDelete: { archiveOnly in
+                                    store.deleteSMS(msg, for: stick.id, archiveOnly: archiveOnly)
                                 }
                             )
                         }
@@ -249,7 +297,8 @@ struct MessagesView: View {
 private struct MessageBubbleView: View {
     let message: SMSMessage
     let onCopyOTP: (String) -> Void
-    let onDelete: () -> Void
+    let onDelete: (Bool) -> Void
+    @State private var confirmDelete = false
 
     var body: some View {
         HStack {
@@ -274,7 +323,11 @@ private struct MessageBubbleView: View {
                     )
 
                 HStack(spacing: 8) {
-                    if let otp = message.extractedOTP {
+                    if !message.sim.isEmpty { Text("卡 · " + String(message.sim.suffix(4))).font(.caption2) }
+                    if let label = ["pending":"待转发","sent":"已转发","expired":"转发过期","failed":"转发失败","cancelled":"已取消"][message.delivery] {
+                        Text(label).font(.caption2)
+                    }
+                    if let otp = message.extractedOTP, (0...300).contains(Date().timeIntervalSince(message.date)) {
                         Button {
                             onCopyOTP(otp)
                         } label: {
@@ -290,7 +343,7 @@ private struct MessageBubbleView: View {
                         .foregroundStyle(.tertiary)
 
                     Button(role: .destructive) {
-                        onDelete()
+                        confirmDelete = true
                     } label: {
                         Image(systemName: "trash")
                             .font(.caption2)
@@ -298,6 +351,14 @@ private struct MessageBubbleView: View {
                     }
                     .buttonStyle(.plain)
                     .help("删除")
+                    .confirmationDialog("选择删除范围", isPresented: $confirmDelete) {
+                        Button("仅删除归档", role: .destructive) { onDelete(true) }
+                        if !message.modemSMSID.isEmpty {
+                            Button("从设备和归档中删除", role: .destructive) { onDelete(false) }
+                        }
+                    } message: {
+                        Text("仍在设备里的短信可能再次归档。")
+                    }
                 }
             }
 

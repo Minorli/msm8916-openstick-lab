@@ -1,6 +1,53 @@
 import Foundation
+import CryptoKit
+
+struct NetworkEvent: Codable, Hashable, Sendable {
+    let at: Int64
+    let message: String
+}
+
+struct NetworkPlan: Encodable, Sendable {
+    var action = "start"
+    var route = ""
+    var work = ""
+    var wg = ""
+    var standalone = ""
+    var gateway = ""
+    var ssid = ""
+    var password = ""
+}
+
+enum DeviceIdentity {
+    static func digest(_ value: String) -> String {
+        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func board(_ id: String) -> String {
+        let data = try? JSONEncoder().encode(["board", id])
+        return digest(String(decoding: data ?? Data(), as: UTF8.self))
+    }
+}
 
 struct StickHTTPStatus: Codable, Sendable {
+    let deviceID: String?
+    let sequence: UInt64?
+    let dataAllowed: Bool?
+    let airplane: Bool?
+    let temperature: Double?
+    let voltage: Double?
+    let current: Double?
+    let trafficSource: String?
+    let trafficWarning: String?
+    let simKey: String?
+    let standalone: String?
+    let wgHandshake: Int64?
+    let homeReachable: Bool?
+    let cellularReachable: Bool?
+    let archiveRevision: UInt64?
+    let archiveError: String?
+    let events: [NetworkEvent]?
+    let trialUntil: Int64?
+    let wwanIPv6: String?
     let agentVersion: String
     let agentSHA256: String
     let capabilities: [String]
@@ -91,6 +138,23 @@ struct StickHTTPStatus: Codable, Sendable {
     let lpacInstalled: Bool
 
     enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case sequence, standalone, events
+        case dataAllowed = "data_allowed"
+        case airplane = "airplane_mode"
+        case temperature = "temperature_c"
+        case voltage = "voltage_v"
+        case current = "current_a"
+        case trafficSource = "traffic_source"
+        case trafficWarning = "traffic_warning"
+        case simKey = "sim_key"
+        case wgHandshake = "wg_handshake"
+        case homeReachable = "home_reachable"
+        case cellularReachable = "cellular_reachable"
+        case archiveRevision = "archive_revision"
+        case archiveError = "archive_error"
+        case trialUntil = "trial_until"
+        case wwanIPv6 = "wwan_ipv6"
         case agentVersion = "agent_version"
         case agentSHA256 = "agent_sha256"
         case capabilities, hostname, label, kernel
@@ -203,9 +267,11 @@ struct HTTPArchivedSMS: Codable, Sendable {
     let state: String
     let otp: String?
     let savedAt: String?
+    let delivery: String?
+    let sim: String?
 
     enum CodingKeys: String, CodingKey {
-        case key, id, number, text, timestamp, state, otp
+        case key, id, number, text, timestamp, state, otp, delivery, sim
         case savedAt = "saved_at"
     }
 }
@@ -250,11 +316,13 @@ struct HTTPEUICCInfo: Codable, Sendable {
 }
 
 struct HTTPWebhookConfig: Codable, Sendable {
+    let webhookFilter: String?
     let webhookURL: String
     let webhookKind: String
     let autoCleanSIMSlots: Bool
 
     enum CodingKeys: String, CodingKey {
+        case webhookFilter = "webhook_filter"
         case webhookURL = "webhook_url"
         case webhookKind = "webhook_kind"
         case autoCleanSIMSlots = "auto_clean_sim_slots"
@@ -298,12 +366,13 @@ struct HTTPSpeedTestResult: Codable, Sendable, Equatable {
 /// Fast per-stick HTTP transport to stickd (uses dedicated per-stick ADB forward 127.0.0.1:<port>, with verified USB NCM fallback).
 actor StickHTTPClient {
     private let session: URLSession
+    private var devices: [String: String] = [:]
     private var baseURLs: [String: String] = [:]
 
     init() {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 3.5
-        cfg.timeoutIntervalForResource = 12.0
+        cfg.timeoutIntervalForResource = 80.0
         cfg.connectionProxyDictionary = [:] // Never route local stick traffic through system proxy
         self.session = URLSession(configuration: cfg)
     }
@@ -318,13 +387,10 @@ actor StickHTTPClient {
         return "http://127.0.0.1:\(port)"
     }
 
-    func fetchStatus(for stickID: String, localPort: Int, usbIP: String? = nil) async throws -> (StickHTTPStatus, String) {
+    func fetchStatus(for stickID: String, localPort: Int, boardID: String, usbIP: String? = nil) async throws -> (StickHTTPStatus, String) {
         var candidates = ["http://127.0.0.1:\(localPort)"]
         if let usbIP, !usbIP.isEmpty, usbIP != "—" {
             candidates.append("http://\(usbIP):17917")
-        }
-        if !candidates.contains("http://192.168.68.1:17917") {
-            candidates.append("http://192.168.68.1:17917")
         }
         var lastError: Error = URLError(.cannotConnectToHost)
         for base in candidates {
@@ -332,9 +398,10 @@ actor StickHTTPClient {
                 let data = try await get(base + "/api/v1/status", timeout: 2.5)
                 let decoded = try JSONDecoder().decode(StickHTTPStatus.self, from: data)
                 // Guard against cross-talk when multiple sticks are attached simultaneously.
-                if !decoded.label.isEmpty && decoded.label != stickID {
+                if decoded.label != stickID || decoded.deviceID != DeviceIdentity.board(boardID) {
                     continue
                 }
+                devices[stickID] = decoded.deviceID
                 baseURLs[stickID] = base
                 return (decoded, base)
             } catch {
@@ -490,9 +557,9 @@ actor StickHTTPClient {
         return try JSONDecoder().decode(HTTPWebhookConfig.self, from: data)
     }
 
-    func saveWebhookConfig(url: String, kind: String, autoClean: Bool, for stickID: String) async throws {
+    func saveWebhookConfig(url: String, kind: String, filter: String, autoClean: Bool, for stickID: String) async throws {
         _ = try await postJSON("/api/v1/sms/webhook", object: [
-            "webhook_url": url,
+            "webhook_filter": filter, "webhook_url": url,
             "webhook_kind": kind,
             "auto_clean_sim_slots": autoClean
         ], for: stickID)
@@ -510,6 +577,36 @@ actor StickHTTPClient {
     func downloadEUICC(activationCode: String, for stickID: String) async throws -> String {
         let data = try await post("/api/v1/euicc/download", body: ["activation_code": activationCode], for: stickID)
         return String(data: data, encoding: .utf8) ?? "ok"
+    }
+
+    func trial(_ plan: NetworkPlan, for id: String) async throws {
+        _ = try await postRaw("/api/v1/network/trial", data: JSONEncoder().encode(plan), for: id, timeout: 70)
+    }
+
+    func setAirplane(_ on: Bool, for id: String) async throws {
+        _ = try await post("/api/v1/modem/airplane", body: ["enabled": on], for: id)
+    }
+
+    func switchUSB(_ mode: USBProtocolMode, for id: String) async throws {
+        _ = try await post("/api/v1/usb/protocol", body: ["protocol": mode.rawValue], for: id)
+    }
+
+    func switchSIM(_ slot: Int, for id: String) async throws {
+        _ = try await post("/api/v1/sim/switch", body: ["slot": slot], for: id)
+    }
+
+    func hotspot(_ enabled: Bool, for id: String) async throws {
+        _ = try await post("/api/v1/wifi/hotspot", body: ["enabled": enabled], for: id)
+    }
+
+    func hotspot(ssid: String, password: String, channel: Int, for id: String) async throws {
+        _ = try await postJSON("/api/v1/wifi/hotspot", object: ["ssid":ssid,"password":password,"channel":channel], for:id)
+    }
+
+    func scan(for id: String) async throws -> [ScannedWiFiNetwork] {
+        struct Scan: Decodable { var networks: [ScannedWiFiNetwork] }
+        let data = try await postRaw("/api/v1/wifi/scan", data: Data("{}".utf8), for: id, timeout: 35)
+        return try JSONDecoder().decode(Scan.self, from: data).networks
     }
 
     // MARK: - Helpers
@@ -533,15 +630,24 @@ actor StickHTTPClient {
         return try await postRaw(path, data: payload, for: stickID)
     }
 
-    private func postRaw(_ path: String, data payload: Data, for stickID: String, timeout: TimeInterval = 10.0) async throws -> Data {
+    private func postRaw(_ path: String, data payload: Data, for stickID: String, timeout: TimeInterval = 32.0) async throws -> Data {
         guard let url = URL(string: baseURL(for: stickID) + path) else { throw URLError(.badURL) }
         var req = URLRequest(url: url, timeoutInterval: timeout)
+        guard let device = devices[stickID], !device.isEmpty else {
+            throw ADBError.commandFailed("请等待设备身份核验完成")
+        }
+        req.setValue(device, forHTTPHeaderField: "X-MySticks-Device")
+        req.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = payload
-        let (data, resp) = try await session.data(for: req)
-        try validate(resp: resp, data: data)
-        return data
+        do {
+            let (data, resp) = try await session.data(for: req)
+            try validate(resp: resp, data: data)
+            return data
+        } catch is URLError {
+            throw ADBError.commandFailed("结果待确认，请先刷新设备记录，勿重复提交")
+        }
     }
 
     private func validate(resp: URLResponse, data: Data) throws {

@@ -84,11 +84,6 @@ func main() {
 	// Ensure TCP MSS clamping is active to prevent LTE + WireGuard PMTU blackholes
 	ctrl.EnsureMSSClamping(ctx)
 
-	// Start autonomous background guardians
-	agent.StartPowerBankWatchdog(ctx, ctrl)
-	agent.StartZombieBearerWatchdog(ctx, coll, ctrl)
-	agent.StartSMSArchiver(ctx, coll, ctrl, cfgStore, smsStore)
-
 	srv := &agent.Server{
 		Collector:  coll,
 		Controller: ctrl,
@@ -99,10 +94,16 @@ func main() {
 		SOCKS5Port: 10808,
 	}
 
+	if err := srv.Start(ctx); err != nil {
+		log.Fatal(err)
+	}
+	if err := srv.StartHotspotTLS(ctx); err != nil {
+		log.Fatal(err)
+	}
 	httpServer := &http.Server{
 		Addr:              *listenAddr,
 		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 45 * time.Second, WriteTimeout: 90 * time.Second,
 	}
 
 	// Graceful shutdown: flush traffic counters before exit
@@ -115,7 +116,7 @@ func main() {
 		_ = httpServer.Close()
 	}()
 
-	log.Printf("stickd %s listening on %s (sha256=%s)", agent.AgentVersion, *listenAddr, agent.BinarySHA256[:12])
+	log.Printf("stickd %s listening on %s (sha256=%s)", agent.AgentVersion, *listenAddr, agent.BinarySHA256[:min(12, len(agent.BinarySHA256))])
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("stickd exited: %v", err)
 	}

@@ -10,6 +10,7 @@ struct MainWindowView: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: 238, max: 270)
         } detail: {
             detailContent
+                .safeAreaInset(edge:.top) { NetworkTrialBar(store:store) }
                 .overlay(alignment: .bottom) {
                     if let message = store.bannerMessage {
                         toastView(message)
@@ -109,6 +110,21 @@ struct MainWindowView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                HStack {
+                    Text("MySticks \(version)")
+                    Spacer()
+                    if store.selectedStick.isConnected && !store.demoModeEnabled {
+                        Text(store.selectedStick.agentSyncState.badgeText)
+                            .lineLimit(1)
+                            .help(store.selectedStick.agentSyncState.detail ?? store.selectedStick.agentSyncState.badgeText)
+                    }
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 9)
+            }
         }
         .background(.bar)
     }
@@ -118,6 +134,8 @@ struct MainWindowView: View {
         switch store.selectedSection {
         case .overview:
             OverviewView(store: store, stick: store.selectedStick)
+        case .travel:
+            TravelView(store: store, stick: store.selectedStick)
         case .modes:
             ModesNetworkView(store: store, stick: store.selectedStick)
         case .messages:
@@ -202,7 +220,7 @@ private struct StickSidebarRow: View {
         if !stick.isConnected { return "离线" }
         if stick.airplaneMode { return "飞行模式" }
         if stick.isSIMMissing { return "无 SIM 卡" }
-        if !stick.dataEnabled { return "\(stick.carrier) · 数据关" }
+        if !stick.dataAllowed { return "\(stick.carrier) · 数据关" }
         if stick.isRoaming { return "\(stick.carrier) · 漫游" }
         return "\(stick.carrier) · \(stick.rf.rsrp) dBm"
     }

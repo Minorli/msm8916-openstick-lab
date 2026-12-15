@@ -2,10 +2,12 @@ import Charts
 import SwiftUI
 
 struct LabDiagnosticsView: View {
+    @State private var confirmUninstall = false
     @Bindable var store: StickStore
     let stick: StickDevice
 
     @State private var pinDraft: String = ""
+    @State private var webhookFilterDraft = ""
     @State private var webhookURLDraft: String = ""
     @State private var webhookKindDraft: String = "bark"
     @State private var autoCleanDraft: Bool = false
@@ -62,7 +64,8 @@ struct LabDiagnosticsView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { syncDrafts() }
         .onChange(of: stick.id) { _, _ in syncDrafts() }
-        .onChange(of: stick.webhookURL) { _, v in if webhookURLDraft.isEmpty { webhookURLDraft = v } }
+        .onChange(of: stick.webhookURL) { _, _ in syncDrafts() }
+        .onChange(of: stick.webhookFilter) { _, _ in syncDrafts() }
     }
 
     // MARK: - 1. Device & SIM Identity
@@ -358,7 +361,7 @@ struct LabDiagnosticsView: View {
                     .font(.title3)
                     .foregroundStyle(stick.backupStatus.isBackedUp ? .green : .orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("基带校准分区备份")
+                    Text("基带校准分区在线备份")
                         .font(.subheadline.weight(.medium))
                     Text(stick.backupStatus.isBackedUp
                          ? "已备份 \(stick.backupStatus.partitionCount) 个分区至本机 Application Support。"
@@ -447,17 +450,19 @@ struct LabDiagnosticsView: View {
                 .labelsHidden()
                 .frame(width: 108)
 
-                TextField("Webhook URL", text: $webhookURLDraft)
+                SecureField("Webhook URL", text: $webhookURLDraft)
                     .textFieldStyle(.roundedBorder)
 
                 Button("保存") {
-                    store.saveWebhook(url: webhookURLDraft, kind: webhookKindDraft, autoClean: autoCleanDraft, for: stick.id)
+                    store.saveWebhook(url: webhookURLDraft, kind: webhookKindDraft, filter: webhookFilterDraft, autoClean: autoCleanDraft, for: stick.id)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(!stick.isLiveHardware)
             }
 
+            TextField("转发过滤条件，留空转发全部", text:$webhookFilterDraft)
+            Text("用逗号分隔，命中任一条件即转发。otp 仅匹配验证码，from=10010 匹配发件人，也可直接写正文关键词。").font(.caption).foregroundStyle(.secondary)
             Toggle("归档后自动清理 SIM 卡旧短信，防止容量写满", isOn: $autoCleanDraft)
                 .toggleStyle(.switch)
                 .font(.caption)
@@ -516,20 +521,28 @@ struct LabDiagnosticsView: View {
         DisclosureGroup(isExpanded: $showServiceSection) {
             VStack(alignment: .leading, spacing: 12) {
                 if let bundled = store.bundledAgentManifest {
-                    Text("应用内置 v\(bundled.agentVersion) (\(bundled.effectiveBundleSHA.prefix(8))) · 设备运行 \(stick.installedAgentSHA.isEmpty ? "未安装" : String(stick.installedAgentSHA.prefix(10)))")
+                    Text("应用内置 v\(bundled.agentVersion) · 程序 \(bundled.sha256.prefix(10)) · 设备运行 \(stick.installedAgentSHA.isEmpty ? "未确认" : String(stick.installedAgentSHA.prefix(10)))")
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                 }
+                if let reason = stick.agentSyncState.detail {
+                    Text(reason).foregroundStyle(.orange).font(.caption).textSelection(.enabled)
+                }
                 HStack(spacing: 10) {
-                    Button("安装 / 更新服务") {
+                    Button(stick.agentSyncState.needsAction ? "安装 / 更新服务" : "重新核验") {
                         store.deployOrUpgradeAgent(for: stick.id)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(!stick.isLiveHardware || store.isBusyAction)
+                    .disabled(!stick.isConnected || !stick.isLiveHardware || store.isBusyAction || stick.trialUntil != 0 || (stick.agentSyncState.detail != nil && !stick.agentSyncState.needsAction))
 
                     Button("卸载服务", role: .destructive) {
-                        store.uninstallAgent(for: stick.id)
+                        confirmUninstall = true
+                    }
+                    .confirmationDialog("仅卸载这只棒的管理服务？", isPresented: $confirmUninstall) {
+                        Button("卸载并停止自动安装", role: .destructive) { store.uninstallAgent(for: stick.id) }
+                    } message: {
+                        Text("保留短信、流量、PIN、隧道配置和自定义脚本。管理网页和自动恢复将停止。")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -752,6 +765,7 @@ struct LabDiagnosticsView: View {
     }
 
     private func syncDrafts() {
+        webhookFilterDraft = stick.webhookFilter
         webhookURLDraft = stick.webhookURL
         webhookKindDraft = stick.webhookKind.isEmpty ? "bark" : stick.webhookKind
         autoCleanDraft = stick.autoCleanSIMSlots

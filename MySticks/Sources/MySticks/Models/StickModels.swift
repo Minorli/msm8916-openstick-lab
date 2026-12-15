@@ -3,6 +3,7 @@ import SwiftUI
 
 enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case overview = "概览"
+    case travel = "出行助手"
     case modes = "网络"
     case messages = "短信"
     case phone = "通话"
@@ -13,6 +14,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     var symbol: String {
         switch self {
         case .overview: return "gauge.with.dots.needle.67percent"
+        case .travel: return "point.3.connected.trianglepath.dotted"
         case .modes: return "network"
         case .messages: return "message.fill"
         case .phone: return "phone.fill"
@@ -252,7 +254,8 @@ struct ConnectedClient: Identifiable, Hashable {
     var signalRSSI: Int
 }
 
-struct ScannedWiFiNetwork: Identifiable, Hashable, Sendable {
+struct ScannedWiFiNetwork: Identifiable, Hashable, Sendable, Decodable {
+    enum CodingKeys: String, CodingKey { case ssid, signal, security, channel, inUse = "in_use" }
     var id: String { "\(ssid)-\(channel)" }
     let ssid: String
     let signal: Int
@@ -301,6 +304,8 @@ struct SMSMessage: Identifiable, Hashable {
     var isRead: Bool
     var storageKey: String = ""
     var modemSMSID: String = ""
+    var sim = ""
+    var delivery = ""
 
     var extractedOTP: String? {
         guard isIncoming else { return nil }
@@ -430,6 +435,7 @@ struct StickDevice: Identifiable, Hashable {
     var agentCapabilities: [String]
     var hasSoundCard: Bool
     var voiceEmergencyOnly: Bool
+    var sensorValues = ""
     var temperatureC: Double
     var memoryUsedMB: Int
     var memoryTotalMB: Int
@@ -443,6 +449,24 @@ struct StickDevice: Identifiable, Hashable {
     var smsThreads: [SMSThread]
     var trafficHistory: [TrafficSample]
     var logs: [DiagnosticLogEntry]
+
+    var dataAllowed = false
+    var webhookFilter = ""
+    var simKey = ""
+    var networkEvents: [NetworkEvent] = []
+    var homeReachable: Bool?
+    var cellularReachable: Bool?
+    var wgHandshake: Int64 = 0
+    var trialUntil: Int64 = 0
+    var archiveError = ""
+    var trafficWarning = ""
+    var wwanIPv6 = ""
+    var standalone = ""
+    var standby = false
+    var sequence: UInt64 = 0
+    var freshRF = false
+    var lastUpdate: Date?
+    var paths = PathReport()
 
     var totalUnreadSMS: Int {
         smsThreads.reduce(0) { $0 + $1.unreadCount }
@@ -502,7 +526,7 @@ struct StickDevice: Identifiable, Hashable {
     }
 
     var isSIMMissing: Bool {
-        modemFailedReason.localizedCaseInsensitiveContains("sim-missing") || modemState == "failed"
+        modemFailedReason.localizedCaseInsensitiveContains("sim-missing")
     }
 
     var accentColor: Color {

@@ -47,6 +47,10 @@ cat > "$OUT_DIR/manifest.json" <<EOF
   "bundle_sha256": "$BUNDLE_SHA",
   "capabilities": [
     "telemetry.v1",
+    "snapshot.v2",
+    "network.trial",
+    "sms.delivery",
+    "policy.v1",
     "wifi.ap",
     "wifi.sta",
     "usb.gadget.configfs",

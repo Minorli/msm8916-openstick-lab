@@ -4,7 +4,7 @@ import "time"
 
 // AgentVersion and ProtocolVersion are injected or bumped on release.
 var (
-	AgentVersion    = "0.5.0"
+	AgentVersion    = "1.0.0"
 	ProtocolVersion = 1
 	BinarySHA256    = "dev"
 )
@@ -20,7 +20,7 @@ type Manifest struct {
 
 func DefaultCapabilities() []string {
 	return []string{
-		"telemetry.v1",
+		"telemetry.v1", "snapshot.v2", "network.trial", "sms.delivery", "policy.v1",
 		"wifi.ap",
 		"wifi.sta",
 		"usb.gadget.configfs",
@@ -80,8 +80,8 @@ type LiveSMSItem struct {
 type LiveCallItem struct {
 	ID          string `json:"id"`
 	Number      string `json:"number"`
-	Direction   string `json:"direction"`    // "incoming" | "outgoing"
-	State       string `json:"state"`        // "dialing" | "ringing-out" | "ringing-in" | "active" | "terminated"
+	Direction   string `json:"direction"` // "incoming" | "outgoing"
+	State       string `json:"state"`     // "dialing" | "ringing-out" | "ringing-in" | "active" | "terminated"
 	StateReason string `json:"state_reason"`
 	AudioPort   string `json:"audio_port"`
 }
@@ -93,42 +93,62 @@ type DailyTrafficEntry struct {
 }
 
 type StatusSnapshot struct {
-	CollectedAt         time.Time         `json:"collected_at"`
-	AgentVersion        string            `json:"agent_version"`
-	AgentSHA256         string            `json:"agent_sha256"`
-	Capabilities        []string          `json:"capabilities"`
-	Hostname            string            `json:"hostname"`
-	Label               string            `json:"label"`
-	Kernel              string            `json:"kernel"`
-	OSName              string            `json:"os_name"`
-	UptimeSeconds       int               `json:"uptime_seconds"`
-	CPUMHz              int               `json:"cpu_mhz"`
-	MemTotalMB          int               `json:"mem_total_mb"`
-	MemUsedMB           int               `json:"mem_used_mb"`
-	DiskSummary         string            `json:"disk_summary"`
-	ActiveUSBFunctions  []string          `json:"active_usb_functions"`
-	DetectedUSBProtocol string            `json:"detected_usb_protocol"`
-	UDCState            string            `json:"udc_state"`
-	PowerSource         string            `json:"power_source"` // "usb_host" | "power_bank" | "unknown"
-	USBIP               string            `json:"usb_ip"`
-	WiFiIP              string            `json:"wifi_ip"`
-	WWANIP              string            `json:"wwan_ip"`
-	RxBytesTotal        uint64            `json:"rx_bytes_total"`
-	TxBytesTotal        uint64            `json:"tx_bytes_total"`
-	WiFiEnabled         bool              `json:"wifi_enabled"`
-	WiFiRole            string            `json:"wifi_role"` // "ap" | "sta" | "off"
-	ConnectedSTASSID    string            `json:"connected_sta_ssid"`
-	WiFiSSID            string            `json:"wifi_ssid"`
-	WiFiChannel         int               `json:"wifi_channel"`
-	WiFiClients         []ConnectedClient `json:"wifi_clients"`
-	APN                 string            `json:"apn"`
-	ActiveSIMSlot       int               `json:"active_sim_slot"`
-	SupportsSIMSwitch   bool              `json:"supports_sim_switch"`
-	HomeSubnets         []string          `json:"home_subnets"`
-	HomeRoutingMode     string            `json:"home_routing_mode"` // "split" | "full"
-	VPNStatusSummary    string            `json:"vpn_status_summary"`
-	ModemState          string            `json:"modem_state"`
-	ModemFailedReason   string            `json:"modem_failed_reason"`
+	DeviceID          string   `json:"device_id"`
+	Sequence          uint64   `json:"sequence"`
+	TrafficSource     string   `json:"traffic_source"`
+	TrafficWarning    string   `json:"traffic_warning"`
+	SIMKey            string   `json:"sim_key"`
+	Airplane          bool     `json:"airplane_mode"`
+	DataAllowed       bool     `json:"data_allowed"`
+	Standalone        string   `json:"standalone"`
+	WGHandshake       int64    `json:"wg_handshake"`
+	HomeReachable     *bool    `json:"home_reachable"`
+	CellularReachable *bool    `json:"cellular_reachable"`
+	ArchiveRevision   uint64   `json:"archive_revision"`
+	ArchiveError      string   `json:"archive_error"`
+	Events            []Event  `json:"events"`
+	TrialUntil        int64    `json:"trial_until"`
+	Temperature       *float64 `json:"temperature_c,omitempty"`
+	Voltage           *float64 `json:"voltage_v,omitempty"`
+	Current           *float64 `json:"current_a,omitempty"`
+	IPv6              string   `json:"wwan_ipv6"`
+
+	CollectedAt         time.Time           `json:"collected_at"`
+	AgentVersion        string              `json:"agent_version"`
+	AgentSHA256         string              `json:"agent_sha256"`
+	Capabilities        []string            `json:"capabilities"`
+	Hostname            string              `json:"hostname"`
+	Label               string              `json:"label"`
+	Kernel              string              `json:"kernel"`
+	OSName              string              `json:"os_name"`
+	UptimeSeconds       int                 `json:"uptime_seconds"`
+	CPUMHz              int                 `json:"cpu_mhz"`
+	MemTotalMB          int                 `json:"mem_total_mb"`
+	MemUsedMB           int                 `json:"mem_used_mb"`
+	DiskSummary         string              `json:"disk_summary"`
+	ActiveUSBFunctions  []string            `json:"active_usb_functions"`
+	DetectedUSBProtocol string              `json:"detected_usb_protocol"`
+	UDCState            string              `json:"udc_state"`
+	PowerSource         string              `json:"power_source"` // "usb_host" | "power_bank" | "unknown"
+	USBIP               string              `json:"usb_ip"`
+	WiFiIP              string              `json:"wifi_ip"`
+	WWANIP              string              `json:"wwan_ip"`
+	RxBytesTotal        uint64              `json:"rx_bytes_total"`
+	TxBytesTotal        uint64              `json:"tx_bytes_total"`
+	WiFiEnabled         bool                `json:"wifi_enabled"`
+	WiFiRole            string              `json:"wifi_role"` // "ap" | "sta" | "off"
+	ConnectedSTASSID    string              `json:"connected_sta_ssid"`
+	WiFiSSID            string              `json:"wifi_ssid"`
+	WiFiChannel         int                 `json:"wifi_channel"`
+	WiFiClients         []ConnectedClient   `json:"wifi_clients"`
+	APN                 string              `json:"apn"`
+	ActiveSIMSlot       int                 `json:"active_sim_slot"`
+	SupportsSIMSwitch   bool                `json:"supports_sim_switch"`
+	HomeSubnets         []string            `json:"home_subnets"`
+	HomeRoutingMode     string              `json:"home_routing_mode"` // "split" | "full"
+	VPNStatusSummary    string              `json:"vpn_status_summary"`
+	ModemState          string              `json:"modem_state"`
+	ModemFailedReason   string              `json:"modem_failed_reason"`
 	ModemRevision       string              `json:"modem_revision"`
 	IMEI                string              `json:"imei"`
 	OwnNumber           string              `json:"own_number"`

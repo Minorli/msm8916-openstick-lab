@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -22,144 +21,205 @@ const (
 )
 
 type ArchivedSMS struct {
-	Key       string `json:"key"` // dedup key: number|timestamp|text
-	ID        string `json:"id"`
-	Number    string `json:"number"`
-	Text      string `json:"text"`
-	Timestamp string `json:"timestamp"`
-	State     string `json:"state"`
-	OTP       string `json:"otp,omitempty"`
-	SavedAt   string `json:"saved_at"`
+	SIM         string `json:"sim,omitempty"`
+	Delivery    string `json:"delivery,omitempty"`
+	Attempts    int    `json:"attempts,omitempty"`
+	RetryAt     int64  `json:"retry_at,omitempty"`
+	Destination string `json:"destination,omitempty"`
+	Key         string `json:"key"`
+	ID          string `json:"id"`
+	Number      string `json:"number"`
+	Text        string `json:"text"`
+	Timestamp   string `json:"timestamp"`
+	State       string `json:"state"`
+	OTP         string `json:"otp,omitempty"`
+	SavedAt     string `json:"saved_at"`
 }
 
 type SMSStore struct {
-	mu    sync.RWMutex
-	path  string
-	items []ArchivedSMS
-	seen  map[string]bool
+	mu        sync.RWMutex
+	path      string
+	items     []ArchivedSMS
+	loadErr   error
+	encrypted bool
+	revision  uint64
 }
 
 func NewSMSStore(path string) *SMSStore {
 	if path == "" {
 		path = SMSArchivePath
 	}
-	st := &SMSStore{path: path, seen: map[string]bool{}}
-	st.load()
-	return st
-}
-
-func (s *SMSStore) load() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	data, err := os.ReadFile(s.path)
-	if err != nil {
-		return
-	}
-	var list []ArchivedSMS
-	if err := json.Unmarshal(data, &list); err == nil {
-		s.items = list
-		for _, it := range list {
-			s.seen[it.Key] = true
+	s := &SMSStore{path: path}
+	s.loadErr = s.load()
+	for i := range s.items {
+		it := &s.items[i]
+		if it.Key == "" || strings.Contains(it.Key, "|") {
+			it.Key = smsKey(it.SIM, it.Number, it.Timestamp, it.Text, it.State)
 		}
 	}
+	return s
 }
 
-func (s *SMSStore) List() []ArchivedSMS {
+func smsKey(sim, num, ts, body, state string) string {
+	return digest(sim, num, ts, body, strings.ToLower(state))
+}
+
+func (s *SMSStore) Revision() uint64 { s.mu.RLock(); defer s.mu.RUnlock(); return s.revision }
+
+func (s *SMSStore) stats() (uint64, int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.revision, len(s.items)
+}
+func (s *SMSStore) List() []ArchivedSMS { _, items := s.snapshot(); return items }
+func (s *SMSStore) snapshot() (uint64, []ArchivedSMS) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]ArchivedSMS, len(s.items))
 	copy(out, s.items)
-	return out
+	return s.revision, out
 }
 
-// MergeLive adds newly observed SMS items, persists atomically, and returns ONLY the newly arrived incoming items.
+func (s *SMSStore) commit(next []ArchivedSMS) error {
+	if s.loadErr != nil {
+		return s.loadErr
+	}
+	if err := s.save(next); err != nil {
+		return err
+	}
+	s.items = next
+	s.revision++
+	return nil
+}
 func (s *SMSStore) MergeLive(live []LiveSMSItem) []ArchivedSMS {
+	added, _ := s.merge(live, "", AgentConfig{})
+	return added
+}
+
+func (s *SMSStore) merge(live []LiveSMSItem, sim string, cfg AgentConfig) ([]ArchivedSMS, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var newlyAdded []ArchivedSMS
+	if s.loadErr != nil {
+		return nil, s.loadErr
+	}
+	next := append([]ArchivedSMS(nil), s.items...)
+	seen := map[string]int{}
+	for i, it := range next {
+		seen[it.Key] = i
+	}
+	var added []ArchivedSMS
 	changed := false
 	for _, it := range live {
-		key := it.Number + "|" + it.Timestamp + "|" + it.Text
-		if s.seen[key] {
+		key := smsKey(sim, it.Number, it.Timestamp, it.Text, it.State)
+		if i, ok := seen[key]; ok {
+			if next[i].ID != it.ID {
+				next[i].ID = it.ID
+				changed = true
+			}
 			continue
 		}
-		s.seen[key] = true
-		rec := ArchivedSMS{
-			Key:       key,
-			ID:        it.ID,
-			Number:    it.Number,
-			Text:      it.Text,
-			Timestamp: it.Timestamp,
-			State:     it.State,
-			OTP:       ExtractOTP(it.Text),
-			SavedAt:   time.Now().UTC().Format(time.RFC3339),
+		legacy := smsKey("", it.Number, it.Timestamp, it.Text, it.State)
+		if i, ok := seen[legacy]; ok && next[i].SIM == "" {
+			next[i].SIM = sim
+			next[i].ID = it.ID
+			next[i].Key = key
+			seen[key] = i
+			changed = true
+			continue
 		}
-		s.items = append(s.items, rec)
-		changed = true
-		if strings.ToLower(it.State) != "sent" {
-			newlyAdded = append(newlyAdded, rec)
+		rec := ArchivedSMS{Key: key, SIM: sim, ID: it.ID, Number: it.Number, Text: it.Text, Timestamp: it.Timestamp, State: it.State, OTP: ExtractOTP(it.Text), SavedAt: time.Now().UTC().Format(time.RFC3339)}
+		if it.State == "received" {
+			if cfg.WebhookURL != "" && matchesFilter(cfg.WebhookFilter, rec) {
+				rec.Delivery = "pending"
+				rec.Destination = digest(cfg.WebhookKind, cfg.WebhookURL)
+			}
+			added = append(added, rec)
 		}
-	}
-	if len(s.items) > MaxArchivedSMS {
-		drop := len(s.items) - MaxArchivedSMS
-		for _, old := range s.items[:drop] {
-			delete(s.seen, old.Key)
-		}
-		s.items = s.items[drop:]
+		seen[key] = len(next)
+		next = append(next, rec)
 		changed = true
 	}
-	if changed {
-		_ = s.saveLocked()
+	if !changed {
+		return nil, nil
 	}
-	return newlyAdded
+	if len(next) > MaxArchivedSMS {
+		// Never evict a pending delivery or a message still on the modem.
+		for i := 0; len(next) > MaxArchivedSMS && i < len(next); {
+			if next[i].Delivery == "pending" {
+				i++
+				continue
+			}
+			active := false
+			for _, it := range live {
+				if next[i].Key == smsKey(sim, it.Number, it.Timestamp, it.Text, it.State) {
+					active = true
+					break
+				}
+			}
+			if active {
+				i++
+				continue
+			}
+			next = append(next[:i], next[i+1:]...)
+		}
+	}
+	if err := s.commit(next); err != nil {
+		return nil, err
+	}
+	return added, nil
 }
 
-// RecordSent persists an outgoing SMS immediately so it survives across polls and restarts.
+func matchesFilter(filter string, item ArchivedSMS) bool {
+	if strings.TrimSpace(filter) == "" {
+		return true
+	}
+	for _, token := range strings.FieldsFunc(filter, func(r rune) bool { return r == ',' || r == '，' }) {
+		token = strings.ToLower(strings.TrimSpace(token))
+		if token == "" {
+			continue
+		}
+		if token == "otp" {
+			if item.OTP != "" {
+				return true
+			}
+			continue
+		}
+		if strings.HasPrefix(token, "from=") {
+			if item.Number == strings.TrimSpace(strings.TrimPrefix(token, "from=")) {
+				return true
+			}
+			continue
+		}
+		if strings.Contains(strings.ToLower(item.Text), token) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *SMSStore) RecordSent(id, number, text string) {
-	ts := time.Now().UTC().Format(time.RFC3339)
-	s.MergeLive([]LiveSMSItem{{
-		ID:        id,
-		Number:    strings.TrimSpace(number),
-		Text:      strings.TrimSpace(text),
-		Timestamp: ts,
-		State:     "sent",
-	}})
+	s.MergeLive([]LiveSMSItem{{ID: id, Number: number, Text: text, Timestamp: time.Now().UTC().Format(time.RFC3339), State: "sent"}})
 }
 
-// Delete removes archived SMS entries matching key or modem SMS id.
-func (s *SMSStore) Delete(key, id string) bool {
+func (s *SMSStore) Delete(key, id string) bool { return s.remove(key, id) == nil }
+func (s *SMSStore) remove(key, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	kept := make([]ArchivedSMS, 0, len(s.items))
-	removed := false
-	for _, it := range s.items {
-		if (key != "" && it.Key == key) || (id != "" && it.ID == id) {
-			delete(s.seen, it.Key)
-			removed = true
-			continue
+	match := -1
+	for i, it := range s.items {
+		if (key != "" && it.Key == key) || (key == "" && id != "" && it.ID == id) {
+			if match >= 0 {
+				return fmt.Errorf("短信标识不唯一")
+			}
+			match = i
 		}
-		kept = append(kept, it)
 	}
-	if removed {
-		s.items = kept
-		_ = s.saveLocked()
+	if match < 0 {
+		return fmt.Errorf("未找到归档短信")
 	}
-	return removed
-}
-
-func (s *SMSStore) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(s.items, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	next := append([]ArchivedSMS{}, s.items[:match]...)
+	next = append(next, s.items[match+1:]...)
+	return s.commit(next)
 }
 
 var otpPattern = regexp.MustCompile(`(?:^|[^0-9])(\d{4,8})(?:[^0-9]|$)`)
@@ -189,7 +249,7 @@ func ForwardWebhook(ctx context.Context, cfg AgentConfig, msg ArchivedSMS) error
 	if target == "" {
 		return nil
 	}
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	title := fmt.Sprintf("MySticks 短信 (%s)", msg.Number)
 	if msg.OTP != "" {
 		title = fmt.Sprintf("验证码 %s (%s)", msg.OTP, msg.Number)
@@ -211,6 +271,9 @@ func ForwardWebhook(ctx context.Context, cfg AgentConfig, msg ArchivedSMS) error
 			return err
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("webhook HTTP %d", resp.StatusCode)
+		}
 		return nil
 	default:
 		payload, _ := json.Marshal(map[string]any{
@@ -225,17 +288,26 @@ func ForwardWebhook(ctx context.Context, cfg AgentConfig, msg ArchivedSMS) error
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", msg.Key)
 		resp, err := client.Do(req)
 		if err != nil {
 			return err
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("webhook HTTP %d", resp.StatusCode)
+		}
 		return nil
 	}
 }
 
 // TrafficTracker persists cumulative monthly and daily (30-day) cellular rx/tx bytes across reboots.
 type TrafficRecord struct {
+	SIM       string              `json:"sim,omitempty"`
+	Boot      string              `json:"boot,omitempty"`
+	LastRx    uint64              `json:"last_rx"`
+	LastTx    uint64              `json:"last_tx"`
+	Baseline  bool                `json:"baseline"`
 	Month     string              `json:"month"` // YYYY-MM
 	RxBytes   uint64              `json:"rx_bytes"`
 	TxBytes   uint64              `json:"tx_bytes"`
@@ -244,42 +316,55 @@ type TrafficRecord struct {
 }
 
 type TrafficTracker struct {
-	mu           sync.Mutex
-	path         string
-	rec          TrafficRecord
-	lastWWANRx   uint64
-	lastWWANTx   uint64
-	dirtyBytes   uint64
-	initialized  bool
-	lastFlush    time.Time
+	mu         sync.Mutex
+	path       string
+	rec        TrafficRecord
+	root       string
+	boot       string
+	dirtyBytes uint64
+	lastFlush  time.Time
+	loadErr    error
 }
 
 func NewTrafficTracker(path string) *TrafficTracker {
 	if path == "" {
 		path = TrafficRecordPath
 	}
-	tt := &TrafficTracker{path: path}
-	tt.load()
-	return tt
+	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	t := &TrafficTracker{path: path, root: path, boot: strings.TrimSpace(string(boot))}
+	t.loadErr = readJSON(path, &t.rec)
+	return t
 }
 
-func (t *TrafficTracker) load() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	curMonth := time.Now().Format("2006-01")
-	if data, err := os.ReadFile(t.path); err == nil {
-		var r TrafficRecord
-		if err := json.Unmarshal(data, &r); err == nil {
-			if r.Month == curMonth {
-				t.rec = r
-				return
-			}
-			// New month: keep recent daily history, reset monthly counters
-			t.rec = TrafficRecord{Month: curMonth, Daily: r.Daily}
-			return
-		}
+// Keep the original ledger for the first identifiable SIM. Other SIMs get independent files.
+func (t *TrafficTracker) selectSIM(sim string) error {
+	if sim == "" || t.rec.SIM == sim {
+		return t.loadErr
 	}
-	t.rec = TrafficRecord{Month: curMonth}
+	if t.loadErr != nil {
+		return t.loadErr
+	}
+	if t.rec.SIM != "" {
+		if err := t.flushLocked(); err != nil {
+			return err
+		}
+		var next TrafficRecord
+		path := t.root
+		if err := readJSON(path, &next); err != nil {
+			return err
+		}
+		if next.SIM != sim {
+			path = t.root + "." + digest(sim)[:20]
+			next = TrafficRecord{}
+			if err := readJSON(path, &next); err != nil {
+				return err
+			}
+		}
+		t.path = path
+		t.rec = next
+	}
+	t.rec.SIM = sim
+	return t.flushLocked()
 }
 
 func (t *TrafficTracker) addDailyLocked(date string, drx, dtx uint64) {
@@ -311,37 +396,36 @@ func (t *TrafficTracker) TodayBytes() (uint64, uint64) {
 	return 0, 0
 }
 
-func (t *TrafficTracker) Flush() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.rec.Month == "" {
-		t.rec.Month = time.Now().Format("2006-01")
+func (t *TrafficTracker) flushLocked() error {
+	if t.loadErr != nil {
+		return t.loadErr
 	}
-	t.rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	_ = t.saveLocked()
+	if err := persistJSON(t.path, t.rec); err != nil {
+		return err
+	}
 	t.dirtyBytes = 0
 	t.lastFlush = time.Now()
+	return nil
 }
-
-func (t *TrafficTracker) ResetMonthly() TrafficRecord {
+func (t *TrafficTracker) Flush()                      { t.mu.Lock(); defer t.mu.Unlock(); _ = t.flushLocked() }
+func (t *TrafficTracker) ResetMonthly() TrafficRecord { rec, _ := t.reset(); return rec }
+func (t *TrafficTracker) reset() (TrafficRecord, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	curMonth := time.Now().Format("2006-01")
-	today := time.Now().Format("2006-01-02")
-	t.rec.Month = curMonth
+	old := t.rec
+	t.rec.Month = time.Now().Format("2006-01")
 	t.rec.RxBytes = 0
 	t.rec.TxBytes = 0
-	// Also reset today's entry cleanly
-	for i := range t.rec.Daily {
-		if t.rec.Daily[i].Date == today {
-			t.rec.Daily[i].RxBytes = 0
-			t.rec.Daily[i].TxBytes = 0
-		}
-	}
 	t.rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	_ = t.saveLocked()
-	t.dirtyBytes = 0
-	t.lastFlush = time.Now()
+	if err := t.flushLocked(); err != nil {
+		t.rec = old
+		return old, err
+	}
+	return t.copyLocked(), nil
+}
+func (t *TrafficTracker) read() TrafficRecord {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return t.copyLocked()
 }
 
@@ -356,73 +440,60 @@ func (t *TrafficTracker) copyLocked() TrafficRecord {
 	return cp
 }
 
-func (t *TrafficTracker) Update(wwanRx, wwanTx uint64, forceFlush bool) TrafficRecord {
+func (t *TrafficTracker) Update(rx, tx uint64, force bool) TrafficRecord {
+	rec, _ := t.sample("", rx, tx, force)
+	return rec
+}
+
+func (t *TrafficTracker) sample(sim string, rx, tx uint64, force bool) (TrafficRecord, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
-	curMonth := now.Format("2006-01")
-	today := now.Format("2006-01-02")
-	if t.rec.Month != curMonth {
-		t.rec.Month = curMonth
-		t.rec.RxBytes = 0
-		t.rec.TxBytes = 0
+	if now.Year() < 2025 {
+		return t.copyLocked(), fmt.Errorf("等待对时")
+	}
+	if err := t.selectSIM(sim); err != nil {
+		return t.copyLocked(), err
+	}
+	r := &t.rec
+	month := now.Format("2006-01")
+	fresh := r.Month == "" && !r.Baseline
+	if r.Month > month {
+		return t.copyLocked(), fmt.Errorf("时间早于存档月份")
+	}
+	if r.Month != month {
+		r.Month = month
+		r.RxBytes = 0
+		r.TxBytes = 0
+		force = true
 	}
 	var drx, dtx uint64
-	if !t.initialized {
-		t.lastWWANRx = wwanRx
-		t.lastWWANTx = wwanTx
-		t.initialized = true
-		// If this is a fresh record with zero saved bytes but modem already transferred traffic in this boot session,
-		// seed it so the user immediately sees accurate session/monthly traffic instead of 0.00 GB.
-		if t.rec.RxBytes == 0 && t.rec.TxBytes == 0 && (wwanRx > 0 || wwanTx > 0) {
-			drx = wwanRx
-			dtx = wwanTx
+	if fresh || (r.Baseline && r.Boot != t.boot) {
+		drx, dtx = rx, tx
+	} else if r.Baseline {
+		drx, dtx = rx, tx
+		if rx >= r.LastRx {
+			drx -= r.LastRx
+		}
+		if tx >= r.LastTx {
+			dtx -= r.LastTx
 		}
 	} else {
-		if wwanRx >= t.lastWWANRx {
-			drx = wwanRx - t.lastWWANRx
-		} else {
-			drx = wwanRx // interface/bearer counter reset
+		force = true
+	}
+	r.Baseline = true
+	r.LastRx = rx
+	r.LastTx = tx
+	r.Boot = t.boot
+	r.RxBytes += drx
+	r.TxBytes += dtx
+	t.addDailyLocked(now.Format("2006-01-02"), drx, dtx)
+	r.UpdatedAt = now.UTC().Format(time.RFC3339)
+	t.dirtyBytes += drx + dtx
+	if force || (t.dirtyBytes >= 1<<20 && time.Since(t.lastFlush) >= 30*time.Second) || (t.dirtyBytes > 0 && time.Since(t.lastFlush) >= 2*time.Minute) {
+		if err := t.flushLocked(); err != nil {
+			return t.copyLocked(), err
 		}
-		if wwanTx >= t.lastWWANTx {
-			dtx = wwanTx - t.lastWWANTx
-		} else {
-			dtx = wwanTx
-		}
-		t.lastWWANRx = wwanRx
-		t.lastWWANTx = wwanTx
 	}
-	if drx > 0 || dtx > 0 {
-		t.rec.RxBytes += drx
-		t.rec.TxBytes += dtx
-		t.addDailyLocked(today, drx, dtx)
-		t.dirtyBytes += drx + dtx
-	}
-	t.rec.UpdatedAt = now.UTC().Format(time.RFC3339)
-
-	// Flush on force, or >=1 MiB accumulated (at most once per 30s), or every 2 minutes if dirty
-	shouldFlush := forceFlush ||
-		(t.dirtyBytes >= 1<<20 && time.Since(t.lastFlush) >= 30*time.Second) ||
-		(t.dirtyBytes > 0 && time.Since(t.lastFlush) >= 2*time.Minute)
-	if shouldFlush {
-		_ = t.saveLocked()
-		t.dirtyBytes = 0
-		t.lastFlush = now
-	}
-	return t.copyLocked()
-}
-
-func (t *TrafficTracker) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(t.path), 0o700); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(t.rec, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := t.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, t.path)
+	return t.copyLocked(), nil
 }

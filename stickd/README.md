@@ -1,8 +1,12 @@
 # stickd
 
-面向 MSM8916 OpenStick（Debian 12 arm64）的极轻量常驻控制代理。采用纯 Go 标准库实现（零外部依赖），静态交叉编译后单文件约 6.9 MB，在 `1917` / `1679` 实机常驻内存仅 **4.5–5.3 MB**（systemd 限额 64 MB）。
+面向 MSM8916 OpenStick 的常驻控制服务，使用 Go 标准库，交叉编译为 Linux arm64 可执行文件，systemd 内存上限为 64 MB。
 
-## 核心能力（v0.5.0）
+## 核心能力（v1.0.0）
+
+[1.0 安装校验与实机验收](../docs/RELEASE_1.0.md)。Mac 应用与棒端均检查版本、程序摘要及安装脚本组合摘要，拒绝降级。
+
+[升级、测试及兼容性说明](../docs/ITERATION_0.8.md)。先读状态，再将返回的 `device_id` 放在写入请求头 `X-MySticks-Device` 中。POST 必须使用 JSON，发短信、拨号还需 `Idempotency-Key`。Wi-Fi 扫描已改 POST。网络试用调用 `POST /api/v1/network/trial`，90 秒内通过 `action=confirm` 确认，或用 `action=rollback` 提前恢复。
 
 - **状态与遥测 API（`/healthz`, `/api/v1/status`）**：实时采集内存、存储、CPU 频率、运行时长、系统时钟、USB Gadget 功能、`udc_state`/`power_source`、`usb0`/`wlan0`/`wwan0` 流量计数与月度累计、Wi-Fi AP/STA 状态、SIM MUX GPIO、Option 121 与 Split-DNS 配置、WireGuard 状态、闪存保护状态及 ModemManager 遥测。
 - **USB Gadget 安全热切换（`/api/v1/usb/protocol`）**：基于原生 Linux `configfs` 与 `systemd-run -p KillMode=none` 免插拔软切 `CDC NCM` / `CDC ECM` / `RNDIS` / `仅 ADB`，保留 `ffs.adb`、自动写入防抢 Mac Wi-Fi 默认保护并自带失败自动回退原厂配置。
@@ -11,13 +15,13 @@
   - `full` 模式：下发回家子网与 `0.0.0.0/0` 默认网关，无 Wi-Fi 时全量走 4G；
   - 支持条件 DNS 转发（`server=/domain/dns`）与自动幂等开启 `iptables -t mangle TCPMSS --clamp-mss-to-pmtu`，解决 4G + WireGuard PMTU 黑洞。
 - **充电宝自适应热点看门狗（`powerbank.watchdog`）**：监测 `/sys/class/udc/*/state`，当插在充电宝或电源适配器（非 `configured`）超过 15 秒时自动拉起 2.4 GHz Wi-Fi 热点并尝试纯 IP SNTP 对时，杜绝出门失联。
-- **零依赖内嵌移动端 Web 管理台（`web.ui`，`http://10.42.0.1:17917/`）**：通过 Go `//go:embed` 内嵌单页原生 HTML/JS（10.5 KB，无需 Nginx/Node），严禁 `wwan0` 公网侧访问（`403`），并对 `10.42.0.0/24` 热点客户端强制开启 **6 位 PIN 鉴权**（`401` 拦截，回环与 USB 直连免输）。
+- **零依赖内嵌移动端 Web 管理台（`web.ui`，`https://10.42.0.1:17943/`）**：通过 Go `//go:embed` 内嵌单页原生 HTML/JS（使用棒端自签名证书），严禁 `wwan0` 公网侧访问（`403`），并对 `10.42.0.0/24` 热点客户端强制开启 **6 位 PIN 鉴权**（`401` 拦截，回环与 USB 直连免输）。
 - **防变砖与安全护盾**：
   - 无电池 RTC 对时（`POST /api/v1/system/time`）+ 纯 IP SNTP 引导，防止 WireGuard 握手与 TLS 证书失败；
   - eMMC 闪存延寿（`POST /api/v1/system/flash-guard`，`journald Storage=volatile` 仅写 16 MB 内存）；
   - 配置文件与 WireGuard 配置严格 `0600` 权限，安全检查 SSH root 弱口令。
 - **板载 Wi-Fi 双模与 SIM MUX 软切**：支持 2.4 GHz AP 热点 / STA 搜网客户端（`LC_ALL=C.UTF-8` + `nmcli -c no -t` 正确处理中文及转义字符 SSID），以及基于 `/sys/class/leds/sim:{en,sel,en2,sel2}` GPIO 的外置卡槽 ⇄ 板载贴片卡切换。
-- **短信归档、Webhook 推送与 4G 假死自愈**：后台持久化归档短信至 `/opt/mysticks/data/sms.json`（上限 500 条）、可选自动清理旧 SIM 槽防满溢、支持 Bark / JSON Webhook 远程推送验证码；内置指数退避 4G 假死自愈看门狗与月度流量落盘。
+- **短信归档、Webhook 推送与 4G 假死自愈**：后台持久化归档短信至 `/opt/mysticks/data/sms.json`（AES-GCM 加密，目标保留 500 条，待投递记录和当前设备短信受保护）、可选自动清理旧 SIM 槽防满溢、支持 Bark / JSON Webhook 远程推送验证码；内置指数退避 4G 假死自愈看门狗与月度流量落盘。
 - **内建 RFC 1928 SOCKS5 代理 + eUICC `lpac` 接口**：内建 `127.0.0.1:10808` SOCKS5 代理；预留 QMI UIM 1.36 `lpac` 消费级 eSIM 读写端点。
 
 ## HTTP REST API 一览
@@ -51,7 +55,7 @@
 2. 安装前严格比对 `sha256sum` 并执行 `stickd.new --self-check` 验证架构和可执行性；
 3. `MySticks.app` 端采用**三校验**：同时核对 `bundle_sha256`（二进制 + 脚本联合哈希）、棒内磁盘二进制真实 `sha256sum` 与运行中进程 `/healthz` 实时自算哈希；
 4. 备份旧版为 `stickd.prev` 后原子替换，重启并在 6 秒内探活 `/healthz`；任何异常自动回滚旧版零失联；
-5. 支持 `sh install-update.sh --uninstall` 一键干净卸载。
+5. 支持 `sh install-update.sh --uninstall` 仅卸载服务，保留归档、密钥、网络配置和用户文件。
 
 ## 本地测试与交叉编译
 
