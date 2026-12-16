@@ -330,7 +330,7 @@ done
 
 ### 4.3 一键构建、校验并刷写 `6.12.1` 内核
 
-本仓库提供了一键脚本 [upgrade-kernel-6.12.sh](../tools/openstick-os/upgrade-kernel-6.12.sh)（自动完成下载 + SHA-256 校验 + `dtc` 反编译打补丁 + **`COPYFILE_DISABLE=1` 剔除 macOS `._*` 隐藏文件防 `mkinitramfs` 报错** + 预加载 USB Gadget 模块 `/etc/modules-load.d/openstick-usb.conf` + 生成 `initrd` + 重打包 `boot.img` + 写入后回读 SHA-256 校验）：
+本仓库提供了一键脚本 [upgrade-kernel-6.12.sh](../tools/openstick-os/upgrade-kernel-6.12.sh)（自动完成下载 + SHA-256 校验 + **将 `.apk` 直接推送至棒子 Linux ext4 原地解压，彻底避免 macOS APFS 大小写不敏感覆盖 `xt_TCPMSS` 及生成 `._*` 隐藏文件** + `dtc` 反编译打补丁 + 预加载 USB Gadget 模块 `/etc/modules-load.d/openstick-usb.conf` + 生成 `initrd` + 重打包 `boot.img` + 写入后回读 SHA-256 校验）：
 
 ```bash
 # 第一步：Dry-run 构建并检查 boot-6.12.1-msm8916-openstick.img（不写分区）
@@ -452,7 +452,7 @@ printf "openstick-xxxx" > "$CONFIGFS/strings/0x409/serialnumber" || true
 | --- | --- | --- |
 | `ufi103s-debian` 脚本报错拒绝刷写（容量不匹配） | 你的棒子是 **8 GB eMMC**（约 7.5 GB），而脚本仅校验 4 GB（`3,909,091,328` 字节） | 改走本文 [2.3 路径 B](#路径-b8-gb-emmc或通用-ufi001c--ufi103x--uz801-板型) 按分区写入并 `resize2fs` |
 | 升级 Debian 13 后 Wi-Fi 热点打不开，日志报 `nl80211: key setting validation failed` | NM 1.52 默认对 AP 启用 802.11w PMF，`wcn36xx` 不支持 | 执行 `nmcli con modify WIFI 802-11-wireless-security.pmf 1` 并写入 `/etc/NetworkManager/conf.d/99-wcn36xx-no-pmf.conf`（`optimize-openstick.sh` 已内置） |
-| macOS 上打包模块传给棒子后 `mkinitramfs` 大量报 `could not get modinfo: Exec format error` | macOS `tar` 默认附带 `._*.ko.zst` AppleDouble 元数据文件 | 打包时加 `COPYFILE_DISABLE=1 tar --no-xattrs`，并在棒上执行 `find /usr/lib/modules/6.12.1-msm8916 -name '._*' -delete` 后重跑 `depmod` 与 `mkinitramfs` |
+| macOS 上解包 `kernel.apk` 后 `wg-quick` 报 `Extension TCPMSS revision 0 not supported` 或 `mkinitramfs` 报 `Exec format error` | macOS 默认 APFS 大小写不敏感，导致 `xt_tcpmss.ko.zst` 覆盖 `xt_TCPMSS.ko.zst`（以及同类 `xt_MARK`/`xt_CONNMARK`），且 macOS `tar` 附带 `._*` AppleDouble 文件 | **切勿在 macOS 本地解包内核模块**；直接把 `.apk` 推送到棒子的 Linux ext4（严格区分大小写）原地解压 `usr/lib/modules/6.12.1-msm8916` 并运行 `depmod -a`（`upgrade-kernel-6.12.sh` 已内置此安全做法） |
 | 修改 `sshd_config.d/30-*.conf` 后 `sshd -T` 仍显示 `passwordauthentication yes` | OpenSSH 为**首匹配优先**，被 `20-ufi103s-usb.conf` 抢先命中 | 加固文件名必须排在 `20-*` 之前（如 `10-openstick-hardening.conf`） |
 | 刷入新 `boot.img` 后无法开机或 ADB 不出现 | DTB 板型不匹配或 `initrd`/内核配置有误 | 拔插按住实体键进 `lk2nd` Fastboot，执行 `fastboot flash boot "$BACKUP_DIR/partitions/boot.img" && fastboot reboot` 秒级回滚 |
 | 刷机后有 Wi-Fi 但无 4G 信号 / IMEI 为空 | 未恢复本机 `fsc`/`fsg`/`modemst1`/`modemst2` 或缺少 `/lib/firmware/modem.*` | 核对 `/lib/firmware/modem.mdt` 与 `dmesg \| grep remoteproc`；若校准分区被误覆盖，立即在 9008 下从**本机备份**还原 `fsc`/`fsg`/`modemst1`/`modemst2` |

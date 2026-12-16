@@ -69,39 +69,31 @@ if [[ "$ACTUAL_SHA" != "$KERNEL_SHA256" ]]; then
   exit 1
 fi
 
-echo "==> Extracting kernel, DTB, and modules..."
-mkdir -p "$WORK/extract"
-tar -xzf "$APK_PATH" -C "$WORK/extract" 2>/dev/null || true
-[[ -f "$WORK/extract/boot/vmlinuz" ]] || { echo "ERROR: Missing boot/vmlinuz in apk" >&2; exit 1; }
-[[ -f "$WORK/extract/boot/dtbs/qcom/msm8916-thwc-ufi001c.dtb" ]] || { echo "ERROR: Missing msm8916-thwc-ufi001c.dtb" >&2; exit 1; }
+echo "==> Pushing verified kernel.apk directly to $SERIAL (extract on Linux ext4 to preserve case-sensitive netfilter modules like xt_TCPMSS vs xt_tcpmss)..."
+adb -s "$SERIAL" push "$APK_PATH" /var/tmp/kernel-6.12.apk >/dev/null
 
-echo "==> Decompiling upstream UFI001C DTB on $SERIAL and patching LEDs + SIM MUX..."
-adb -s "$SERIAL" shell 'mkdir -p /tmp/dtb-612'
-adb -s "$SERIAL" push "$WORK/extract/boot/dtbs/qcom/msm8916-thwc-ufi001c.dtb" /tmp/dtb-612/base.dtb >/dev/null
-adb -s "$SERIAL" shell 'dtc -I dtb -O dts -o /tmp/dtb-612/base.dts /tmp/dtb-612/base.dtb 2>/dev/null'
-adb -s "$SERIAL" pull /tmp/dtb-612/base.dts "$WORK/base.dts" >/dev/null
-
-python3 "$SCRIPT_DIR/patch-ufi001c-dts.py" "$WORK/base.dts" "$WORK/patched.dts"
-
-echo "==> Packing clean modules tarball (COPYFILE_DISABLE=1 to prevent macOS ._ AppleDouble files)..."
-COPYFILE_DISABLE=1 tar --no-xattrs -cf "$WORK/modules.tar" -C "$WORK/extract" "usr/lib/modules/$KERNEL_VER" 2>/dev/null \
-  || COPYFILE_DISABLE=1 tar -cf "$WORK/modules.tar" -C "$WORK/extract" "usr/lib/modules/$KERNEL_VER"
-
-echo "==> Pushing kernel, modules, and patched DTS to $SERIAL..."
-adb -s "$SERIAL" push "$WORK/modules.tar" /var/tmp/modules-6.12.tar >/dev/null
-adb -s "$SERIAL" push "$WORK/extract/boot/vmlinuz" "/boot/vmlinuz-$KERNEL_VER" >/dev/null
-adb -s "$SERIAL" push "$WORK/patched.dts" /tmp/dtb-612/patched.dts >/dev/null
-
-echo "==> Installing modules, compiling patched DTB, preloading USB gadget modules, and building initrd..."
+echo "==> Extracting kernel, DTB, and case-sensitive modules on $SERIAL..."
 adb -s "$SERIAL" shell "
 set -eu
-mkdir -p /boot/dtbs/$KERNEL_VER
-dtc -I dts -O dtb -o /boot/dtbs/$KERNEL_VER/msm8916-thwc-ufi001c-openstick.dtb /tmp/dtb-612/patched.dts
+mkdir -p /tmp/dtb-612 /boot/dtbs/$KERNEL_VER
 rm -rf /usr/lib/modules/$KERNEL_VER
-tar -xf /var/tmp/modules-6.12.tar -C /
-find /usr/lib/modules/$KERNEL_VER -name '._*' -delete
-rm -f /var/tmp/modules-6.12.tar /tmp/dtb-612/base.dtb /tmp/dtb-612/base.dts /tmp/dtb-612/patched.dts
-rmdir /tmp/dtb-612 2>/dev/null || true
+tar -xzf /var/tmp/kernel-6.12.apk -C / usr/lib/modules/$KERNEL_VER 2>/dev/null || true
+tar -xzf /var/tmp/kernel-6.12.apk -C /tmp/dtb-612 boot/vmlinuz boot/dtbs/qcom/msm8916-thwc-ufi001c.dtb 2>/dev/null || true
+rm -f /var/tmp/kernel-6.12.apk
+cp /tmp/dtb-612/boot/vmlinuz /boot/vmlinuz-$KERNEL_VER
+dtc -I dtb -O dts -o /tmp/dtb-612/base.dts /tmp/dtb-612/boot/dtbs/qcom/msm8916-thwc-ufi001c.dtb 2>/dev/null
+"
+adb -s "$SERIAL" pull /tmp/dtb-612/base.dts "$WORK/base.dts" >/dev/null
+adb -s "$SERIAL" pull "/boot/vmlinuz-$KERNEL_VER" "$WORK/vmlinuz" >/dev/null
+
+python3 "$SCRIPT_DIR/patch-ufi001c-dts.py" "$WORK/base.dts" "$WORK/patched.dts"
+adb -s "$SERIAL" push "$WORK/patched.dts" /tmp/dtb-612/patched.dts >/dev/null
+
+echo "==> Compiling patched DTB, preloading USB gadget modules, and building initrd..."
+adb -s "$SERIAL" shell "
+set -eu
+dtc -I dts -O dtb -o /boot/dtbs/$KERNEL_VER/msm8916-thwc-ufi001c-openstick.dtb /tmp/dtb-612/patched.dts
+rm -rf /tmp/dtb-612
 depmod -a $KERNEL_VER
 
 cat <<'EOF' > /etc/modules-load.d/openstick-usb.conf
@@ -121,7 +113,7 @@ adb -s "$SERIAL" pull "/boot/dtbs/$KERNEL_VER/msm8916-thwc-ufi001c-openstick.dtb
 OUT_BOOT="$(dirname "$ORIG_BOOT")/boot-$KERNEL_VER-openstick.img"
 python3 "$SCRIPT_DIR/bootimg_tool.py" repack \
   "$ORIG_BOOT" \
-  "$WORK/extract/boot/vmlinuz" \
+  "$WORK/vmlinuz" \
   "$WORK/patched.dtb" \
   "$WORK/initrd.img" \
   "$OUT_BOOT"
