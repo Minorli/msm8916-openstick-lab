@@ -136,8 +136,16 @@ done
 #### 路径 A：4 GB eMMC（`UFI103S_V02` / `V03`，`3,909,091,328` 字节）
 
 直接使用已验证带 9008 掉线守护与整盘回读校验的 [`maomomo-eth/ufi103s-debian`](https://github.com/maomomo-eth/ufi103s-debian) 工具链：
-1. 从其 [Releases](https://github.com/maomomo-eth/ufi103s-debian/releases) 下载 `ufi103s-debian-v2.2.0-base.tar.gz` 与 `rootfs-debian12-*.img`。
-2. 运行交互式向导（自动校验 IMEI、离线组装同机镜像、全盘写入、回写本机 `fsc/fsg/modemst1/modemst2` 并整盘回读校验）：
+1. 从本仓库 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)（或上游 [v2.2.0 Release](https://github.com/maomomo-eth/ufi103s-debian/releases/tag/v2.2.0)）下载：
+   - `ufi103s-debian-v2.2.0-base.tar.gz`（17 MB）
+   - `rootfs-debian12-usb-wifi-ssh-vocat-mm-wifi.img.zst`（253 MB，zstd 压缩版）
+2. 解压并校验 `rootfs` 原始 SHA-256（与上游 821 MB 镜像逐字节一致）：
+   ```bash
+   zstd -d rootfs-debian12-usb-wifi-ssh-vocat-mm-wifi.img.zst
+   printf '%s  %s\n' '65fa6962951cafd1fc38d886d6e8df714904b61c2443cdfb7c4e436f3c31e2d6' \
+     rootfs-debian12-usb-wifi-ssh-vocat-mm-wifi.img | shasum -a 256 -c -
+   ```
+3. 运行交互式向导（自动校验 IMEI、离线组装同机镜像、全盘写入、回写本机 `fsc/fsg/modemst1/modemst2` 并整盘回读校验）：
    ```bash
    ./flash.sh
    ```
@@ -407,12 +415,26 @@ printf "openstick-xxxx" > "$CONFIGFS/strings/0x409/serialnumber" || true
 3. **无 Wi-Fi / 有 Wi-Fi 智能联动**：
    - 电脑连着酒店/公司 Wi-Fi 时，选 **「仅回家流量走 4G」**（Option 121 只下发家中子网路由，绝不抢占 Mac 默认上网）；
    - 电脑断开 Wi-Fi 时，`MySticks` 通过 `NWPathMonitor` 自动感知并切换为全量 4G 出口。
+4. **日常本机登录棒内 Debian 13 的 3 种方式**：
+   - **USB CDC NCM 免密 SSH（最推荐）**：`ssh user@10.191.17.1`（或你的 USB 网关 IP；如需 root 权限执行 `sudo -i`）。可在 Mac 的 `~/.ssh/config` 加入别名：
+     ```sshconfig
+     Host openstick
+       HostName 10.191.17.1
+       User user
+       IdentityFile ~/.ssh/id_ed25519
+     ```
+     之后只需输入 `ssh openstick` 一键直连。
+   - **ADB 应急直进 root（永不失联）**：`adb -s openstick-xxxx shell`（即使改坏网络或防火墙也始终可用）。
+   - **充电宝热点登录**：手机或电脑连上棒子 Wi-Fi 热点后执行 `ssh user@10.42.0.1`（蜂窝口 `wwan0` 已由防火墙永久封禁 22 端口）。
 
-### 5.5 配置 WireGuard 回家隧道（异地回内网 & 全局出口）
+### 5.5 配置 WireGuard 回家隧道与 Clash / VPN TUN 共存
 
 1. 在家中网关（如 OpenWrt / 软路由）的 WireGuard 接口新增一个 Peer，建议把 Endpoint 指向自己的 DDNS 域名（如 `wg.example.com:51820`）并做好端口映射。
 2. 在 `MySticks.app` 的 **「网络」→「回家隧道 (WireGuard)」** 中填入私钥、服务端公钥、隧道地址、Endpoint 与家中内网子网（如 `172.16.0.0/24`）。
 3. 勾选 **开机自动拉起**，可随时在 **「直连 4G」/「仅回家分流」/「全局走家出口」** 三种模式间一键切换（`stickd` 自动配置 TCP MSS Clamping 防 PMTU 黑洞，且看门狗探测带 `SO_MARK` 绝不误杀全局出口）。
+4. **与 Mac 本地 Clash Verge / VPN TUN 共存最佳实践**：
+   - 在 Clash TUN 配置中确认 `route-exclude-address` 保留 RFC1918 私网（包含你的家庭网段 `172.16.0.0/24`、棒子 USB 网段 `10.191.17.0/24` 与热点网段 `10.42.0.0/24`），并在规则顶部加入 `IP-CIDR,172.16.0.0/24,DIRECT,no-resolve`（如有家庭自建域名一并加入 `fake-ip-filter`）。
+   - `MySticks 1.3.2+` 已原生支持 Clash TUN 友好并行：当家庭网段实测直走 USB 网卡且未开启「全局走家」时，自检显示绿色并行状态，且断 Wi-Fi 时照常自动切全量 4G 为 Clash 提供底层物理出口；仅当 TUN 真的劫持了家庭网段，或棒端「全局走家」与 Mac TUN 构成双重代理时才触发橙色精准告警。
 
 ### 5.6 出差 & 充电宝独立热点终极配置
 
@@ -428,22 +450,23 @@ printf "openstick-xxxx" > "$CONFIGFS/strings/0x409/serialnumber" || true
 
 ## 6. 实机前后对比与验收清单
 
-以下为 `openstick-1679`（8 GB eMMC，UFI103S / UFI001C 引脚）实测对比：
+以下为 `openstick-1917`（主力棒，插中国联通实卡 + WireGuard + CDC NCM）与 `openstick-1679`（实验棒）实测对比：
 
 | 指标 | 升级前（Debian 12.1 + 6.4.0-rc4） | 升级后（Debian 13.8 + 6.12.1-msm8916） |
 | --- | --- | --- |
 | **系统版本** | Debian 12.1（2023 年未打补丁） | **Debian 13.8 (Trixie)** |
 | **内核版本** | `6.4.0-rc4-jsbsbxjxh66-compile+` | **`6.12.1-msm8916` (LTS)** |
-| **开机总耗时** | `24.63s`（内核 4.56s + 用户态 20.08s） | **`12.90s`**（内核 2.91s + 用户态 9.98s，提速 **48%**） |
-| **`openstick-sim-changer`** | `15.62s`（硬 `sleep 10` + 强行重载基带） | **`0ms`**（设备树直通，幂等跳过） |
-| **硬件温度传感器** | 缺失（`/sys/class/thermal` 空） | **6 路全亮**（Modem/CPU×2/GPU/Camera/PM8916，`stickd` 实报 `45°C`） |
-| **`iptables raw` / `nftables`** | 缺失（`raw` 表报错） | **完整支持** |
+| **开机总耗时** | `18.97s`（1917）/ `24.63s`（1679） | **`13.55s`（1917）/ `12.90s`（1679）**（提速近 **50%**） |
+| **`openstick-sim-changer`** | `10.84s–15.62s`（硬 `sleep 10` + 强行重载基带） | **`0ms`**（设备树直通，幂等跳过） |
+| **硬件温度传感器** | 缺失（`/sys/class/thermal` 空） | **6 路全亮**（Modem/CPU×2/GPU/Camera/PM8916，`MySticks` 实时显示） |
+| **`iptables raw` & `xt_TCPMSS`** | 缺失 `raw` 表 | **完整支持**（ext4 原地解压保留大小写模块，WireGuard + TCPMSS 零报错） |
+| **4G LTE / CDC NCM / WireGuard** | 旧版栈 | **`1917` 实测**：联通 LTE 信号 100%、CDC NCM `10.191.17.1` RTT **1.30 ms**、Mac 直 ping 家中 `172.16.0.1` **53 ms 零丢包** |
 | **ModemManager / libqmi** | `1.20.4` / `1.32.2` | **`1.24.0` / `1.36.0`** |
 | **NetworkManager / BlueZ** | `1.42.4` / `5.66` | **`1.52.1` / `5.82`** |
-| **Wi-Fi AP / STA** | AP 正常 | 关闭 `wcn36xx` 802.11w PMF 后 **AP 1 秒激活、STA 扫描 13 个网络** |
+| **Wi-Fi AP / STA** | AP 正常 | 关闭 `wcn36xx` 802.11w PMF 后 **AP 冷启动自动拉起、`https://10.42.0.1:17943/` 返回 200、STA 扫 13 个网络** |
 | **三灯闪烁 & SIM MUX** | 正常 | **100% 保留**（`phy0tx`/`heartbeat`/`mmc0` + `sim:sel`/`sim:sel2` 实测读出 USIM） |
 | **SSH 安全状态** | 公开弱密码可登录 | **仅 Ed25519 公钥登录**，密码登录已拒绝，蜂窝口 22 端口封禁 |
-| **内存与 zram** | 269 MiB 可用 + 186 MiB zram0 | 269 MiB 可用 + 186 MiB zram0（零额外开销） |
+| **内存与 `stickd` 开销** | 269 MiB 可用 + 186 MiB zram0 | 269 MiB 可用 + 186 MiB zram0，`stickd v1.3.2` 常驻仅 **13 MB RSS** |
 
 ---
 

@@ -12,9 +12,9 @@
 >
 > v1.0.1 已通过 MySticks 自动升级 1917。[审查修复与实机验收](docs/RELEASE_1.0.1.md)涵盖设备配对、热点网段、网络试用和六项问题。1679 保留历史实测记录。[1.0 发布与验收](docs/RELEASE_1.0.md) · [出行助手与归档使用说明](docs/ITERATION_0.8.md)
 
-面向两只已刷 OpenStick（Debian 12 arm64）的高通骁龙 410 随身 4G Wi-Fi 棒（实物标签 **1917** / **1679**）的硬件实验记录与全栈控制方案。
+面向已刷 OpenStick（**Debian 13.8 Trixie arm64 + Linux 6.12.1 LTS**）的高通骁龙 410 随身 4G Wi-Fi 棒（实测样机 **1917** 主力棒 / **1679** 实验棒）的完整刷机升级指南、硬件实验记录与全栈控制方案。
 
-目标：**「棒子完全自治，Mac 零系统配置」**——插上任意一台 Mac 免驱上网、智能分流回家、管理短信与通话；拔下来插充电宝自动变身随身 Wi-Fi + 手机 Web 控制台；回家接入 Homelab 做备用 WAN 与带外管理。
+目标：**「棒子完全自治，Mac 零系统配置」**——插上任意一台 Mac 免驱上网、与本机 Clash/VPN TUN 无冲突并行、智能分流回家、管理短信与通话；拔下来插充电宝自动变身随身 Wi-Fi + 手机 Web 控制台；回家接入 Homelab 做备用 WAN 与带外管理。
 
 ---
 
@@ -25,12 +25,12 @@
     <td align="center" width="70%">
       <img src="MySticks/Resources/screenshot-main.png" alt="MySticks 独立主窗口 · 概览" />
       <br />
-      <sub><b>独立主窗口 · 概览</b>：5 分区侧栏、双棒切换、自检结论、测速与实时速率曲线、14 天流量柱状图与快捷控制</sub>
+      <sub><b>独立主窗口 · 概览</b>：5 分区侧栏、测速与实时速率曲线、14 天流量柱状图、SoC 温度与快捷控制</sub>
     </td>
     <td align="center" width="30%">
       <img src="MySticks/Resources/screenshot-menubar.png" alt="MySticks 菜单栏下拉控制中心" />
       <br />
-      <sub><b>菜单栏下拉控制中心</b>：链路路径速览、一键切棒、隧道出口 / 热点 / 蜂窝数据 / 飞行模式</sub>
+      <sub><b>菜单栏下拉控制中心</b>：链路路径速览、隧道出口 / 热点 / 蜂窝数据 / 飞行模式一键切换</sub>
     </td>
   </tr>
   <tr>
@@ -63,50 +63,52 @@ msm8916-openstick-lab/
 ```
 
 ```text
-Mac (MySticks.app · 零系统配置)
-  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.1 (:17917)
-  │     ├── ModemManager / QMI (LTE · SMS归档 · Webhook · Voice · lpac eUICC)
-  │     ├── NetworkManager / dnsmasq (Option 121 回家分流 · Split-DNS · AP/STA)
+Mac (MySticks.app v1.3.2 · 零系统配置 · Clash TUN 友好共存)
+  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.2 (:17917)
+  │     ├── Debian 13.8 (Trixie) + Linux 6.12.1 LTS (6 路温度 / iptables raw / 13s 快启)
+  │     ├── ModemManager 1.24 / QMI (LTE · SMS加密归档 · Webhook · Voice · lpac eUICC)
+  │     ├── NetworkManager 1.52 / dnsmasq (Option 121 回家分流 · Split-DNS · AP/STA PMF 修复)
   │     ├── Linux configfs (免插拔软切 CDC NCM / ECM / RNDIS + ADB)
   │     ├── GPIO SIM MUX (外置实体卡槽 ⇄ 板载贴片卡)
   │     ├── 内建 SOCKS5 代理 (:10808) + WireGuard + TCP MSS 防黑洞
-  │     └── 充电宝自适应热点看门狗 + 内嵌 Web 控制台 (PIN 保护)
-  └── 换插充电宝 ──▶ 手机连热点访问默认地址 https://10.42.0.1:17943/ 或 ssh root@10.42.0.1
+  │     └── 充电宝自适应热点看门狗 + 内嵌 Web 控制台 (HTTPS :17943 · PIN 保护)
+  └── 换插充电宝 ──▶ 手机连热点访问默认地址 https://10.42.0.1:17943/ 或 ssh user@10.42.0.1
 ```
 
 ### 快速开始
 
-1. **构建并运行原生 macOS 客户端（自动编译、测试并嵌入 `linux/arm64` 版 `stickd`）**：
+1. **全新老旧 Android 棒子从零开始**：按 [从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) 一步步完成 9008 备份刷机与升级（所有底层镜像、内核包、补丁 DTB、脚本与 Mac DMG 均已在 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2) 一站式提供）。
+2. **安装或构建原生 macOS 客户端（自动编译、测试并嵌入 `linux/arm64` 版 `stickd`）**：
 
 ```sh
+# 方式 A：直接从 GitHub Releases 下载 MySticks-1.3.2-macos-arm64.dmg 拖入 /Applications
+# 方式 B：源码编译并自动原子安装到 /Applications/MySticks.app
 cd MySticks
 sh Scripts/build-app.sh release
 open /Applications/MySticks.app
 ```
 
-2. **插入棒子即可自动接管**：`MySticks.app` 通过 eMMC 唯一序列号区分多只棒子，自动执行三校验握手（`bundle_sha256` + 磁盘二进制哈希 + 内存 `/healthz` 自算哈希），静默原子推送升级 `stickd`（失败自动回滚）、自动校准无电池 RTC 时钟，并可一键将基带校准分区在线备份至本机 `Application Support`。
+3. **插棒配对自动接管**：在 `MySticks.app` 点击「+ 配对 USB 设备」，App 通过每块板唯一的 eMMC 序列号完成只读核验、三校验静默推送 `stickd`（失败自动回滚）、自动校准无电池 RTC 时钟，并可随时免密 `ssh user@<USB网关IP>` 登录棒内 Debian 13。
 
 > 详细文档：[从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) · [系统刷机/升级脚本](tools/openstick-os/README.md) · [MySticks 客户端文档](MySticks/README.md) · [stickd 棒内 Agent 与 API 文档](stickd/README.md) · [Mac 接入与双向语音调研](macos.md)
 
 ---
 
-## 2026-12-14 实机盘点与验收记录
+## 2026-12-16 实机盘点与验收记录
 
-历史记录中，两只棒子均曾自动升级至 **`stickd v0.5.0`**，完成无电池 RTC 自动对时、eMMC 闪存延寿（`journald Storage=volatile`）、热点 Web PIN 保护、TCP MSS 防黑洞以及本机基带校准分区（`fsg / fsc / modemst1 / modemst2`）在线备份。
+两只样机均已完成 **Debian 13.8 (Trixie) + `linux-postmarketos-qcom-msm8916 6.12.1` + 补丁版 DTB** 升级与系统深度优化（开机耗时缩短近半、6 路 SoC/Modem 温度传感器全亮、`iptables raw` 与完整 `xt_TCPMSS` 就绪、NM 1.52 + `wcn36xx` 热点 PMF 冲突已修复、SSH 仅限 Ed25519 公钥登录、13 个底层分区均已双端校验备份至本机 `Application Support`）。
 
-| 项目 | 1917 | 1679 |
+| 项目 | 1917（日常主力棒） | 1679（实验棒） |
 | --- | --- | --- |
 | SoC / CPU | MSM8916，4 核，最高 1 GHz | MSM8916，4 核，最高 1 GHz |
-| RAM / eMMC | 512 MiB / V10008，7.05 GiB（根分区 6.7 GiB） | 512 MiB / V10008，7.05 GiB（根分区 6.7 GiB） |
-| 系统 / 内核 | Debian 12 arm64，`Linux 6.4.0-rc4` | Debian 12 arm64，`Linux 6.4.0-rc4` |
-| 主机名 | `wifi-1917` | `4G-wifi` |
-| USB 模式 | 默认 RNDIS+ADB；已实测免插拔软切 `CDC NCM + ADB`（macOS 原生 `en2`，RTT 1.47 ms） | 默认 RNDIS+ADB（同内核支持 NCM/ECM） |
-| 无线 | 2.4 GHz AP / STA 双模（wcn36xx），`hci0` 可见 | 2.4 GHz AP / STA 双模（wcn36xx），`hci0` 可见 |
-| 基带版本 | `UFI103_CT 20220801` | `UFI103_CT 20220801` |
-| 短信 / 通话接口 | QMI WMS 1.10、VOICE 2.1，ALSA 无声卡（二期拟走 `q6voice`） | QMI WMS 1.10、VOICE 2.1，ALSA 无声卡 |
-| SIM / eSIM | 外置实体卡槽 + 板载中国电信 MFF2 贴片卡（GPIO `sim:en=0, sim:sel2=1` 可软切；非可写 eUICC；基带 QMI UIM 1.36 支持外置 eUICC + `lpac`） | 同左（12 组 GPIO 组合全测，1 外置槽 + 1 板载电信 MFF2） |
-| `stickd` 状态 | v1.3.1 实机在线，已完成 `systemd` 加固、`preflight` 13 项、归档与分流验收 | v0.5.0 历史记录，待接入复测 |
-| PCB 丝印与版本 | 待核对 | 待核对 |
+| RAM / eMMC | 512 MiB（373 MiB 可用 + 186 MiB zram0）/ V10008 8 GB（根分区 6.7 GiB） | 同左 |
+| 系统 / 内核 | **Debian 13.8 (Trixie)**，`Linux 6.12.1-msm8916` (LTS) | **Debian 13.8 (Trixie)**，`Linux 6.12.1-msm8916` (LTS) |
+| 开机耗时 / 温度 | `13.55s` / 6 路温度全亮（Modem/CPU/GPU/PMIC） | `12.90s` / 6 路温度全亮（Modem/CPU/GPU/PMIC） |
+| 主机名 / USB 模式 | `wifi-1917` · 持久化 `CDC NCM + ADB`（`10.191.17.1/24`，RTT 1.30 ms） | `4G-wifi` · 支持 `CDC NCM/ECM/RNDIS + ADB` |
+| 无线 / 蓝牙 | 2.4 GHz AP / STA 双模（`wcn36xx` PMF 已关），`hci0` + BlueZ 5.82 | 同左 |
+| 蜂窝与隧道 | 中国联通外置 LTE 实卡 + WireGuard 回家（Mac `ping 172.16.0.1` 53 ms） | 空外置卡槽 + 板载 MFF2 贴片卡（实测软切读出 `usim`） |
+| 短信 / 语音 | QMI WMS 加密归档 + 收发已实机验收；VoLTE/CSFB 边界见 `macos.md` | QMI WMS 1.10、VOICE 2.1 |
+| `stickd` 状态 | **`v1.3.2`** 实机在线，`preflight` 13+4 合并自检绿灯 | `v1.3.1` 已验（接入自动升 `v1.3.2`） |
 
 两只的 `soc_id` 都是 206，revision 1.0，CPU part 为 `0xd03`。设备树的内存区为 512 MiB，内核报告 `MemTotal: 381596 kB`。eMMC 精确容量为 7,566,524,416 字节，根分区约 6.7 GiB，可用约 5.5 GiB。
 

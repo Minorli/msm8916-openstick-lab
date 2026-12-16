@@ -2,11 +2,10 @@
 
 面向 MSM8916 OpenStick 的常驻控制服务，使用 Go 标准库，交叉编译为 Linux arm64 可执行文件，systemd 内存上限为 64 MB。
 
-## 核心能力（v1.0.1）
+## 核心能力（v1.3.2）
 
-[1.0.1 审查修复与实机验收](../docs/RELEASE_1.0.1.md)说明蜂窝和隧道探测、热点 DNS、短信投递、连续试用及动态证书。
-
-[1.0 安装校验与实机验收](../docs/RELEASE_1.0.md)。Mac 应用与棒端均检查版本、程序摘要及安装脚本组合摘要，拒绝降级。
+- 完整历史演进：[全流程刷机与 Debian 13 + 6.12.1 升级指南](../docs/FLASH_AND_UPGRADE_GUIDE.md) · [1.3 发布说明](../docs/RELEASE_1.3.md) · [1.0.2–1.2.0 发布说明](../docs/RELEASE_1.2.md) · [1.0.1 审查修复](../docs/RELEASE_1.0.1.md)。
+- **v1.3.2 新增与加固**：支持 Debian 13 (`NetworkManager 1.52`) + `wcn36xx` 热点自动禁用 802.11w PMF（`wifi-sec.pmf=1`）、兼容 Linux 6.12.1 主线内核 `thermal_zone*` 真实温度传感器与 `iptables raw` 表、提供 13 项只读出发前自检（`GET /api/v1/preflight`）与 USB 设备令牌鉴权。
 
 [升级、测试及兼容性说明](../docs/ITERATION_0.8.md)。先读状态，再将返回的 `device_id` 放在写入请求头 `X-MySticks-Device` 中。POST 必须使用 JSON，发短信、拨号还需 `Idempotency-Key`。Wi-Fi 扫描已改 POST。网络试用调用 `POST /api/v1/network/trial`，90 秒内通过 `action=confirm` 确认，或用 `action=rollback` 提前恢复。
 
