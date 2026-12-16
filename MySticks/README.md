@@ -4,7 +4,7 @@
 
 # MySticks
 
-> **v1.3.1**（[1.3 发布说明](../docs/RELEASE_1.3.md)）· 侧栏重组为概览、通信、网络、出行、设备，新增 `⌘,` 设置窗、合并出发前清单与设备令牌重置，构建完成后自动原子安装至 `/Applications/MySticks.app`。
+> **v1.3.2**（[全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 新增 Debian 13 + Linux 6.12.1 开源刷机升级工具链、修复 Debian 13 (`NM 1.52`) + `wcn36xx` 热点 PMF 冲突、精简备用棒 UI 并保留新棒只读配对，构建完成后自动原子安装至 `/Applications/MySticks.app`。
 >
 > 历史发布：[v1.0.2–1.2.0](../docs/RELEASE_1.2.md) · [v1.0.1](../docs/RELEASE_1.0.1.md) · [v1.0.0](../docs/RELEASE_1.0.md) · [出行助手使用说明](../docs/ITERATION_0.8.md)。
 
