@@ -8,7 +8,6 @@ extension StickStore {
         guard !isBusyAction && !isScanningWiFi && runningSpeedTestRegion == nil else { showToast("请等待当前操作完成"); return }
         epoch += 1
         routes.reset()
-        enableStandby = false
         autoSwitch4GOnWiFiLoss = false
         lastHTTPByteSample.removeAll()
         positions.removeAll()

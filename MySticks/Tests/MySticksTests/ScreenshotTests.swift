@@ -166,24 +166,6 @@ private func makeShowcaseDemoStore() -> StickStore {
         ]
     }
 
-    store.updateStick("1679") { s in
-        s.isConnected = true
-        s.isLiveHardware = false
-        s.transport = .stickdHTTP
-        s.standby = true
-        s.carrier = "中国电信"
-        s.registrationState = "home"
-        s.dataAllowed = true
-        s.dataEnabled = true
-        s.modemState = "connected"
-        s.managementIP = "10.167.9.1"
-        s.homeRoutingMode = .splitHomeOnly
-        s.rf = RFMetrics(rsrp: -89, rsrq: -9, sinr: 14.2, band: "LTE B1", cellID: "0x02C118", pci: 108, networkType: "LTE")
-        s.cellularReachable = true
-        s.homeReachable = true
-        s.agentSyncState = .upToDate(version: "1.3.1", shaPrefix: "8b4e16bf3a")
-    }
-
     store.speedTestCN = HTTPSpeedTestResult(
         region: "cn", target: "阿里云镜像", latencyMs: 36, downloadMbps: 42.6,
         bytes: 2_097_152, durationMs: 410, egressMode: "home", testedAt: ""

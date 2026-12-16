@@ -128,7 +128,6 @@ extension StickStore {
                 s.hotspot.connectedClients = st.wifiClients.map { ConnectedClient(name:$0.name, ipAddress:$0.ipAddress, signalRSSI:$0.signalRSSI) }
                 s.socks5Running = st.socks5Running
                 if let slot = DeviceRegistry().slot(for: stickID) { s.socks5Port = 10808 + slot }
-                s.standby = st.homeRoutingMode == "reserve"
                 s.homeRoutingMode = st.homeRoutingMode == "full" ? .full4GAndHome : .splitHomeOnly
                 s.homeSubnets = st.homeSubnets
                 s.freshRF = (st.rsrp ?? 0) < 0 && (st.rsrq ?? 0) < 0 && st.sinr != nil

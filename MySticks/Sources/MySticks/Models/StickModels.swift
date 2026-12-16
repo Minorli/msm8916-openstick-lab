@@ -465,7 +465,6 @@ struct StickDevice: Identifiable, Hashable {
     var trafficWarning = ""
     var wwanIPv6 = ""
     var standalone = ""
-    var standby = false
     var sequence: UInt64 = 0
     var freshRF = false
     var lastUpdate: Date?

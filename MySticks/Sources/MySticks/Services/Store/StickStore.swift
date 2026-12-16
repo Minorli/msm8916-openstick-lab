@@ -32,7 +32,6 @@ final class StickStore {
     var configRead = Set<String>()
     var archiveRevision: [String: UInt64] = [:]
     var epoch = 0
-    var enableStandby = false
     var autoBudgetMB = 500
     var positions: [String: [PositionResult]] = [:]
     var measuring = false

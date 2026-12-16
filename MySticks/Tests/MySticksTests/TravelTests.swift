@@ -10,7 +10,6 @@ import Testing
     #expect(TravelPreset.hotel.plan.route == "split")
     #expect(TravelPreset.global.plan.wg == "global")
     #expect(TravelPreset.inbox.plan.standalone == "inbox")
-    #expect(TravelPreset.reserve.plan.route == "reserve")
 }
 
 @Test func hardwareIdentityAndPorts() {

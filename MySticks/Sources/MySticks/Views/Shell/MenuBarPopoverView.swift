@@ -14,32 +14,34 @@ struct MenuBarPopoverView: View {
             if stick.isConnected { Text(stick.paths.caption).font(.caption).foregroundStyle(.secondary) }
             NetworkTrialBar(store:store)
 
-            // Quick device switcher pills
-            HStack(spacing: 6) {
-                ForEach(store.sticks) { item in
-                    Button {
-                        store.selectStick(item.id)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(item.isConnected ? .green : .secondary.opacity(0.4))
-                                .frame(width: 6, height: 6)
-                            Text(item.label)
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                            Text(item.nickname)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+            // Quick device switcher pills (shown only when multiple sticks are registered)
+            if store.sticks.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(store.sticks) { item in
+                        Button {
+                            store.selectStick(item.id)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(item.isConnected ? .green : .secondary.opacity(0.4))
+                                    .frame(width: 6, height: 6)
+                                Text(item.label)
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                Text(item.nickname)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(item.id == stick.id ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.045))
+                            )
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(item.id == stick.id ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.045))
-                        )
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
 

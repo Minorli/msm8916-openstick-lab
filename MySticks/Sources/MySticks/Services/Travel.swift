@@ -98,7 +98,6 @@ enum TravelPreset: String, CaseIterable, Identifiable {
     case global = "全局回家"
     case power = "充电宝"
     case inbox = "独立收信"
-    case reserve = "备用宽带"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -107,7 +106,6 @@ enum TravelPreset: String, CaseIterable, Identifiable {
         case .global: return "globe"
         case .power: return "battery.100"
         case .inbox: return "envelope"
-        case .reserve: return "arrow.triangle.swap"
         }
     }
     var detail: String {
@@ -117,7 +115,6 @@ enum TravelPreset: String, CaseIterable, Identifiable {
         case .global: return "USB 接管 IPv4，棒子通过家庭网关访问公网"
         case .power: return "打开热点并保留 USB 网卡，拔线后可继续管理"
         case .inbox: return "关闭热点，减少采样，不改变数据开关。离线时推送需等待联网"
-        case .reserve: return "保留 USB 管理，暂停下发默认和家庭路由，供主备接管"
         }
     }
     var plan: NetworkPlan {
@@ -127,7 +124,6 @@ enum TravelPreset: String, CaseIterable, Identifiable {
         case .global: return NetworkPlan(route:"full", work:"hybrid",wg:"global",standalone:"auto")
         case .power: return NetworkPlan(work:"hybrid",standalone:"auto")
         case .inbox: return NetworkPlan(work:"usb_direct",standalone:"inbox")
-        case .reserve: return NetworkPlan(route:"reserve",standalone:"auto")
         }
     }
 }
