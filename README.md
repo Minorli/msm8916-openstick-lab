@@ -4,7 +4,7 @@
 
 # MSM8916 OpenStick Lab
 
-> **2026-12-16 · Debian 13 + Linux 6.12.1 社区新版实机验证与开源全流程指南**：已在 `1679` 完成 **Debian 13.8 (Trixie) + `linux-postmarketos-qcom-msm8916 6.12.1` + 补丁版 DTB** 实机验收（开机提速 48%、解锁 6 路温度传感器与 `iptables raw`、修复 NM 1.52 + `wcn36xx` 热点 PMF 坑、保留三灯闪烁与 SIM MUX），并开源了从**原厂 Android 9008 刷机到 MySticks 全接管**的完整保姆级手册 [docs/FLASH_AND_UPGRADE_GUIDE.md](docs/FLASH_AND_UPGRADE_GUIDE.md) 及配套脚本 [tools/openstick-os/](tools/openstick-os/)。
+> **2026-12-16 · [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)（Debian 13 + Linux 6.12.1 双棒实机验收 & 一站式发版）**：已在 `1917` 主力棒与 `1679` 实验棒全部完成 **Debian 13.8 (Trixie) + `linux-postmarketos-qcom-msm8916 6.12.1` + 补丁版 DTB** 升级与优化（开机提速近半、解锁 6 路温度传感器与 `iptables raw`、修复 NM 1.52 + `wcn36xx` 热点 PMF 坑、修复 Mac Clash TUN 共存误报并支持带 TUN 断 Wi-Fi 自动接管）。`v1.3.2` Release 已一站式打包 DMG、6.12.1 内核、补丁版 DTB、开源工具集与 9008 基础底包，详见 [全流程刷机与升级手册](docs/FLASH_AND_UPGRADE_GUIDE.md)。
 >
 > **2026-12-15 · v1.3.1** 已完成 1917 实机原子升级与只读验收（`systemd` 加固、`preflight` 13+4 合并清单、空闲内存 12.4 MB），并修复短信校验 400、热点扫描保护、对时容错、菜单栏设置激活与自动安装至 `/Applications`。界面按任务重组为概览、通信、网络、出行、设备，网页改为底部 4 标签，见 [1.3 发布说明](docs/RELEASE_1.3.md)。
 >

@@ -21,8 +21,12 @@ final class RouteCoordinator {
     func evaluate(in store: StickStore) {
         guard !store.demoModeEnabled, !store.isBusyAction, Date().timeIntervalSince(linkChange) > 7,
               Date().timeIntervalSince(lastRouteChange) > 25, store.sticks.allSatisfy({ !$0.isConnected || $0.trialUntil == 0 }) else { return }
-        if store.activeConnectedStick?.paths.virtualRoute == true && autoRouteOwner == nil && store.autoSwitch4GOnWiFiLoss {
-            store.assistantNote = "检测到 Mac 虚拟隧道，暂停自动接管"
+        if let paths = store.activeConnectedStick?.paths,
+           (paths.defaultInterface.hasPrefix("utun") || paths.homeHijackedByTUN),
+           autoRouteOwner == nil && store.autoSwitch4GOnWiFiLoss {
+            store.assistantNote = paths.homeHijackedByTUN
+                ? "Mac 虚拟隧道劫持了家庭网段，暂停自动接管"
+                : "检测到全局虚拟隧道接管默认路由，暂停自动接管"
             return
         }
         evaluateSingle(in: store)
@@ -54,7 +58,7 @@ final class RouteCoordinator {
         store.runHardwareAction(stickID: id, label: label) {
             let before = await store.inspector.measure(usb: device.managementIP, target: target)
             guard !before.usb.isEmpty else { throw ADBError.commandFailed("USB 路由未就绪") }
-            if full && (before.virtualRoute || (!before.internet.isEmpty && before.internet != before.usb)) {
+            if full && (before.hasOtherPhysicalDefault || before.defaultInterface.hasPrefix("utun") || before.homeHijackedByTUN) {
                 throw ADBError.commandFailed("检测到其他公网路由，保留现状")
             }
             try await store.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
@@ -62,7 +66,10 @@ final class RouteCoordinator {
                 try await Task.sleep(for: .seconds(7))
                 let after = await store.inspector.measure(usb: device.managementIP, target: target)
                 let stillWanted = await MainActor.run { !full || (!store.macWiFiOnline && store.autoSwitch4GOnWiFiLoss) }
-                guard stillWanted, after.viaUSB, (after.internet == after.usb) == full, (after.domestic == after.usb) == full else {
+                let routeApplied = after.virtualRoute
+                    ? (after.physicalDefaultIsUSB == full)
+                    : ((after.internet == after.usb) == full && (after.domestic == after.usb) == full)
+                guard stillWanted, after.viaUSB, routeApplied else {
                     throw ADBError.commandFailed("实际路由未通过检查，正在回退")
                 }
                 try await store.httpClient.trial(NetworkPlan(action: "confirm"), for: id)

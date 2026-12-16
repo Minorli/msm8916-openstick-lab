@@ -12,6 +12,51 @@ import Testing
     #expect(TravelPreset.inbox.plan.standalone == "inbox")
 }
 
+@Test @MainActor func clashTUNCoexistenceAndConflicts() {
+    var stick = StickStore.makePlaceholderStick(id: "t-tun", nickname: "t")
+    stick.monthlyLimitGB = 20
+    stick.monthlyUsedGB = 2
+    stick.systemTimeDriftSec = 0
+    stick.paths = PathReport(
+        checked: Date(),
+        defaultInterface: "en0",
+        internet: "utun8",
+        domestic: "utun8",
+        home: "en7",
+        usb: "en7",
+        target: "172.16.0.1"
+    )
+    // 1. Clean coexistence: Clash TUN on utun8 + Wi-Fi en0 + home directly on en7 (split)
+    stick.wgActive = true
+    stick.wgEgressMode = .homeOnly
+    let coexist = MacChecks.items(for: stick).first { $0.id == "mac.route" }
+    #expect(coexist?.status == "ok")
+    #expect(coexist?.detail.contains("并行") == true)
+    #expect(stick.paths.viaUSB)
+    #expect(!stick.paths.homeHijackedByTUN)
+    #expect(stick.paths.hasOtherPhysicalDefault)
+
+    // 2. Real conflict A: global WireGuard + active Clash TUN -> double proxy warn
+    stick.wgEgressMode = .globalHome
+    let doubleProxy = MacChecks.items(for: stick).first { $0.id == "mac.route" }
+    #expect(doubleProxy?.status == "warn")
+    #expect(doubleProxy?.detail.contains("双重代理") == true)
+
+    // 3. Real conflict B: Clash TUN hijacked home target -> warn
+    stick.wgEgressMode = .homeOnly
+    stick.paths.home = "utun8"
+    let hijacked = MacChecks.items(for: stick).first { $0.id == "mac.route" }
+    #expect(stick.paths.homeHijackedByTUN)
+    #expect(hijacked?.status == "warn")
+    #expect(hijacked?.detail.contains("劫持") == true)
+
+    // 4. Wi-Fi off + Clash TUN + stick providing physical default -> physicalDefaultIsUSB
+    stick.paths.home = "en7"
+    stick.paths.defaultInterface = "en7"
+    #expect(stick.paths.physicalDefaultIsUSB)
+    #expect(!stick.paths.hasOtherPhysicalDefault)
+}
+
 @Test func hardwareIdentityAndPorts() {
     let bridge = ADBStickBridge()
     #expect(DeviceIdentity.board("0x10") != DeviceIdentity.board("0x11"))

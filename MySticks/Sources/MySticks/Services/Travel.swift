@@ -6,14 +6,20 @@ struct PathReport: Hashable, Sendable {
     var defaultInterface = ""
     var internet = ""
     var domestic = ""
-    var virtualRoute: Bool { [internet,domestic,defaultInterface].contains { $0.hasPrefix("utun") } }
+    var virtualTunnelInterface: String { [internet, domestic, defaultInterface].first { $0.hasPrefix("utun") } ?? "" }
+    var virtualRoute: Bool { !virtualTunnelInterface.isEmpty }
+    var homeHijackedByTUN: Bool { !target.isEmpty && home.hasPrefix("utun") }
+    var physicalDefaultIsUSB: Bool { !usb.isEmpty && defaultInterface == usb }
+    var hasOtherPhysicalDefault: Bool { !defaultInterface.isEmpty && !defaultInterface.hasPrefix("utun") && defaultInterface != usb }
     var home = ""
     var usb = ""
     var target = ""
     var viaUSB: Bool { !usb.isEmpty && home == usb }
     var caption: String {
         guard !internet.isEmpty else { return "等待路由" }
-        return "公网 \(internet)  ·  家庭 \(viaUSB ? "经 USB" : (home.isEmpty ? "待验证" : home))"
+        let net = virtualRoute && !defaultInterface.isEmpty && !defaultInterface.hasPrefix("utun")
+            ? "\(internet) 经 \(defaultInterface)" : internet
+        return "公网 \(net)  ·  家庭 \(viaUSB ? "经 USB" : (home.isEmpty ? "待验证" : home))"
     }
     static func homeTarget(_ dns: String, _ networks: [String]) -> String {
         if inet_addr(dns) != INADDR_NONE && !dns.isEmpty { return dns }
@@ -202,8 +208,18 @@ enum MacChecks {
         } else {
             add("usb", "Mac 到设备", "ok", "USB 网卡 \(paths.usb)")
         }
-        if paths.virtualRoute {
-            add("route", "Mac 默认路由", "warn", "检测到 Mac 虚拟隧道，公网可能绕过设备，自动接管已暂停")
+        if paths.homeHijackedByTUN {
+            add("route", "Mac 默认路由", "warn", "Mac 虚拟隧道（\(paths.home)）劫持了家庭目标 \(paths.target)，请在 Clash/VPN TUN 排除该网段")
+        } else if paths.virtualRoute && stick.wgEgressMode == .globalHome && stick.wgActive {
+            add("route", "Mac 默认路由", "warn", "棒子已开全局走家且 Mac 正在运行虚拟隧道（\(paths.virtualTunnelInterface)），存在双重代理；建议二选一")
+        } else if paths.virtualRoute {
+            let tun = paths.virtualTunnelInterface
+            let homeNote = paths.viaUSB ? "，回家直走 \(paths.usb)" : ""
+            if !paths.defaultInterface.isEmpty && !paths.defaultInterface.hasPrefix("utun") {
+                add("route", "Mac 默认路由", "ok", "与 Mac 虚拟隧道（\(tun)）并行，底层出口 \(paths.defaultInterface)\(homeNote)")
+            } else {
+                add("route", "Mac 默认路由", "ok", "Mac 虚拟隧道 \(tun) 运行中\(homeNote)")
+            }
         } else if paths.defaultInterface.isEmpty {
             add("route", "Mac 默认路由", "unknown", "尚未测量")
         } else {

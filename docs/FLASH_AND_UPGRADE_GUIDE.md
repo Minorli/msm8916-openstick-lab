@@ -35,15 +35,16 @@
 
 ### 0.2 全部所需工具、软件与镜像来源
 
-| 类别 | 组件 | 用途 | 获取方式 / 官方与国内源 |
+| 类别 | 组件 | 用途 | 获取方式 / 本仓库一站式 Release 镜像 |
 | --- | --- | --- | --- |
+| **一站式离线包（推荐）** | **本仓库 `v1.3.2` Release** | 直接下载 `MySticks-1.3.2-macos-arm64.dmg`、`6.12.1` 内核包、补丁版 DTB、脚本包与 9008 基础底包（含 `SHA256SUMS.txt`） | [GitHub Release v1.3.2](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)（`rootfs-*.img.zst` 下载后执行 `zstd -d` 即还原原版镜像） |
 | **9008 刷机工具** | `bkerler/edl` | EDL 9008 模式全盘/分区备份与刷写（推荐 Linux 宿主机或 USB 直通虚拟机） | [github.com/bkerler/edl](https://github.com/bkerler/edl) |
 | **USB 调试与救砖** | `adb` + `fastboot` | ADB 管理、文件传输、`lk2nd` Fastboot 秒回滚 `boot.img` | macOS：`brew install android-platform-tools`；Debian/Ubuntu：`sudo apt install adb fastboot` |
-| **基础 Debian 固件** | `ufi103s-debian`（4 GB 机）或 `OpenStick` / `OpenStick-Builder`（通用 / 8 GB 机） | 从原厂 Android 切换到 `lk2nd` + Debian 基础系统与 MPSS/WCNSS 固件 | [maomomo-eth/ufi103s-debian](https://github.com/maomomo-eth/ufi103s-debian/releases) · [kinsamanka/OpenStick-Builder](https://github.com/kinsamanka/OpenStick-Builder) · [OpenStick/OpenStick](https://github.com/OpenStick/OpenStick) |
+| **基础 Debian 固件** | `ufi103s-debian`（4 GB 机）或 `OpenStick` / `OpenStick-Builder`（通用 / 8 GB 机） | 从原厂 Android 切换到 `lk2nd` + Debian 基础系统与 MPSS/WCNSS 固件 | 本仓库 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2) 已转存 `v2.2.0` 9008 基础包；上游：[maomomo-eth/ufi103s-debian](https://github.com/maomomo-eth/ufi103s-debian/releases) · [kinsamanka/OpenStick-Builder](https://github.com/kinsamanka/OpenStick-Builder) · [OpenStick/OpenStick](https://github.com/OpenStick/OpenStick) |
 | **Debian 13 源** | Debian 13 (Trixie) `arm64` | 就地升级到现代 `ModemManager 1.24` / `NetworkManager 1.52` / `systemd 257` / `openssh 10` | 清华源 `https://mirrors.tuna.tsinghua.edu.cn/debian/`（`trixie`） |
-| **主线 6.12 内核** | `linux-postmarketos-qcom-msm8916-6.12.1-r7.apk` | 社区最新 LTS 主线内核，解锁 6 路温度传感器与 `iptables raw` | 清华镜像：`https://mirrors.tuna.tsinghua.edu.cn/postmarketOS/master/aarch64/linux-postmarketos-qcom-msm8916-6.12.1-r7.apk`<br>官方镜像：`https://mirror.postmarketos.org/postmarketos/master/aarch64/linux-postmarketos-qcom-msm8916-6.12.1-r7.apk`<br>SHA-256：`d9b576620ed47b1ccd84fa0413ab1de476127fac405e087c14cdfe094a195b4b` |
+| **主线 6.12 内核** | `linux-postmarketos-qcom-msm8916-6.12.1-r7.apk` | 社区最新 LTS 主线内核，解锁 6 路温度传感器与 `iptables raw` | 本仓库 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2) 已内置镜像；或清华镜像 `https://mirrors.tuna.tsinghua.edu.cn/postmarketOS/master/aarch64/`<br>SHA-256：`d9b576620ed47b1ccd84fa0413ab1de476127fac405e087c14cdfe094a195b4b` |
 | **本仓库工具链** | `tools/openstick-os/*` | 备份、USB 反向代理、系统优化加固、DTB 补丁、`boot.img` 重打包与一键内核升级 | 随本仓库开源：[tools/openstick-os/](../tools/openstick-os/) |
-| **macOS 控制端 + 棒端 Agent** | `MySticks.app` + 内嵌 `stickd` (`linux/arm64`) | 原生 macOS 菜单栏/主窗口管理、CDC NCM、回家分流、短信/通话、充电宝 Web 控制台 | [GitHub Releases DMG](https://github.com/Minorli/msm8916-openstick-lab/releases) 或本仓库 `sh MySticks/Scripts/build-app.sh release`（需 macOS 14+、Xcode CLI、Go 1.22+） |
+| **macOS 控制端 + 棒端 Agent** | `MySticks.app` + 内嵌 `stickd` (`linux/arm64`) | 原生 macOS 菜单栏/主窗口管理、CDC NCM、Clash TUN 友好共存、回家分流、短信/通话、充电宝 Web 控制台 | [GitHub Releases DMG](https://github.com/Minorli/msm8916-openstick-lab/releases) 或本仓库 `sh MySticks/Scripts/build-app.sh release`（需 macOS 14+、Xcode CLI、Go 1.22+） |
 
 ---
 

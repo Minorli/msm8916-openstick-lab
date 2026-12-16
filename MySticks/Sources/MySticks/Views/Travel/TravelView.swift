@@ -68,9 +68,18 @@ struct TravelView: View {
                 }
             }.font(.subheadline.monospacedDigit())
             preflightList
-            if stick.paths.virtualRoute {
-                Label("检测到 Mac 虚拟隧道，公网目标可能绕过默认路由。已暂停自动接管。", systemImage:"point.3.connected.trianglepath.dotted")
+            if stick.paths.homeHijackedByTUN {
+                Label("Mac 虚拟隧道（\(stick.paths.home)）劫持了家庭目标 \(stick.paths.target)，请在 Clash/VPN TUN 排除该网段。", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
+            } else if stick.paths.virtualRoute && stick.wgEgressMode == .globalHome && stick.wgActive {
+                Label("棒子已开启全局走家且 Mac 正在运行虚拟隧道（\(stick.paths.virtualTunnelInterface)），存在双重代理；建议二选一。", systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.caption).foregroundStyle(.orange)
+            } else if stick.paths.virtualRoute {
+                let tun = stick.paths.virtualTunnelInterface
+                let underlay = (!stick.paths.defaultInterface.isEmpty && !stick.paths.defaultInterface.hasPrefix("utun"))
+                    ? "（底层 \(stick.paths.defaultInterface)）" : ""
+                Label("与 Mac 虚拟隧道并行：公网经 \(tun)\(underlay)，回家\(stick.paths.viaUSB ? "直走 \(stick.paths.usb)" : "待验证")。", systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Text(stick.sensorValues.isEmpty ? "系统未提供温度或供电读数" : "硬件读数  " + stick.sensorValues)
                 .font(.caption).foregroundStyle(stick.temperatureC >= 75 ? Color.orange : Color.secondary)
