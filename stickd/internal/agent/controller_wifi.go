@@ -63,7 +63,7 @@ func (c *Controller) UpdateHotspot(ctx context.Context, ssid, password string, c
 	if err := ValidateHotspot(ssid, password); err != nil {
 		return err
 	}
-	args := []string{"-c", "no", "con", "modify", "WIFI", "802-11-wireless.ssid", ssid}
+	args := []string{"-c", "no", "con", "modify", "WIFI", "802-11-wireless.ssid", ssid, "802-11-wireless-security.pmf", "1"}
 	if channel >= 1 && channel <= 13 {
 		args = append(args, "802-11-wireless.channel", strconv.Itoa(channel))
 	}

@@ -4,6 +4,8 @@
 
 # MSM8916 OpenStick Lab
 
+> **2026-12-16 · Debian 13 + Linux 6.12.1 社区新版实机验证与开源全流程指南**：已在 `1679` 完成 **Debian 13.8 (Trixie) + `linux-postmarketos-qcom-msm8916 6.12.1` + 补丁版 DTB** 实机验收（开机提速 48%、解锁 6 路温度传感器与 `iptables raw`、修复 NM 1.52 + `wcn36xx` 热点 PMF 坑、保留三灯闪烁与 SIM MUX），并开源了从**原厂 Android 9008 刷机到 MySticks 全接管**的完整保姆级手册 [docs/FLASH_AND_UPGRADE_GUIDE.md](docs/FLASH_AND_UPGRADE_GUIDE.md) 及配套脚本 [tools/openstick-os/](tools/openstick-os/)。
+>
 > **2026-12-15 · v1.3.1** 已完成 1917 实机原子升级与只读验收（`systemd` 加固、`preflight` 13+4 合并清单、空闲内存 12.4 MB），并修复短信校验 400、热点扫描保护、对时容错、菜单栏设置激活与自动安装至 `/Applications`。界面按任务重组为概览、通信、网络、出行、设备，网页改为底部 4 标签，见 [1.3 发布说明](docs/RELEASE_1.3.md)。
 >
 > v1.2.0：USB 入口鉴权、全量短信归档、按需采样、出发前自检和通用主备切换，见 [1.0.2–1.2 发布说明](docs/RELEASE_1.2.md)。
@@ -53,6 +55,8 @@
 msm8916-openstick-lab/
 ├── MySticks/          # 原生 macOS 控制中心（SwiftUI + AppKit + Swift Charts，独立窗口 + 菜单栏）
 ├── stickd/            # 棒内极轻量 Go 常驻 Agent（linux/arm64 静态单二进制，实测常驻 ~5 MB RAM）
+├── tools/openstick-os/# OpenStick 分区备份、USB 反向代理、系统优化加固、6.12 DTB 补丁与 boot.img 打包脚本
+├── docs/              # 从原厂 Android 到 Debian 13 + 6.12.1 + MySticks 全流程刷机指南与历代发布说明
 ├── identify.sh        # 兼容旧版 adbd 的单机硬件 / 基带 / USB Gadget 只读采集脚本
 ├── macos.md           # Mac 接入、大疆一代 4G 模块方案对比、短信与双向通话调研指南
 └── README.md          # 仓库总览、两只实机盘点、出差与 Homelab 实验手册
@@ -82,7 +86,7 @@ open /Applications/MySticks.app
 
 2. **插入棒子即可自动接管**：`MySticks.app` 通过 eMMC 唯一序列号区分多只棒子，自动执行三校验握手（`bundle_sha256` + 磁盘二进制哈希 + 内存 `/healthz` 自算哈希），静默原子推送升级 `stickd`（失败自动回滚）、自动校准无电池 RTC 时钟，并可一键将基带校准分区在线备份至本机 `Application Support`。
 
-> 详细文档：[MySticks 客户端文档](MySticks/README.md) · [stickd 棒内 Agent 与 API 文档](stickd/README.md) · [迭代规格书](MySticks/ROADMAP.md) · [Mac 接入与双向语音调研](macos.md)
+> 详细文档：[从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) · [系统刷机/升级脚本](tools/openstick-os/README.md) · [MySticks 客户端文档](MySticks/README.md) · [stickd 棒内 Agent 与 API 文档](stickd/README.md) · [Mac 接入与双向语音调研](macos.md)
 
 ---
 
