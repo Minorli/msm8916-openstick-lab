@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,9 +124,14 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 			snap.CPUMHz = khz / 1000
 		}
 	}
-	snap.Temperature = readSensor("/sys/class/thermal/thermal_zone*/temp", 1000, -40, 150)
+	snap.Temperature, snap.ThermalZones = readThermalZones("/sys/class/thermal/thermal_zone*")
+	if snap.Temperature == nil {
+		snap.Temperature = readSensor("/sys/class/thermal/thermal_zone*/temp", 1000, -40, 150)
+	}
 	snap.Voltage = readSensor("/sys/class/power_supply/*/voltage_now", 1e6, 0, 30)
 	snap.Current = readSensor("/sys/class/power_supply/*/current_now", 1e6, -20, 20)
+	snap.WatchdogActive, snap.WatchdogTimeout = readWatchdogStatus("/sys/class/watchdog/watchdog0")
+	snap.HWButtonReady = FindHardwareButtonDevice() != ""
 
 	// USB Gadget functions & UDC power-source state
 	snap.UDCState = ReadUDCState()
@@ -504,6 +510,80 @@ func readSensor(pattern string, scale, low, high float64) *float64 {
 		}
 	}
 	return nil
+}
+
+func readThermalZones(pattern string) (*float64, map[string]float64) {
+	dirs, _ := filepath.Glob(pattern)
+	sort.Strings(dirs)
+	zones := make(map[string]float64)
+	var maxVal float64
+	hasMax := false
+	for _, dir := range dirs {
+		rawTemp, err := os.ReadFile(filepath.Join(dir, "temp"))
+		if err != nil {
+			continue
+		}
+		v, err := strconv.ParseInt(strings.TrimSpace(string(rawTemp)), 10, 64)
+		if err != nil {
+			continue
+		}
+		c := math.Round(float64(v)/100.0) / 10.0 // millidegrees -> 0.1 C
+		if c < -40 || c > 150 {
+			continue
+		}
+		rawType, _ := os.ReadFile(filepath.Join(dir, "type"))
+		t := strings.ToLower(strings.TrimSpace(string(rawType)))
+		key := ""
+		switch {
+		case strings.Contains(t, "modem"):
+			key = "modem"
+		case strings.HasPrefix(t, "cpu"):
+			key = "cpu"
+		case strings.Contains(t, "gpu"):
+			key = "gpu"
+		case strings.HasPrefix(t, "pm"):
+			key = "pmic"
+		case strings.Contains(t, "camera"):
+			// Unused dummy sensor on headless dongle; still counts toward max only if nothing else exists.
+			key = ""
+		default:
+			if t != "" {
+				key = t
+			}
+		}
+		if key != "" {
+			if prev, ok := zones[key]; !ok || c > prev {
+				zones[key] = c
+			}
+			if !hasMax || c > maxVal {
+				maxVal = c
+				hasMax = true
+			}
+		} else if !hasMax {
+			maxVal = c
+			hasMax = true
+		}
+	}
+	if !hasMax {
+		return nil, nil
+	}
+	if len(zones) == 0 {
+		zones = nil
+	}
+	return &maxVal, zones
+}
+
+func readWatchdogStatus(baseDir string) (bool, int) {
+	st, err := os.ReadFile(filepath.Join(baseDir, "state"))
+	if err != nil {
+		return false, 0
+	}
+	active := strings.TrimSpace(string(st)) == "active"
+	var timeout int
+	if raw, err := os.ReadFile(filepath.Join(baseDir, "timeout")); err == nil {
+		timeout, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+	}
+	return active, timeout
 }
 
 func firstNonEmptyLine(s string) string {

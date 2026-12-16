@@ -109,6 +109,30 @@ MaxRetentionSec=1week
 EOF
 systemctl restart systemd-journald || true
 
+if [[ -e /dev/watchdog0 ]]; then
+  echo "==> 4b. Enabling PM8916 hardware watchdog (30s RuntimeWatchdogSec)"
+  mkdir -p /etc/systemd/system.conf.d
+  cat <<'EOF' > /etc/systemd/system.conf.d/99-openstick-watchdog.conf
+[Manager]
+RuntimeWatchdogSec=30s
+RebootWatchdogSec=60s
+EOF
+  chmod 0644 /etc/systemd/system.conf.d/99-openstick-watchdog.conf
+  systemctl daemon-reexec || true
+fi
+
+echo "==> 4c. Preventing systemd-logind from rebooting on physical GPIO button (KEY_RESTART)"
+mkdir -p /etc/systemd/logind.conf.d
+cat <<'EOF' > /etc/systemd/logind.conf.d/99-openstick-powerkey.conf
+[Login]
+HandlePowerKey=ignore
+HandlePowerKeyLongPress=ignore
+HandleRebootKey=ignore
+HandleRebootKeyLongPress=ignore
+EOF
+chmod 0644 /etc/systemd/logind.conf.d/99-openstick-powerkey.conf
+systemctl reload-or-restart systemd-logind || true
+
 echo "==> 5. Ensuring NetworkManager manages USB gadget usb0 and disables 802.11w PMF on wcn36xx AP"
 mkdir -p /etc/udev/rules.d /etc/NetworkManager/conf.d
 cat <<'EOF' > /etc/udev/rules.d/90-nm-gadget-managed.rules

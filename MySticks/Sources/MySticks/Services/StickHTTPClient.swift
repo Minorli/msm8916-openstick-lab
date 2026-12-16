@@ -36,8 +36,12 @@ struct StickHTTPStatus: Codable, Sendable {
     let dataAllowed: Bool?
     let airplane: Bool?
     let temperature: Double?
+    let thermalZones: [String: Double]?
     let voltage: Double?
     let current: Double?
+    let watchdogActive: Bool?
+    let watchdogTimeoutSec: Int?
+    let hwButtonReady: Bool?
     let trafficSource: String?
     let trafficWarning: String?
     let simKey: String?
@@ -146,8 +150,12 @@ struct StickHTTPStatus: Codable, Sendable {
         case dataAllowed = "data_allowed"
         case airplane = "airplane_mode"
         case temperature = "temperature_c"
+        case thermalZones = "thermal_zones"
         case voltage = "voltage_v"
         case current = "current_a"
+        case watchdogActive = "watchdog_active"
+        case watchdogTimeoutSec = "watchdog_timeout_sec"
+        case hwButtonReady = "hw_button_ready"
         case trafficSource = "traffic_source"
         case trafficWarning = "traffic_warning"
         case simKey = "sim_key"

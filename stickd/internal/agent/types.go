@@ -43,6 +43,8 @@ func DefaultCapabilities() []string {
 		"sms.webhook",
 		"bearer.watchdog",
 		"euicc.lpac",
+		"hw.watchdog",
+		"hw.button",
 	}
 }
 
@@ -109,9 +111,13 @@ type StatusSnapshot struct {
 	ArchiveError      string   `json:"archive_error"`
 	Events            []Event  `json:"events"`
 	TrialUntil        int64    `json:"trial_until"`
-	Temperature       *float64 `json:"temperature_c,omitempty"`
-	Voltage           *float64 `json:"voltage_v,omitempty"`
-	Current           *float64 `json:"current_a,omitempty"`
+	Temperature       *float64           `json:"temperature_c,omitempty"`
+	ThermalZones      map[string]float64 `json:"thermal_zones,omitempty"`
+	Voltage           *float64           `json:"voltage_v,omitempty"`
+	Current           *float64           `json:"current_a,omitempty"`
+	WatchdogActive    bool               `json:"watchdog_active"`
+	WatchdogTimeout   int                `json:"watchdog_timeout_sec,omitempty"`
+	HWButtonReady     bool               `json:"hw_button_ready"`
 	IPv6              string   `json:"wwan_ipv6"`
 
 	CollectedAt         time.Time           `json:"collected_at"`

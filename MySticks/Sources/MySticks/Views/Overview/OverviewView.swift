@@ -52,11 +52,20 @@ struct OverviewView: View {
                         title: "系统状态",
                         value: stick.isConnected ? "\(stick.memoryUsedMB)" : "—",
                         unit: "/ \(stick.memoryTotalMB) MB",
-                        footnote: stick.uptimeSeconds > 0
-                            ? "已运行 \(stick.formattedUptime)"
-                            : stick.diskSummary,
-                        symbol: "memorychip",
-                        tint: .teal
+                        footnote: {
+                            var parts: [String] = []
+                            if stick.isConnected && stick.temperatureC > 0 {
+                                parts.append(String(format: "%.0f °C", stick.temperatureC))
+                            }
+                            if stick.uptimeSeconds > 0 {
+                                parts.append("已运行 \(stick.formattedUptime)")
+                            } else if !stick.diskSummary.isEmpty {
+                                parts.append(stick.diskSummary)
+                            }
+                            return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+                        }(),
+                        symbol: stick.temperatureC >= 75 ? "thermometer.high" : "memorychip",
+                        tint: stick.temperatureC >= 75 ? .orange : .teal
                     )
                 }
 

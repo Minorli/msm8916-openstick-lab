@@ -115,6 +115,49 @@ extension DeviceView {
             }
             .toggleStyle(.switch)
             .disabled(!stick.isLiveHardware)
+
+            if stick.isConnected && (!stick.thermalZones.isEmpty || stick.watchdogActive || stick.hwButtonReady) {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    if !stick.thermalZones.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: stick.temperatureC >= 75 ? "thermometer.high" : "thermometer.medium")
+                                .foregroundStyle(stick.temperatureC >= 75 ? .orange : .teal)
+                            let ordered: [(String, String)] = [("modem", "基带"), ("cpu", "CPU"), ("gpu", "GPU"), ("pmic", "PMIC")]
+                            let summary = ordered.compactMap { key, label -> String? in
+                                guard let val = stick.thermalZones[key] else { return nil }
+                                return String(format: "%@ %.1f°C", label, val)
+                            }.joined(separator: "  ·  ")
+                            Text(summary.isEmpty ? String(format: "机身温度 %.1f°C", stick.temperatureC) : summary)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(stick.temperatureC >= 75 ? .orange : .secondary)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Image(systemName: stick.watchdogActive ? "checkmark.shield.fill" : "shield.slash")
+                            .foregroundStyle(stick.watchdogActive ? .green : .secondary)
+                        Text(stick.watchdogActive
+                             ? "硬件看门狗已启用（\(stick.watchdogTimeoutSec > 0 ? "\(stick.watchdogTimeoutSec)s" : "30s") 死机自动重启）"
+                             : "硬件看门狗未启用")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if stick.hwButtonReady {
+                        HStack(spacing: 8) {
+                            Image(systemName: "button.programmable")
+                                .foregroundStyle(.blue)
+                            Text("机身按键已接管：短按切熄灯 · 双击切回家全局 · 长按 2.5s 切热点")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
+            }
         }
         .cardStyle()
     }

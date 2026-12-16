@@ -102,6 +102,10 @@ extension StickStore {
                 s.standalone = st.standalone ?? ""
                 s.wwanIPv6 = st.wwanIPv6 ?? ""
                 s.temperatureC = st.temperature ?? 0
+                s.thermalZones = st.thermalZones ?? [:]
+                s.watchdogActive = st.watchdogActive ?? false
+                s.watchdogTimeoutSec = st.watchdogTimeoutSec ?? 0
+                s.hwButtonReady = st.hwButtonReady ?? false
                 s.sensorValues = [st.temperature.map { String(format:"%.1f °C", $0) },
                                   st.voltage.map { String(format:"%.2f V", $0) },
                                   st.current.map { String(format:"%.2f A", $0) }].compactMap { $0 }.joined(separator:"  ·  ")

@@ -440,6 +440,10 @@ struct StickDevice: Identifiable, Hashable {
     var voiceEmergencyOnly: Bool
     var sensorValues = ""
     var temperatureC: Double
+    var thermalZones: [String: Double] = [:]
+    var watchdogActive: Bool = false
+    var watchdogTimeoutSec: Int = 0
+    var hwButtonReady: Bool = false
     var memoryUsedMB: Int
     var memoryTotalMB: Int
     var monthlyUsedGB: Double

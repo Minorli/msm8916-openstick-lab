@@ -186,6 +186,7 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 	}()
 	StartPowerBankWatchdog(ctx, c)
+	StartHardwareButtonListener(ctx, s)
 	go s.guard(ctx)
 	return nil
 }
