@@ -91,6 +91,14 @@ echo "==> 3. Disabling metered-link / eMMC-wear background timers (keeping fstri
 systemctl disable --now apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer e2scrub_all.timer 2>/dev/null || true
 systemctl enable fstrim.timer 2>/dev/null || true
 
+# Debian 13's mobile-tweaks-common ships /etc/profile.d/mobile-tweaks-mali.sh, which runs
+# grep against /sys/class/drm/card?/device/of_node/compatible without 2>/dev/null and spams
+# errors on every SSH login on headless MSM8916 dongles.
+if dpkg -s mobile-tweaks-common >/dev/null 2>&1; then
+  echo "==> 3b. Removing headless-incompatible mobile-tweaks-common (Mali/Wayland desktop tweaks)"
+  dpkg --purge mobile-tweaks-common 2>/dev/null || rm -f /etc/profile.d/mobile-tweaks-mali.sh
+fi
+
 echo "==> 4. Configuring volatile bounded journald for eMMC longevity"
 mkdir -p /etc/systemd/journald.conf.d
 cat <<'EOF' > /etc/systemd/journald.conf.d/99-openstick.conf

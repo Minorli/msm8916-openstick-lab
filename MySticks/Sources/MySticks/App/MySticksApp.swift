@@ -7,14 +7,16 @@ struct MySticksApp: App {
     @State private var store = StickStore()
 
     var body: some Scene {
-        Window("MySticks", id: "main") {
+        WindowGroup("MySticks", id: "main") {
             MainWindowView(store: store)
                 .frame(minWidth: 900, minHeight: 620)
+                .background(MainWindowLifecycleBridge(store: store))
         }
         .windowStyle(.automatic)
         .windowToolbarStyle(.unified(showsTitle: true))
         .defaultSize(width: 1060, height: 700)
         .commands {
+            CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .appInfo) {
                 Button(store.demoModeEnabled ? "退出演示模式" : "进入演示模式") {
                     store.toggleDemoMode()
@@ -60,40 +62,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+enum MainWindowCoordinator {
+    static let windowIdentifier = NSUserInterfaceItemIdentifier("mysticks.main")
+
+    @MainActor
+    static func openOrFocus(using openWindow: OpenWindowAction) {
+        if let existing = NSApp.windows.first(where: {
+            $0.identifier == windowIdentifier && ($0.isVisible || $0.isMiniaturized)
+        }) {
+            if existing.isMiniaturized { existing.deminiaturize(nil) }
+            existing.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: "main")
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+private struct MainWindowLifecycleBridge: NSViewRepresentable {
+    let store: StickStore
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(store: store)
+    }
+
+    func makeNSView(context: Context) -> LifecycleView {
+        let view = LifecycleView()
+        view.onWindowChange = { [weak coordinator = context.coordinator] window in
+            coordinator?.attach(to: window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: LifecycleView, context: Context) {
+        context.coordinator.attach(to: nsView.window)
+    }
+
+    static func dismantleNSView(_ nsView: LifecycleView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class LifecycleView: NSView {
+        var onWindowChange: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?(window)
+        }
+    }
+
+    @MainActor
+    final class Coordinator {
+        private let store: StickStore
+        private weak var trackedWindow: NSWindow?
+        private var closeObserver: NSObjectProtocol?
+
+        init(store: StickStore) {
+            self.store = store
+        }
+
+        func attach(to window: NSWindow?) {
+            guard window !== trackedWindow else { return }
+            if let obs = closeObserver {
+                NotificationCenter.default.removeObserver(obs)
+                closeObserver = nil
+            }
+            trackedWindow = window
+            if let window {
+                window.identifier = MainWindowCoordinator.windowIdentifier
+                store.setMainWindowVisible(true)
+                closeObserver = NotificationCenter.default.addObserver(
+                    forName: NSWindow.willCloseNotification,
+                    object: window,
+                    queue: .main
+                ) { [weak self, weak window] _ in
+                    Task { @MainActor [weak self, weak window] in
+                        window?.identifier = nil
+                        self?.store.setMainWindowVisible(false)
+                    }
+                }
+            } else {
+                store.setMainWindowVisible(false)
+            }
+        }
+
+        func detach() {
+            if let obs = closeObserver {
+                NotificationCenter.default.removeObserver(obs)
+                closeObserver = nil
+            }
+            trackedWindow = nil
+            store.setMainWindowVisible(false)
+        }
+    }
+}
+
 private struct MenuBarIconLabel: View {
     let store: StickStore
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: iconName)
+            Image(systemName: store.menuBarIconName)
                 .symbolRenderingMode(.hierarchical)
 
-            if store.showSpeedInMenuBar,
-               let stick = store.activeConnectedStick,
-               !stick.airplaneMode {
-                Text(formatCompactSpeed(stick.currentDownloadMbps))
+            if let speed = store.menuBarSpeedText {
+                Text(speed)
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
             }
         }
-    }
-
-    private var iconName: String {
-        guard let stick = store.activeConnectedStick else {
-            return "cellularbars"
-        }
-        if stick.airplaneMode {
-            return "airplane"
-        }
-        if stick.hotspot.enabled {
-            return "personalhotspot"
-        }
-        return "cellularbars"
-    }
-
-    private func formatCompactSpeed(_ mbps: Double) -> String {
-        if mbps >= 10 {
-            return String(format: "%.0fM", mbps)
-        }
-        return String(format: "%.1fM", mbps)
     }
 }

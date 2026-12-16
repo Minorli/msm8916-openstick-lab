@@ -153,6 +153,8 @@ struct MenuBarPopoverView: View {
         }
         .padding(14)
         .frame(width: 316)
+        .onAppear { store.setMenuBarPopoverVisible(true) }
+        .onDisappear { store.setMenuBarPopoverVisible(false) }
     }
 
     private func headerSection(_ stick: StickDevice) -> some View {
@@ -266,7 +268,6 @@ struct MenuBarPopoverView: View {
     }
 
     private func openMainWindow() {
-        openWindow(id: "main")
-        NSApp.activate(ignoringOtherApps: true)
+        MainWindowCoordinator.openOrFocus(using: openWindow)
     }
 }

@@ -2,13 +2,23 @@ import SwiftUI
 
 /// Segmented sub-navigation at the top of a section page.
 struct SectionTabBar<Tab: Hashable & Identifiable>: View {
-    let tabs: [Tab]
+    private struct Entry: Identifiable {
+        let tab: Tab
+        let title: String
+        var id: Tab.ID { tab.id }
+    }
+
+    private let entries: [Entry]
     @Binding var selection: Tab
-    let title: (Tab) -> String
+
+    init(tabs: [Tab], selection: Binding<Tab>, title: (Tab) -> String) {
+        self.entries = tabs.map { Entry(tab: $0, title: title($0)) }
+        self._selection = selection
+    }
 
     var body: some View {
         Picker("", selection: $selection) {
-            ForEach(tabs) { tab in Text(title(tab)).tag(tab) }
+            ForEach(entries) { entry in Text(entry.title).tag(entry.tab) }
         }
         .labelsHidden()
         .pickerStyle(.segmented)

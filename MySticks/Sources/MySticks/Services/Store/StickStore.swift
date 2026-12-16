@@ -6,12 +6,21 @@ import SwiftUI
 @MainActor
 @Observable
 final class StickStore {
-    var sticks: [StickDevice]
-    var selectedStickID: String
+    var sticks: [StickDevice] {
+        didSet { syncMenuBarPresentation() }
+    }
+    var selectedStickID: String {
+        didSet { syncMenuBarPresentation() }
+    }
     var selectedSection: SidebarSection = .overview
     var showSpeedInMenuBar: Bool = UserDefaults.standard.object(forKey: "mysticks.menuSpeed") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(showSpeedInMenuBar, forKey: "mysticks.menuSpeed") }
+        didSet {
+            UserDefaults.standard.set(showSpeedInMenuBar, forKey: "mysticks.menuSpeed")
+            syncMenuBarPresentation()
+        }
     }
+    var menuBarIconName: String = "cellularbars"
+    var menuBarSpeedText: String? = nil
     var demoModeEnabled: Bool = false
     var isRefreshingLive: Bool = false
     var isBusyAction: Bool = false
@@ -28,10 +37,10 @@ final class StickStore {
     var autoSyncAgentOnPlug = !UserDefaults.standard.bool(forKey: "mysticks.noAutoSync") {
         didSet { UserDefaults.standard.set(!autoSyncAgentOnPlug, forKey: "mysticks.noAutoSync") }
     }
-    var fullProbes: [String: Date] = [:]
-    var configRead = Set<String>()
-    var archiveRevision: [String: UInt64] = [:]
-    var epoch = 0
+    @ObservationIgnored var fullProbes: [String: Date] = [:]
+    @ObservationIgnored var configRead = Set<String>()
+    @ObservationIgnored var archiveRevision: [String: UInt64] = [:]
+    @ObservationIgnored var epoch = 0
     var autoBudgetMB = 500
     var positions: [String: [PositionResult]] = [:]
     var measuring = false
@@ -53,23 +62,28 @@ final class StickStore {
     let bridge = ADBStickBridge()
     let httpClient = StickHTTPClient()
     let wifiWatcher = MacWiFiPathWatcher()
-    var bundledPayload: BundledAgentPayload?
+    @ObservationIgnored var bundledPayload: BundledAgentPayload?
     var updatingID: String?
-    var autoSyncedBoardKeys: Set<String> = []
-    var seenIncomingSMSKeys: Set<String> = []
-    var readSMSKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "mysticks.readSMSKeys") ?? [])
-    var seenIncomingCallKeys: Set<String> = []
-    var simulatedSMSAdded: Set<String> = []
-    var wakeObserver: NSObjectProtocol?
-    var pollTask: Task<Void, Never>?
-    var callTimerTask: Task<Void, Never>?
-    var lastByteSample: [String: (rx: UInt64, tx: UInt64, date: Date)] = [:]
-    var lastHTTPByteSample: [String: (rx: UInt64, tx: UInt64, date: Date)] = [:]
+    @ObservationIgnored var autoSyncedBoardKeys: Set<String> = []
+    @ObservationIgnored var seenIncomingSMSKeys: Set<String> = []
+    @ObservationIgnored var readSMSKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "mysticks.readSMSKeys") ?? [])
+    @ObservationIgnored var seenIncomingCallKeys: Set<String> = []
+    @ObservationIgnored var simulatedSMSAdded: Set<String> = []
+    @ObservationIgnored var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored var pollTask: Task<Void, Never>?
+    @ObservationIgnored var callTimerTask: Task<Void, Never>?
+    @ObservationIgnored var lastByteSample: [String: (rx: UInt64, tx: UInt64, date: Date)] = [:]
+    @ObservationIgnored var lastHTTPByteSample: [String: (rx: UInt64, tx: UInt64, date: Date)] = [:]
+    @ObservationIgnored private var isPollInFlight: Bool = false
+    @ObservationIgnored private var isMainWindowVisible: Bool = false
+    @ObservationIgnored private var isMenuBarPopoverVisible: Bool = false
+    @ObservationIgnored private var lastPollCompletedAt: Date = .distantPast
 
     init(startServices: Bool = true) {
         let initial = StickStore.makeInitialSticks()
         self.sticks = initial
         self.selectedStickID = initial[0].id
+        syncMenuBarPresentation()
         guard startServices else { return }
         self.adbAvailable = bridge.findADBPath() != nil
         self.bundledPayload = AgentPayloadLocator.locate()
@@ -140,6 +154,62 @@ final class StickStore {
         sticks.reduce(0) { $0 + $1.totalUnreadSMS }
     }
 
+    // MARK: - Menu Bar Presentation & UI Visibility
+
+    var isInteractiveUIVisible: Bool {
+        isMainWindowVisible || isMenuBarPopoverVisible || activeCallNumber != nil
+    }
+
+    var currentPollInterval: Duration {
+        isInteractiveUIVisible ? .seconds(2.5) : .seconds(10)
+    }
+
+    func setMainWindowVisible(_ visible: Bool) {
+        guard isMainWindowVisible != visible else { return }
+        isMainWindowVisible = visible
+        if visible { wakePollingIfStale() }
+    }
+
+    func setMenuBarPopoverVisible(_ visible: Bool) {
+        guard isMenuBarPopoverVisible != visible else { return }
+        isMenuBarPopoverVisible = visible
+        if visible { wakePollingIfStale() }
+    }
+
+    private func wakePollingIfStale() {
+        guard pollTask != nil, !isPollInFlight else { return }
+        if Date().timeIntervalSince(lastPollCompletedAt) >= 2.0 {
+            startPollingLoop()
+        }
+    }
+
+    func syncMenuBarPresentation() {
+        let stick = activeConnectedStick
+        let nextIcon: String
+        if let stick {
+            if stick.airplaneMode {
+                nextIcon = "airplane"
+            } else if stick.hotspot.enabled {
+                nextIcon = "personalhotspot"
+            } else {
+                nextIcon = "cellularbars"
+            }
+        } else {
+            nextIcon = "cellularbars"
+        }
+
+        let nextSpeed: String?
+        if showSpeedInMenuBar, let stick, !stick.airplaneMode {
+            let mbps = stick.currentDownloadMbps
+            nextSpeed = mbps >= 10 ? String(format: "%.0fM", mbps) : String(format: "%.1fM", mbps)
+        } else {
+            nextSpeed = nil
+        }
+
+        if menuBarIconName != nextIcon { menuBarIconName = nextIcon }
+        if menuBarSpeedText != nextSpeed { menuBarSpeedText = nextSpeed }
+    }
+
     // MARK: - Live Polling
 
     func refreshNow() {
@@ -158,16 +228,21 @@ final class StickStore {
                 } else {
                     await self.pollOnce(showSuccessToast: false)
                 }
-                try? await Task.sleep(for: .seconds(2.5))
+                try? await Task.sleep(for: self.currentPollInterval)
             }
         }
     }
 
     func pollOnce(showSuccessToast: Bool) async {
-        guard !demoModeEnabled && !isRefreshingLive && updatingID == nil else { return }
+        guard !demoModeEnabled && !isPollInFlight && updatingID == nil else { return }
         let generation = epoch
-        isRefreshingLive = true
-        defer { isRefreshingLive = false }
+        isPollInFlight = true
+        if showSuccessToast { isRefreshingLive = true }
+        defer {
+            isPollInFlight = false
+            lastPollCompletedAt = Date()
+            if showSuccessToast { isRefreshingLive = false }
+        }
 
         if macServiceOrder.isEmpty || showSuccessToast { macServiceOrder = await bridge.fetchMacServiceOrder() }
 

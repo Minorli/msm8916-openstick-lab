@@ -71,3 +71,54 @@ import Testing
     stick.agentCapabilities = ["preflight.v1"]
     #expect(stick.supports("preflight.v1") && !stick.supports("auth.rotate"))
 }
+
+@MainActor @Test func menuBarPresentationTracksStateChanges() {
+    let store = StickStore(startServices: false)
+    store.showSpeedInMenuBar = true
+    #expect(store.menuBarIconName == "cellularbars")
+    #expect(store.menuBarSpeedText == nil)
+
+    store.updateStick(store.selectedStickID) { stick in
+        stick.isConnected = true
+        stick.hotspot.enabled = true
+        stick.currentDownloadMbps = 1.4
+    }
+    #expect(store.menuBarIconName == "personalhotspot")
+    #expect(store.menuBarSpeedText == "1.4M")
+
+    store.updateStick(store.selectedStickID) { stick in
+        stick.currentDownloadMbps = 14.8
+    }
+    #expect(store.menuBarSpeedText == "15M")
+
+    store.updateStick(store.selectedStickID) { stick in
+        stick.airplaneMode = true
+    }
+    #expect(store.menuBarIconName == "airplane")
+    #expect(store.menuBarSpeedText == nil)
+
+    store.updateStick(store.selectedStickID) { stick in
+        stick.airplaneMode = false
+    }
+    store.showSpeedInMenuBar = false
+    #expect(store.menuBarSpeedText == nil)
+}
+
+@MainActor @Test func pollingIntervalSlowsWhenUIIsHidden() {
+    let store = StickStore(startServices: false)
+    #expect(!store.isInteractiveUIVisible)
+    #expect(store.currentPollInterval == .seconds(10))
+
+    store.setMainWindowVisible(true)
+    #expect(store.isInteractiveUIVisible)
+    #expect(store.currentPollInterval == .seconds(2.5))
+
+    store.setMainWindowVisible(false)
+    #expect(store.currentPollInterval == .seconds(10))
+
+    store.setMenuBarPopoverVisible(true)
+    #expect(store.currentPollInterval == .seconds(2.5))
+
+    store.setMenuBarPopoverVisible(false)
+    #expect(store.currentPollInterval == .seconds(10))
+}
