@@ -192,6 +192,7 @@ extension ModesNetworkView {
                                     } else {
                                         connectingSSID = net.ssid
                                         staPasswordDraft = ""
+                                        showSTAPassword = false
                                     }
                                 }
                                 .controlSize(.small)
@@ -199,8 +200,23 @@ extension ModesNetworkView {
 
                             if connectingSSID == net.ssid {
                                 HStack(spacing: 8) {
-                                    SecureField("密码（开放网络留空）", text: $staPasswordDraft)
-                                        .textFieldStyle(.roundedBorder)
+                                    Group {
+                                        if showSTAPassword {
+                                            TextField("密码（开放网络留空）", text: $staPasswordDraft)
+                                        } else {
+                                            SecureField("密码（开放网络留空）", text: $staPasswordDraft)
+                                        }
+                                    }
+                                    .textFieldStyle(.roundedBorder)
+
+                                    Button {
+                                        showSTAPassword.toggle()
+                                    } label: {
+                                        Image(systemName: showSTAPassword ? "eye.slash" : "eye")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .help(showSTAPassword ? "隐藏密码" : "显示密码")
+
                                     Button("加入") {
                                         store.connectWiFiSTA(for: stick.id, ssid: net.ssid, password: staPasswordDraft)
                                         connectingSSID = nil

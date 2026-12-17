@@ -126,16 +126,171 @@ fi
 %s
 `, osDescUse, devClass, devSubClass, devProto, pid, createNet, upUSB)
 
+	// Persist the selected USB protocol to /usr/sbin/linux-usb-gadget so it survives reboots.
+	if _, err := os.Stat(bootUSBGadgetScript); err == nil {
+		serial := readCurrentUSBSerial(hostName)
+		_ = persistUSBGadgetBootScript(bootUSBGadgetScript, mode, serial, devMAC, hostMAC)
+	}
+
 	// A root-owned directory, not shared /tmp: systemd runs this file as root.
 	if err := writeAtomic(usbSwitchScript, []byte(script), 0o700); err != nil {
 		return err
 	}
 	_, _ = c.Runner.Run(ctx, "systemctl", "reset-failed", "mysticks-usb-switch")
-	_, err := c.Runner.Run(ctx, "systemd-run", "-p", "KillMode=none", "--unit=mysticks-usb-switch", "--collect", usbSwitchScript)
+	// Invoke via /bin/sh because Debian 13 mounts /run with noexec (direct exec fails with 203/EXEC).
+	_, err := c.Runner.Run(ctx, "systemd-run", "-p", "KillMode=none", "--unit=mysticks-usb-switch", "--collect", "/bin/sh", usbSwitchScript)
 	return err
 }
 
-const usbSwitchScript = "/run/mysticks/usb-switch.sh"
+const (
+	usbSwitchScript     = "/run/mysticks/usb-switch.sh"
+	bootUSBGadgetScript = "/usr/sbin/linux-usb-gadget"
+)
+
+func readCurrentUSBSerial(hostName string) string {
+	if raw, err := os.ReadFile("/sys/kernel/config/usb_gadget/g1/strings/0x409/serialnumber"); err == nil {
+		if s := strings.TrimSpace(strings.ReplaceAll(string(raw), "\x00", "")); s != "" {
+			return s
+		}
+	}
+	if label := ExtractLabel(hostName); label != "" {
+		return "openstick-" + label
+	}
+	return "openstick"
+}
+
+func buildBootUSBGadgetScript(mode, serial, devMAC, hostMAC string) (string, error) {
+	if mode == "RNDIS" {
+		return fmt.Sprintf(`#!/bin/sh
+# Managed by MySticks (stickd) — persistent USB gadget protocol: RNDIS
+set -u
+
+CONFIGFS=/sys/kernel/config/usb_gadget/g1
+
+setup() {
+    mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config 2>/dev/null || true
+    modprobe libcomposite 2>/dev/null || true
+    modprobe usb_f_fs 2>/dev/null || true
+    modprobe usb_f_rndis 2>/dev/null || true
+
+    [ -d "$CONFIGFS" ] && gc -c 2>/dev/null || true
+    gc -a rndis
+    sleep 1
+    gc -a ffs
+    mkdir -p /dev/usb-ffs/adb
+    mountpoint -q /dev/usb-ffs/adb || mount -t functionfs adb /dev/usb-ffs/adb
+    pkill -x adbd 2>/dev/null || true
+    adbd -D &
+    sleep 1
+    printf "%%s" "%s" > "$CONFIGFS/strings/0x409/serialnumber" || true
+    gc -e
+}
+
+reset() {
+    [ -d "$CONFIGFS" ] && gc -c 2>/dev/null || true
+}
+
+case "${1:-}" in
+    reset) reset ;;
+    setup) setup ;;
+    *) ;;
+esac
+`, serial), nil
+	}
+
+	var funcDir, devClass, devSubClass, devProto, pid, modName string
+	switch mode {
+	case "CDC NCM":
+		funcDir, devClass, devSubClass, devProto, pid, modName = "ncm.usb0", "0xef", "0x02", "0x01", "0xd002", "usb_f_ncm"
+	case "CDC ECM":
+		funcDir, devClass, devSubClass, devProto, pid, modName = "ecm.usb0", "0xef", "0x02", "0x01", "0xd003", "usb_f_ecm"
+	default:
+		return "", fmt.Errorf("不支持的 USB 协议: %s", mode)
+	}
+	return fmt.Sprintf(`#!/bin/sh
+# Managed by MySticks (stickd) — persistent USB gadget protocol: %s
+set -u
+
+CONFIGFS=/sys/kernel/config/usb_gadget/g1
+
+setup() {
+    mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config 2>/dev/null || true
+    modprobe libcomposite 2>/dev/null || true
+    modprobe usb_f_fs 2>/dev/null || true
+    modprobe %s 2>/dev/null || true
+
+    [ -d "$CONFIGFS" ] && gc -c 2>/dev/null || true
+
+    mkdir -p "$CONFIGFS"
+    echo 0x18d1 > "$CONFIGFS/idVendor"
+    echo %s > "$CONFIGFS/idProduct"
+    echo 0x0200 > "$CONFIGFS/bcdUSB"
+    echo %s > "$CONFIGFS/bDeviceClass"
+    echo %s > "$CONFIGFS/bDeviceSubClass"
+    echo %s > "$CONFIGFS/bDeviceProtocol"
+
+    mkdir -p "$CONFIGFS/strings/0x409"
+    printf "%%s" "%s" > "$CONFIGFS/strings/0x409/serialnumber" || true
+    printf "OpenStick" > "$CONFIGFS/strings/0x409/manufacturer" || true
+    printf "OpenStick 4G (%s)" > "$CONFIGFS/strings/0x409/product" || true
+
+    mkdir -p "$CONFIGFS/configs/c1.1/strings/0x409"
+    printf "USB Network + ADB" > "$CONFIGFS/configs/c1.1/strings/0x409/configuration" || true
+    echo 500 > "$CONFIGFS/configs/c1.1/MaxPower"
+    echo 0 > "$CONFIGFS/os_desc/use" 2>/dev/null || true
+
+    mkdir -p "$CONFIGFS/functions/%s"
+    echo "%s" > "$CONFIGFS/functions/%s/dev_addr" 2>/dev/null || true
+    echo "%s" > "$CONFIGFS/functions/%s/host_addr" 2>/dev/null || true
+    rm -f "$CONFIGFS/configs/c1.1/%s"
+    ln -s "$CONFIGFS/functions/%s" "$CONFIGFS/configs/c1.1/%s"
+
+    mkdir -p "$CONFIGFS/functions/ffs.adb"
+    rm -f "$CONFIGFS/configs/c1.1/adb"
+    ln -s "$CONFIGFS/functions/ffs.adb" "$CONFIGFS/configs/c1.1/adb"
+
+    mkdir -p /dev/usb-ffs/adb
+    mountpoint -q /dev/usb-ffs/adb || mount -t functionfs adb /dev/usb-ffs/adb
+
+    pkill -x adbd 2>/dev/null || true
+    adbd -D &
+    i=0
+    while [ ! -e /dev/usb-ffs/adb/ep1 ] && [ "$i" -lt 30 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+
+    UDC=$(ls /sys/class/udc | head -n 1)
+    [ -n "$UDC" ] && echo "$UDC" > "$CONFIGFS/UDC"
+}
+
+reset() {
+    [ -d "$CONFIGFS" ] && echo "" > "$CONFIGFS/UDC" 2>/dev/null || true
+    pkill -x adbd 2>/dev/null || true
+    [ -d "$CONFIGFS" ] && gc -c 2>/dev/null || true
+}
+
+case "${1:-}" in
+    reset) reset ;;
+    setup) setup ;;
+    *) ;;
+esac
+`, mode, modName, pid, devClass, devSubClass, devProto, serial, mode, funcDir, devMAC, funcDir, hostMAC, funcDir, funcDir, funcDir, funcDir), nil
+}
+
+func persistUSBGadgetBootScript(path, mode, serial, devMAC, hostMAC string) error {
+	content, err := buildBootUSBGadgetScript(mode, serial, devMAC, hostMAC)
+	if err != nil {
+		return err
+	}
+	origBackup := path + ".orig"
+	if _, err := os.Stat(origBackup); os.IsNotExist(err) {
+		if raw, err := os.ReadFile(path); err == nil {
+			_ = writeAtomic(origBackup, raw, 0o755)
+		}
+	}
+	return writeAtomic(path, []byte(content), 0o755)
+}
 
 // USBMACs gives each stick its own locally administered MAC pair so macOS never
 // sees two gadgets with the same address. 1917 and 1679 keep their published

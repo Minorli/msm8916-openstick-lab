@@ -139,16 +139,84 @@ func ParseScannedWiFi(raw string) []ScannedWiFi {
 }
 
 func (c *Controller) ConnectWiFiSTA(ctx context.Context, ssid, password string) error {
-	if strings.TrimSpace(ssid) == "" {
+	ssid = strings.TrimSpace(ssid)
+	if ssid == "" {
 		return fmt.Errorf("SSID 不能为空")
 	}
-	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "WIFI")
-	args := []string{"-c", "no", "dev", "wifi", "connect", ssid, "ifname", "wlan0"}
+	wasAP := false
+	if st, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION", "dev", "status"); err == nil {
+		for _, line := range nonEmptyLines(st) {
+			if line == "wlan0:connected:WIFI" {
+				wasAP = true
+			}
+		}
+	}
+	if wasAP {
+		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "WIFI")
+		// Give Qualcomm wcn36xx time to tear down AP mode and enter managed STA mode before scanning.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(1200 * time.Millisecond):
+		}
+	}
+
+	// Refresh NetworkManager's STA BSS list so freshly exited AP radios don't fail with "No network with SSID found".
+	found := false
+	for attempt := 0; attempt < 3 && !found; attempt++ {
+		if listOut, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "SSID", "dev", "wifi", "list", "ifname", "wlan0", "--rescan", "yes"); err == nil {
+			for _, line := range nonEmptyLines(listOut) {
+				if strings.TrimSpace(line) == ssid {
+					found = true
+					break
+				}
+			}
+		}
+		if !found && attempt < 2 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(1500 * time.Millisecond):
+			}
+		}
+	}
+
+	// Build an explicit NetworkManager STA profile instead of `nmcli dev wifi connect`,
+	// which fails on NM 1.52 with "802-11-wireless-security.key-mgmt: property is missing"
+	// whenever a stale/incomplete profile or global wifi-sec drop-in exists.
+	conName := ssid
+	switch strings.ToLower(conName) {
+	case "wifi", "usb", "modem":
+		conName = "sta-" + ssid
+	}
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "delete", conName)
+
+	addArgs := []string{"-c", "no", "con", "add", "type", "wifi", "ifname", "wlan0", "con-name", conName, "ssid", ssid, "autoconnect", "no"}
 	if password != "" {
-		args = append(args, "password", password)
+		addArgs = append(addArgs, "wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password)
 	}
-	if out, err := c.Runner.Run(ctx, "nmcli", args...); err != nil {
-		return fmt.Errorf("连接 Wi-Fi 失败: %s", strings.TrimSpace(out))
+	if out, err := c.Runner.Run(ctx, "nmcli", addArgs...); err != nil {
+		if wasAP {
+			_, _ = c.Runner.Run(context.Background(), "nmcli", "-c", "no", "con", "up", "WIFI")
+		}
+		return fmt.Errorf("创建 Wi-Fi 配置失败: %s", strings.TrimSpace(out))
 	}
+
+	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", conName); err != nil {
+		_, _ = c.Runner.Run(context.Background(), "nmcli", "-c", "no", "con", "delete", conName)
+		if wasAP {
+			// Restore hotspot so the stick does not lose Wi-Fi access on failed STA attempts.
+			_, _ = c.Runner.Run(context.Background(), "nmcli", "-c", "no", "con", "up", "WIFI")
+		}
+		msg := strings.TrimSpace(out)
+		if !found {
+			return fmt.Errorf("未扫到 2.4 GHz 热点「%s」（棒子仅支持 2.4 GHz，请确认路由器开启了 2.4 GHz 频段且密码正确）", ssid)
+		}
+		if strings.Contains(msg, "Secrets were required") || strings.Contains(msg, "no-secrets") || strings.Contains(msg, "Passwords or encryption keys") {
+			return fmt.Errorf("Wi-Fi 密码错误或路由器拒绝了 4 次握手（请核对「%s」的密码及路由器是否为 WPA2 兼容模式）", ssid)
+		}
+		return fmt.Errorf("连接 Wi-Fi 失败: %s", msg)
+	}
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "modify", conName, "connection.autoconnect", "yes")
 	return nil
 }

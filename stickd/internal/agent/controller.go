@@ -36,6 +36,8 @@ func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode
 		return err
 	}
 	gw := c.DetectUSBGatewayIP(ctx)
+	// Clean up legacy v0.x/pre-rename Option 121 drop-in that suppressed DHCP gateway/DNS globally.
+	_ = os.Remove("/etc/NetworkManager/dnsmasq-shared.d/mysticks-option121.conf")
 	content := BuildOption121AndDNSConfigWithGateway(subnets, mode, homeDNS, domains, gw)
 	if content == "" {
 		if err := os.Remove(Option121ConfPath); err != nil && !os.IsNotExist(err) {

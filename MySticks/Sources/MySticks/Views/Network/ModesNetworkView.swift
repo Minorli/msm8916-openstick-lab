@@ -22,6 +22,7 @@ struct ModesNetworkView: View {
     @State var wifiTab: Int = 0
     @State var connectingSSID: String?
     @State var staPasswordDraft: String = ""
+    @State var showSTAPassword: Bool = false
 
     @State var subnetInput: String = ""
     @State var draftSubnets: [String] = []
@@ -66,6 +67,22 @@ struct ModesNetworkView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { syncDrafts() }
         .onChange(of: stick.id) { _, _ in syncDrafts() }
+        .onChange(of: stick.hotspot.ssid) { oldVal, newVal in
+            if !newVal.isEmpty && (ssidDraft.isEmpty || ssidDraft == oldVal) {
+                ssidDraft = newVal
+            }
+        }
+        .onChange(of: stick.hotspot.channel) { oldVal, newVal in
+            let clamped = min(11, max(1, newVal))
+            if channelDraft == min(11, max(1, oldVal)) {
+                channelDraft = clamped
+            }
+        }
+        .onChange(of: stick.wifiRole) { _, newRole in
+            if newRole == .clientSTA {
+                wifiTab = 1
+            }
+        }
         .onChange(of: store.macWiFiOnline) { _, wifiOnline in
             if !wifiOnline && !store.demoModeEnabled {
                 draftRoutingMode = .full4GAndHome

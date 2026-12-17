@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -99,4 +100,99 @@ func TestThermalZonesAndWatchdogReaders(t *testing.T) {
 	if !active || timeout != 30 {
 		t.Fatalf("expected watchdog active=true timeout=30, got active=%v timeout=%d", active, timeout)
 	}
+}
+
+func TestPersistUSBGadgetBootScript(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "linux-usb-gadget")
+	_ = os.WriteFile(path, []byte("#!/bin/sh\ngc -a rndis\n"), 0o755)
+
+	if err := persistUSBGadgetBootScript(path, "CDC NCM", "openstick-1679", "02:19:17:00:16:79", "02:19:17:00:16:7a"); err != nil {
+		t.Fatalf("persist CDC NCM failed: %v", err)
+	}
+	if _, err := os.Stat(path + ".orig"); err != nil {
+		t.Fatalf("expected original script backup at %s.orig", path)
+	}
+	got, _ := os.ReadFile(path)
+	s := string(got)
+	for _, want := range []string{"ncm.usb0", "openstick-1679", "02:19:17:00:16:79", "usb_f_ncm", "ffs.adb"} {
+		if !containsStr(s, want) {
+			t.Fatalf("persisted NCM script missing %q", want)
+		}
+	}
+}
+
+func TestConnectWiFiSTARescansAndRestoresAPOnFailure(t *testing.T) {
+	var calls []string
+	ctrl := &Controller{
+		Runner: funcRunner(func(name string, args ...string) (string, error) {
+			cmd := name + " " + joinArgs(args)
+			calls = append(calls, cmd)
+			if containsStr(cmd, "dev status") {
+				return "wlan0:connected:WIFI\n", nil
+			}
+			if containsStr(cmd, "dev wifi list") {
+				return "HomeNet\n", nil
+			}
+			if containsStr(cmd, "con up HomeNet") {
+				return "Error: Secrets were required, but not provided.", os.ErrPermission
+			}
+			return "", nil
+		}),
+	}
+	err := ctrl.ConnectWiFiSTA(context.Background(), "HomeNet", "badpass")
+	if err == nil {
+		t.Fatal("expected error on badpass")
+	}
+	if !containsStr(err.Error(), "Wi-Fi 密码错误") {
+		t.Fatalf("expected friendly Chinese password error, got: %v", err)
+	}
+	var sawDown, sawRescan, sawAdd, sawRestore bool
+	for _, c := range calls {
+		if containsStr(c, "con down WIFI") {
+			sawDown = true
+		}
+		if containsStr(c, "--rescan yes") {
+			sawRescan = true
+		}
+		if containsStr(c, "con add type wifi") && containsStr(c, "wifi-sec.key-mgmt wpa-psk") {
+			sawAdd = true
+		}
+		if containsStr(c, "con up WIFI") {
+			sawRestore = true
+		}
+	}
+	if !sawDown || !sawRescan || !sawAdd || !sawRestore {
+		t.Fatalf("expected down+rescan+add+restore, got calls=%v", calls)
+	}
+}
+
+type funcRunner func(name string, args ...string) (string, error)
+
+func (f funcRunner) Run(_ context.Context, name string, args ...string) (string, error) {
+	return f(name, args...)
+}
+
+func containsStr(s, sub string) bool {
+	return len(sub) == 0 || (len(s) >= len(sub) && indexStr(s, sub) >= 0)
+}
+
+func indexStr(s, sub string) int {
+	for i := 0; i <= len(s)-len(sub); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}
+
+func joinArgs(args []string) string {
+	out := ""
+	for i, a := range args {
+		if i > 0 {
+			out += " "
+		}
+		out += a
+	}
+	return out
 }

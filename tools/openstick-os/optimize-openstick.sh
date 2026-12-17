@@ -140,11 +140,9 @@ SUBSYSTEM=="net", ACTION=="add|change", ENV{DEVTYPE}=="gadget", ENV{NM_UNMANAGED
 EOF
 # NetworkManager 1.52+ (Debian 13) enables 802.11w PMF (WPA-PSK-SHA256) by default on AP mode,
 # which Qualcomm wcn36xx rejects with "nl80211: key setting validation failed".
-cat <<'EOF' > /etc/NetworkManager/conf.d/99-wcn36xx-no-pmf.conf
-[connection-wcn36xx-no-pmf]
-match-device=driver:wcn36xx
-wifi-sec.pmf=1
-EOF
+# Apply pmf=1 directly on the WIFI AP profile (not globally on wcn36xx) so STA mode can still
+# negotiate PMF cleanly with modern WPA2/WPA3 routers.
+rm -f /etc/NetworkManager/conf.d/99-wcn36xx-no-pmf.conf
 if nmcli -c no -t -f NAME con show 2>/dev/null | grep -Fxq "WIFI"; then
   nmcli -c no con modify WIFI 802-11-wireless-security.pmf 1 2>/dev/null || true
 fi
