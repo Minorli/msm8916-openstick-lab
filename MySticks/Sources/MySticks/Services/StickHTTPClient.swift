@@ -42,6 +42,11 @@ struct StickHTTPStatus: Codable, Sendable {
     let watchdogActive: Bool?
     let watchdogTimeoutSec: Int?
     let hwButtonReady: Bool?
+    let bamDmuxNoPM: Bool?
+    let usbHIDActive: Bool?
+    let hidJigglerActive: Bool?
+    let usbMassStorageActive: Bool?
+    let usbMassStorageRO: Bool?
     let trafficSource: String?
     let trafficWarning: String?
     let simKey: String?
@@ -156,6 +161,11 @@ struct StickHTTPStatus: Codable, Sendable {
         case watchdogActive = "watchdog_active"
         case watchdogTimeoutSec = "watchdog_timeout_sec"
         case hwButtonReady = "hw_button_ready"
+        case bamDmuxNoPM = "bam_dmux_nopm"
+        case usbHIDActive = "usb_hid_active"
+        case hidJigglerActive = "hid_jiggler_active"
+        case usbMassStorageActive = "usb_mass_storage_active"
+        case usbMassStorageRO = "usb_mass_storage_ro"
         case trafficSource = "traffic_source"
         case trafficWarning = "traffic_warning"
         case simKey = "sim_key"
@@ -656,6 +666,29 @@ actor StickHTTPClient {
         struct Scan: Decodable { var networks: [ScannedWiFiNetwork] }
         let data = try await postRaw("/api/v1/wifi/scan", data: Data("{}".utf8), for: id, timeout: 35)
         return try JSONDecoder().decode(Scan.self, from: data).networks
+    }
+
+    // MARK: - Hardware Lab (MacOnly)
+
+    func fetchCellLocation(for id: String) async throws -> CellLocationReport {
+        let data = try await get("\(baseURL(for: id))/api/v1/lab/cell-location", timeout: 12, for: id)
+        return try JSONDecoder().decode(CellLocationReport.self, from: data)
+    }
+
+    func setLabUSBGadget(hid: Bool, massStorage: Bool, readOnly: Bool, for id: String) async throws {
+        _ = try await postJSON("/api/v1/lab/usb-gadget", object: [
+            "hid": hid,
+            "mass_storage": massStorage,
+            "mass_storage_ro": readOnly,
+        ], for: id)
+    }
+
+    func jiggleHID(for id: String) async throws {
+        _ = try await postRaw("/api/v1/lab/hid/jiggle", data: Data("{}".utf8), for: id)
+    }
+
+    func setHIDJiggler(enabled: Bool, for id: String) async throws {
+        _ = try await post("/api/v1/lab/hid/jiggler", body: ["enabled": enabled], for: id)
     }
 
     // MARK: - Helpers

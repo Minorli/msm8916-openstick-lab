@@ -141,6 +141,16 @@ SUBSYSTEM=="net", ACTION=="add|change", ENV{DEVTYPE}=="gadget", ENV{NM_UNMANAGED
 EOF
 chmod 0644 /etc/udev/rules.d/90-nm-gadget-managed.rules
 
+# Disable runtime PM autosuspend on Qualcomm bam-dmux to prevent Linux 6.12
+# "bam-dmux: Failed to resume: -22" EAGAIN wedges on wwan0.
+cat <<'EOF' > /etc/udev/rules.d/91-openstick-bam-dmux-nopm.rules
+SUBSYSTEM=="platform", KERNEL=="*bam-dmux*", ATTR{power/control}="on"
+EOF
+chmod 0644 /etc/udev/rules.d/91-openstick-bam-dmux-nopm.rules
+for p in /sys/bus/platform/devices/*bam-dmux*/power/control; do
+  [[ -w "$p" ]] && echo on > "$p" 2>/dev/null || true
+done
+
 # Suppress unused headless video-codec firmware errors (qcom-venus lacks venus.mbn on OpenStick)
 cat <<'EOF' > /etc/modprobe.d/99-openstick-no-venus.conf
 blacklist venus_core

@@ -40,7 +40,7 @@ func TestRoutePolicyMatchesPreTableLists(t *testing.T) {
 	}
 	for _, rt := range routeTable {
 		p, path := rt.policy, rt.path
-		if !strings.HasPrefix(path, "/api/") || path == "/api/v1/auth/token" {
+		if !strings.HasPrefix(path, "/api/") || path == "/api/v1/auth/token" || strings.HasPrefix(path, "/api/v1/lab/") {
 			continue
 		}
 		want := routePolicy{

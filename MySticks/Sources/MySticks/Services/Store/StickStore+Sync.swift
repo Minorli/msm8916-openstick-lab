@@ -109,6 +109,11 @@ extension StickStore {
                 s.watchdogActive = st.watchdogActive ?? false
                 s.watchdogTimeoutSec = st.watchdogTimeoutSec ?? 0
                 s.hwButtonReady = st.hwButtonReady ?? false
+                s.bamDmuxNoPM = st.bamDmuxNoPM ?? false
+                s.usbHIDActive = st.usbHIDActive ?? false
+                s.hidJigglerActive = st.hidJigglerActive ?? false
+                s.usbMassStorageActive = st.usbMassStorageActive ?? false
+                s.usbMassStorageRO = st.usbMassStorageRO ?? true
                 s.sensorValues = [st.temperature.map { String(format:"%.1f °C", $0) },
                                   st.voltage.map { String(format:"%.2f V", $0) },
                                   st.current.map { String(format:"%.2f A", $0) }].compactMap { $0 }.joined(separator:"  ·  ")
@@ -237,6 +242,32 @@ extension StickStore {
                     }
                 } else if !demoModeEnabled, activeCallNumber != nil {
                     stopCallDurationTimer()
+                }
+            }
+
+            // Evaluate noise-free smart alerts (thermal, quota, burst drain, full-4G on Wi-Fi, roaming, dead-zone signal, home WG outage)
+            if smartAlertsEnabled, let updatedStick = sticks.first(where: { $0.id == stickID }) {
+                let alertSnap = SmartAlertEngine.Snapshot(
+                    stickID: stickID,
+                    label: updatedStick.label,
+                    simKey: updatedStick.simKey,
+                    temperatureC: st.temperature,
+                    monthlyUsedGB: updatedStick.monthlyUsedGB,
+                    monthlyLimitGB: updatedStick.monthlyLimitGB,
+                    totalCellularBytes: st.rxBytesTotal &+ st.txBytesTotal,
+                    dataEnabled: updatedStick.dataEnabled && !updatedStick.isBasebandBooting && !updatedStick.isSIMMissing,
+                    isRoaming: updatedStick.registrationState.lowercased().contains("roaming"),
+                    rsrp: updatedStick.rf.rsrp,
+                    freshRF: updatedStick.freshRF,
+                    homeRoutingMode: updatedStick.homeRoutingMode,
+                    macWiFiOnline: macWiFiOnline,
+                    wgConfigured: updatedStick.wgConfigured,
+                    wgActive: updatedStick.wgActive,
+                    homeReachable: updatedStick.homeReachable
+                )
+                for alert in alertEngine.evaluate(alertSnap, now: nowDate) {
+                    SMSNotifier.shared.postSmartAlert(id: alert.id, title: alert.title, body: alert.body)
+                    appendLog(to: stickID, level: .warn, message: alert.logMessage)
                 }
             }
 

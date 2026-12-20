@@ -31,14 +31,16 @@ struct OverviewView: View {
                     kpiCard(
                         title: "蜂窝信号",
                         value: stick.isConnected
-                            ? (stick.isSIMMissing ? "无卡" : "\(stick.rf.rsrp)")
+                            ? (stick.isBasebandBooting ? "初始化" : (stick.isSIMMissing ? "无卡" : "\(stick.rf.rsrp)"))
                             : "—",
-                        unit: stick.isSIMMissing ? "" : "dBm",
-                        footnote: stick.isSIMMissing
-                            ? stick.supportedBands.joined(separator: " / ")
-                            : "\(stick.rf.band) · SINR \(String(format: "%.1f", stick.rf.sinr))",
+                        unit: (stick.isBasebandBooting || stick.isSIMMissing) ? "" : "dBm",
+                        footnote: stick.isBasebandBooting
+                            ? "冷启动基带自愈中，请稍候…"
+                            : (stick.isSIMMissing
+                                ? stick.supportedBands.joined(separator: " / ")
+                                : "\(stick.rf.band) · SINR \(String(format: "%.1f", stick.rf.sinr))"),
                         symbol: "cellularbars",
-                        tint: stick.isSIMMissing ? .orange : .green
+                        tint: stick.isBasebandBooting ? .blue : (stick.isSIMMissing ? .orange : .green)
                     )
                     kpiCard(
                         title: "今日流量",

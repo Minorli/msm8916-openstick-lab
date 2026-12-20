@@ -2,10 +2,10 @@
 
 面向 MSM8916 OpenStick 的常驻控制服务，使用 Go 标准库，交叉编译为 Linux arm64 可执行文件，systemd 内存上限为 64 MB。
 
-## 核心能力（v1.3.2）
+## 核心能力（v1.3.4）
 
 - 完整历史演进：[全流程刷机与 Debian 13 + 6.12.1 升级指南](../docs/FLASH_AND_UPGRADE_GUIDE.md) · [1.3 发布说明](../docs/RELEASE_1.3.md) · [1.0.2–1.2.0 发布说明](../docs/RELEASE_1.2.md) · [1.0.1 审查修复](../docs/RELEASE_1.0.1.md)。
-- **v1.3.2 新增与加固**：支持 Debian 13 (`NetworkManager 1.52`) + `wcn36xx` 热点自动禁用 802.11w PMF（`wifi-sec.pmf=1`）、兼容 Linux 6.12.1 主线内核 `thermal_zone*` 真实温度传感器与 `iptables raw` 表、提供 13 项只读出发前自检（`GET /api/v1/preflight`）与 USB 设备令牌鉴权。
+- **v1.3.3–v1.3.4 新增与加固**：启用 PM8916 30s 硬件看门狗、6 路 SoC/Modem 温度采集、独占 `evdev` 机身物理按键（短按熄灯 / 双击回家全局 / 长按热点）；启动自动禁用 `bam-dmux` runtime PM 并强化 `guard` 基带假死自愈；修复 Debian 13 `noexec /run` 下 USB 协议持久化、瞬态切换 unit 冲突与 `qmi-proxy` 升级阻塞（`KillMode=process`）；新增仅 Mac USB ADB 可控的 `/api/v1/lab/*` 硬件实验箱接口（USB HID 防锁屏鼠标、纯 Go 16 MB FAT16 应急 U 盘、QMI 基站与邻区探测）。
 
 [升级、测试及兼容性说明](../docs/ITERATION_0.8.md)。先读状态，再将返回的 `device_id` 放在写入请求头 `X-MySticks-Device` 中。POST 必须使用 JSON，发短信、拨号还需 `Idempotency-Key`。Wi-Fi 扫描已改 POST。网络试用调用 `POST /api/v1/network/trial`，90 秒内通过 `action=confirm` 确认，或用 `action=rollback` 提前恢复。
 
@@ -47,6 +47,9 @@
 | `GET /api/v1/euicc/info`, `POST /api/v1/euicc/download`, `POST /api/v1/euicc/profile` | `lpac` (`LPAC_APDU=qmi`) 消费级 eUICC 读写管理 |
 | `POST /api/v1/socks5` | 启停内建 RFC 1928 SOCKS5 代理 |
 | `GET /api/v1/diagnostics?preset=...` | 只读查询 `gadget` / `modem` / `qmi_services` / `qmi_routes` / `qmi_voice` / `routes` |
+| `GET /api/v1/lab/cell-location` | （仅 Mac ADB）QMI 蜂窝服务小区与同频/异频邻区探测 |
+| `POST /api/v1/lab/usb-gadget` | （仅 Mac ADB）复合启停 USB HID 鼠标与 16 MB FAT16 应急 U 盘（支持 RO/RW） |
+| `POST /api/v1/lab/hid/jiggle`, `POST /api/v1/lab/hid/jiggler` | （仅 Mac ADB）发送单次 ±1px HID 光标微移或开关 45 秒自动防锁屏微移 |
 
 ## 原子部署、三校验同步与自动回滚
 

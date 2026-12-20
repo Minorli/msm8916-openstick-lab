@@ -8,6 +8,7 @@ struct DeviceView: View {
     @State var revealSensitiveIdentity: Bool = false
     @State var showServiceSection: Bool = false
     @State var showDiagnosticsSection: Bool = false
+    @State var showHardwareLab: Bool = false
     @State var showAdvancedTools: Bool = false
     @State var showEventLog: Bool = false
 
@@ -25,6 +26,7 @@ struct DeviceView: View {
                     .foregroundStyle(.secondary)
                     .padding(.top, 6)
                 liveProbeCard
+                hardwareLabCard
                 advancedToolsCard
                 eventLogCard
             }

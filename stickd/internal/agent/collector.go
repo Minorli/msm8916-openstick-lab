@@ -132,6 +132,8 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 	snap.Current = readSensor("/sys/class/power_supply/*/current_now", 1e6, -20, 20)
 	snap.WatchdogActive, snap.WatchdogTimeout = readWatchdogStatus("/sys/class/watchdog/watchdog0")
 	snap.HWButtonReady = FindHardwareButtonDevice() != ""
+	snap.BamDmuxNoPM = readBamDmuxNoPM()
+	snap.USBHIDActive, snap.USBMassStorageActive, snap.USBMassStorageRO = readUSBLabGadgetState()
 
 	// USB Gadget functions & UDC power-source state
 	snap.UDCState = ReadUDCState()

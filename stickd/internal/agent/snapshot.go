@@ -108,6 +108,7 @@ func (s *Server) Start(ctx context.Context) error {
 			// A single writer samples the hardware. Readers never initiate modem work.
 			sc, cancel := context.WithTimeout(ctx, 16*time.Second)
 			v := s.Collector.Collect(sc, c.Socks != nil && c.Socks.IsRunning(), s.SOCKS5Port)
+			v.HIDJigglerActive = c.jiggler.isActive()
 			if v.WGActive {
 				out, _ := c.Runner.Run(sc, "wg", "show", "home", "latest-handshakes")
 				v.WGHandshake = latestHandshake(out)

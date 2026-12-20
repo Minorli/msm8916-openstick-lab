@@ -79,6 +79,11 @@ var routeTable = []route{
 	{"/api/v1/system/leds", (*Server).handleLEDs, trialSafe},
 	{"/api/v1/system/reboot", (*Server).handleReboot, command},
 	{"/api/v1/traffic/reset", (*Server).handleTrafficReset, trialSafe},
+
+	{"/api/v1/lab/cell-location", (*Server).handleLabCellLocation, routePolicy{Read: true, MacOnly: true}},
+	{"/api/v1/lab/usb-gadget", (*Server).handleLabUSBGadget, routePolicy{MacOnly: true}},
+	{"/api/v1/lab/hid/jiggle", (*Server).handleLabHIDJiggle, routePolicy{MacOnly: true, DuringTrial: true}},
+	{"/api/v1/lab/hid/jiggler", (*Server).handleLabHIDJiggler, routePolicy{MacOnly: true, DuringTrial: true}},
 }
 
 var routePolicies = func() map[string]routePolicy {

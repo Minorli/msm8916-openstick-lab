@@ -199,6 +199,7 @@ struct MenuBarPopoverView: View {
 
     private func headerSubtitle(_ stick: StickDevice) -> String {
         if !stick.isConnected { return "未连接设备" }
+        if stick.isBasebandBooting { return "基带初始化中…" }
         if stick.isSIMMissing { return "未插 SIM 卡 · \(stick.workMode.rawValue)" }
         let roam = stick.isRoaming ? " · 漫游" : ""
         return "\(stick.carrier)\(roam) · \(stick.rf.rsrp) dBm"

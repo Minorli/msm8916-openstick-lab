@@ -4,7 +4,7 @@
 
 # MySticks
 
-> **v1.3.2**（[v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2) · [全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 支持与 Mac Clash/VPN TUN 友好并行及精准冲突告警、修复 Debian 13 (`NM 1.52`) + `wcn36xx` 热点 PMF 冲突、精简备用棒 UI 并保留新棒只读配对，构建完成后自动原子安装至 `/Applications/MySticks.app`。
+> **v1.3.4**（[v1.3.4 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.4) · [全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 新增 7 项防抖智能告警（高温 / 月流量阶段 / 流量突增 / 忘关全量 4G / 数据漫游 / 极弱信号 / 回家隧道失联）、冷启动「基带初始化」友好状态、开发者「硬件实验箱」（USB HID 防锁屏鼠标 / 16 MB 应急 U 盘 / QMI 基站邻区探测）、PM8916 硬件看门狗与物理按键接管、`bam-dmux` 防休眠根治与后台低内存驻留。
 >
 > 历史发布：[v1.3.0/1.3.1](../docs/RELEASE_1.3.md) · [v1.0.2–1.2.0](../docs/RELEASE_1.2.md) · [v1.0.1](../docs/RELEASE_1.0.1.md) · [v1.0.0](../docs/RELEASE_1.0.md) · [出行助手使用说明](../docs/ITERATION_0.8.md)。
 
@@ -56,7 +56,8 @@
 | **SIM 通路软切** | 基于板载 `sim:{en,sel,en2,sel2}` GPIO 在外置实体卡槽与板载贴片卡间切换 | ✅ 双棒 12 组组合 + 6.12.1 DTB 实测 |
 | **本地 SOCKS5 分流** | 通过 `stickd` 内建 Go SOCKS5 + `adb forward` 暴露 `127.0.0.1:10808` | ✅ RFC 1928 握手通过 |
 | **短信与通话** | 仿原生「信息」气泡界面 + AES-GCM 加密持久化归档 + 验证码提取 + Bark/Webhook 推送 + macOS 通知；拨号盘与语音能力边界说明 | ✅ 1917 联通实卡短信全链路验收 |
-| **Agent 生命周期** | 三校验同步（`bundle_sha256` + 磁盘哈希 + 内存 `/healthz`）、无人值守自动升级、故障自动回滚、新棒 eMMC 硬件指纹只读配对、干净卸载 | ✅ `1.3.1 → 1.3.2` 自动升级实测 |
+| **Agent 生命周期** | 三校验同步（`bundle_sha256` + 磁盘哈希 + 内存 `/healthz`）、`KillMode=process` 快速热更、故障自动回滚、新棒 eMMC 硬件指纹只读配对、干净卸载 | ✅ `1.3.3 → 1.3.4` 自动升级实测 |
+| **硬件实验箱与智能告警** | 复合 USB HID 防锁屏鼠标（测试 + 45s 自动微移）、16 MB FAT16 应急 U 盘（RO/RW）、QMI 基站与邻区探测；7 项防抖 macOS 通知告警与冷启动友好状态 | ✅ 1917 实机 + 27 项单测全通过 |
 | **防变砖与安全护盾** | 无电池 RTC 自动对时（误差 ≤1s）、一键在线备份 `fsg/fsc/modemst1/modemst2` 至本机 Application Support、eMMC 闪存延寿（`journald` 内存模式）、热点 Web PIN 保护 | ✅ 1917 & 1679 全部实机验收 |
 | **自动化与隧道闭环** | 优先 `stickd` HTTP 毫秒直连、Mac 休眠唤醒自恢复、随 Mac Wi-Fi 断网自动切换 4G 接管（`NWPathMonitor`，零改 Mac 设置）、WireGuard 管理、短信归档与 Bark/Webhook 推送、eUICC `lpac` 接口 | ✅ 已完成并验证 |
 

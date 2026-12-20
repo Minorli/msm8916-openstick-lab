@@ -74,6 +74,25 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(req)
     }
 
+    func postHighTemperatureWarning(stickLabel: String, tempC: Double) {
+        postSmartAlert(
+            id: "mysticks.thermal.\(stickLabel)",
+            title: "设备温度偏高 · \(stickLabel)",
+            body: String(format: "当前机身温度 %.1f°C，请移至通风处，避免置于密闭包内或暴晒。", tempC)
+        )
+    }
+
+    func postSmartAlert(id: String, title: String, body: String) {
+        guard isAppBundle else { return }
+        setupIfPossible()
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,

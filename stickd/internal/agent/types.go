@@ -4,7 +4,7 @@ import "time"
 
 // AgentVersion and ProtocolVersion are injected or bumped on release.
 var (
-	AgentVersion    = "1.3.3"
+	AgentVersion    = "1.3.4"
 	ProtocolVersion = 1
 	BinarySHA256    = "dev"
 )
@@ -45,6 +45,9 @@ func DefaultCapabilities() []string {
 		"euicc.lpac",
 		"hw.watchdog",
 		"hw.button",
+		"lab.hid",
+		"lab.mass_storage",
+		"lab.cell_location",
 	}
 }
 
@@ -115,9 +118,14 @@ type StatusSnapshot struct {
 	ThermalZones      map[string]float64 `json:"thermal_zones,omitempty"`
 	Voltage           *float64           `json:"voltage_v,omitempty"`
 	Current           *float64           `json:"current_a,omitempty"`
-	WatchdogActive    bool               `json:"watchdog_active"`
-	WatchdogTimeout   int                `json:"watchdog_timeout_sec,omitempty"`
-	HWButtonReady     bool               `json:"hw_button_ready"`
+	WatchdogActive       bool               `json:"watchdog_active"`
+	WatchdogTimeout      int                `json:"watchdog_timeout_sec,omitempty"`
+	HWButtonReady        bool               `json:"hw_button_ready"`
+	BamDmuxNoPM          bool               `json:"bam_dmux_nopm"`
+	USBHIDActive         bool               `json:"usb_hid_active"`
+	HIDJigglerActive     bool               `json:"hid_jiggler_active"`
+	USBMassStorageActive bool               `json:"usb_mass_storage_active"`
+	USBMassStorageRO     bool               `json:"usb_mass_storage_ro"`
 	IPv6              string   `json:"wwan_ipv6"`
 
 	CollectedAt         time.Time           `json:"collected_at"`

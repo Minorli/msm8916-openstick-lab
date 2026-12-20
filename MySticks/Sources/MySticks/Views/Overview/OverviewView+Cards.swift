@@ -111,6 +111,7 @@ extension OverviewView {
     var primaryStatusText: String {
         if !stick.isConnected { return "离线" }
         if stick.airplaneMode { return "飞行模式" }
+        if stick.isBasebandBooting { return "基带初始化" }
         if stick.isSIMMissing { return "未插卡" }
         if !stick.dataAllowed { return "数据已关" }
         if !stick.dataEnabled { return "等待连接" }
@@ -119,12 +120,14 @@ extension OverviewView {
 
     var primaryStatusColor: Color {
         if !stick.isConnected { return .secondary }
+        if stick.isBasebandBooting { return .blue }
         if stick.airplaneMode || stick.isSIMMissing || !stick.dataEnabled { return .orange }
         return .green
     }
 
     var networkSummaryLine: String {
         if !stick.isConnected { return "未检测到已连接的设备" }
+        if stick.isBasebandBooting { return "正在冷启动初始化基带并自动搜网，通常需 15–30 秒…" }
         var parts = [stick.carrier]
         if !stick.isSIMMissing && !stick.rf.band.isEmpty && stick.rf.band != "—" {
             parts.append(stick.rf.band)

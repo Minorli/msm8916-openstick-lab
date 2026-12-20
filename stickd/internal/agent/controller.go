@@ -20,6 +20,7 @@ type Controller struct {
 	Config           *ConfigStore
 	timeline         Timeline
 	trial            TrialManager
+	jiggler          hidJiggler
 	AirplaneMode     bool
 	UserDisabledData bool
 }

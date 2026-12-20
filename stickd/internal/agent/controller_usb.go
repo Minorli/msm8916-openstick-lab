@@ -136,9 +136,10 @@ fi
 	if err := writeAtomic(usbSwitchScript, []byte(script), 0o700); err != nil {
 		return err
 	}
-	_, _ = c.Runner.Run(ctx, "systemctl", "reset-failed", "mysticks-usb-switch")
+	// Use a unique transient unit name because adbd -D stays inside the previous unit's cgroup until replaced.
 	// Invoke via /bin/sh because Debian 13 mounts /run with noexec (direct exec fails with 203/EXEC).
-	_, err := c.Runner.Run(ctx, "systemd-run", "-p", "KillMode=none", "--unit=mysticks-usb-switch", "--collect", "/bin/sh", usbSwitchScript)
+	unit := fmt.Sprintf("mysticks-usb-switch-%d", time.Now().UnixNano())
+	_, err := c.Runner.Run(ctx, "systemd-run", "-p", "KillMode=none", "--unit="+unit, "--collect", "/bin/sh", usbSwitchScript)
 	return err
 }
 

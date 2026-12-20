@@ -19,6 +19,11 @@ final class StickStore {
             syncMenuBarPresentation()
         }
     }
+    var smartAlertsEnabled: Bool = UserDefaults.standard.object(forKey: "mysticks.smartAlerts") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(smartAlertsEnabled, forKey: "mysticks.smartAlerts") }
+    }
+    var cellLocation: [String: CellLocationReport] = [:]
+    var isProbingCellLocation: Bool = false
     var menuBarIconName: String = "cellularbars"
     var menuBarSpeedText: String? = nil
     var demoModeEnabled: Bool = false
@@ -78,6 +83,7 @@ final class StickStore {
     @ObservationIgnored private var isMainWindowVisible: Bool = false
     @ObservationIgnored private var isMenuBarPopoverVisible: Bool = false
     @ObservationIgnored private var lastPollCompletedAt: Date = .distantPast
+    @ObservationIgnored let alertEngine = SmartAlertEngine()
 
     init(startServices: Bool = true) {
         let initial = StickStore.makeInitialSticks()

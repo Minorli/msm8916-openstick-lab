@@ -444,6 +444,11 @@ struct StickDevice: Identifiable, Hashable {
     var watchdogActive: Bool = false
     var watchdogTimeoutSec: Int = 0
     var hwButtonReady: Bool = false
+    var bamDmuxNoPM: Bool = false
+    var usbHIDActive: Bool = false
+    var hidJigglerActive: Bool = false
+    var usbMassStorageActive: Bool = false
+    var usbMassStorageRO: Bool = true
     var memoryUsedMB: Int
     var memoryTotalMB: Int
     var monthlyUsedGB: Double
@@ -480,6 +485,12 @@ struct StickDevice: Identifiable, Hashable {
 
     var isRoaming: Bool {
         registrationState.lowercased() == "roaming"
+    }
+
+    /// True during the first 90 seconds after cold boot while MSM8916 baseband initializes or auto-heals.
+    var isBasebandBooting: Bool {
+        isConnected && isLiveHardware && uptimeSeconds > 0 && uptimeSeconds < 90 && !airplaneMode &&
+        (modemState == "unknown" || modemState == "initializing" || (modemState == "failed" && modemFailedReason == "sim-missing"))
     }
 
     var registrationLabel: String {

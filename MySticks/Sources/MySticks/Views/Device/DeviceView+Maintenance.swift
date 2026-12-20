@@ -116,7 +116,7 @@ extension DeviceView {
             .toggleStyle(.switch)
             .disabled(!stick.isLiveHardware)
 
-            if stick.isConnected && (!stick.thermalZones.isEmpty || stick.watchdogActive || stick.hwButtonReady) {
+            if stick.isConnected && (!stick.thermalZones.isEmpty || stick.watchdogActive || stick.hwButtonReady || stick.bamDmuxNoPM) {
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     if !stick.thermalZones.isEmpty {
@@ -149,6 +149,16 @@ extension DeviceView {
                             Image(systemName: "button.programmable")
                                 .foregroundStyle(.blue)
                             Text("机身按键已接管：短按切熄灯 · 双击切回家全局 · 长按 2.5s 切热点")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if stick.bamDmuxNoPM {
+                        HStack(spacing: 8) {
+                            Image(systemName: "bolt.shield.fill")
+                                .foregroundStyle(.teal)
+                            Text("基带通道保活已生效（bam-dmux 禁止自动休眠，规避 6.12 内核偶发断流）")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

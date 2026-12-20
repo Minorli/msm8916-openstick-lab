@@ -251,4 +251,63 @@ extension StickStore {
             self.isLoadingStickLogs = false
         }
     }
+
+    // MARK: - Hardware Lab (USB HID / Mass Storage / QMI Cell Location)
+
+    func setLabUSBGadget(hid: Bool, massStorage: Bool, readOnly: Bool, for id: String) {
+        guard !demoModeEnabled else { showToast("演示模式不会修改 USB 设备"); return }
+        let parts = [hid ? "HID 鼠标" : nil, massStorage ? (readOnly ? "只读 U 盘" : "可写 U 盘") : nil].compactMap { $0 }
+        let label = parts.isEmpty ? "恢复纯净 USB 网卡模式" : "启用复合 USB：\(parts.joined(separator: " + "))"
+        runHardwareAction(stickID: id, label: label) {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.setLabUSBGadget(hid: hid, massStorage: massStorage, readOnly: readOnly, for: id)
+        }
+    }
+
+    func jiggleHIDOnce(for id: String) {
+        guard !demoModeEnabled else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.jiggleHID(for: id)
+                self.appendLog(to: id, level: .ok, message: "已向宿主机发送一次 1px HID 光标微移")
+                self.showToast("已发送一次 HID 光标微移")
+            } catch {
+                self.appendLog(to: id, level: .warn, message: "HID 微移失败：\(error.localizedDescription)")
+                self.showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    func toggleHIDJiggler(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.hidJigglerActive
+        guard !demoModeEnabled else {
+            updateStick(id) { $0.hidJigglerActive = target }
+            return
+        }
+        runHardwareAction(stickID: id, label: target ? "开启自动防锁屏微移（45s）" : "关闭自动防锁屏微移") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.setHIDJiggler(enabled: target, for: id)
+        }
+    }
+
+    func probeCellLocation(for id: String) {
+        guard !demoModeEnabled else { return }
+        isProbingCellLocation = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isProbingCellLocation = false }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                let report = try await self.httpClient.fetchCellLocation(for: id)
+                self.cellLocation[id] = report
+                self.appendLog(to: id, level: .ok, message: "基站探测完成：\(report.band) PCI \(report.servingPCI)，共 \(report.neighbors.count) 个小区")
+            } catch {
+                self.appendLog(to: id, level: .warn, message: "基站探测失败：\(error.localizedDescription)")
+                self.showToast("基站探测失败：\(error.localizedDescription)")
+            }
+        }
+    }
 }

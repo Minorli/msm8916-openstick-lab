@@ -215,6 +215,7 @@ private struct StickSidebarRow: View {
 
     private var dotColor: Color {
         if !stick.isConnected { return .secondary.opacity(0.45) }
+        if stick.isBasebandBooting { return .blue }
         if stick.airplaneMode || stick.isSIMMissing || !stick.dataEnabled { return .orange }
         return .green
     }
@@ -222,6 +223,7 @@ private struct StickSidebarRow: View {
     private var statusSubtitle: String {
         if !stick.isConnected { return "离线" }
         if stick.airplaneMode { return "飞行模式" }
+        if stick.isBasebandBooting { return "基带初始化中…" }
         if stick.isSIMMissing { return "无 SIM 卡" }
         if !stick.dataAllowed { return "\(stick.carrier) · 数据关" }
         if stick.isRoaming { return "\(stick.carrier) · 漫游" }

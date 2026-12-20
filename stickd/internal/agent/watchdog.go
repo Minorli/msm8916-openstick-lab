@@ -39,10 +39,41 @@ func ClassifyPowerSource(udcState string) string {
 	}
 }
 
+// keepBamDmuxAwake disables Linux runtime PM autosuspend on Qualcomm bam-dmux,
+// preventing mainline 6.12 "bam-dmux: Failed to resume: -22" EAGAIN wedges on wwan0.
+func keepBamDmuxAwake() bool {
+	matches, err := filepath.Glob("/sys/bus/platform/devices/*bam-dmux*/power/control")
+	if err != nil || len(matches) == 0 {
+		return false
+	}
+	ok := false
+	for _, p := range matches {
+		if err := os.WriteFile(p, []byte("on\n"), 0o644); err == nil {
+			ok = true
+		} else if raw, rerr := os.ReadFile(p); rerr == nil && strings.TrimSpace(string(raw)) == "on" {
+			ok = true
+		}
+	}
+	return ok
+}
+
+func readBamDmuxNoPM() bool {
+	matches, _ := filepath.Glob("/sys/bus/platform/devices/*bam-dmux*/power/control")
+	for _, p := range matches {
+		if raw, err := os.ReadFile(p); err == nil && strings.TrimSpace(string(raw)) == "on" {
+			return true
+		}
+	}
+	return false
+}
+
 // StartPowerBankWatchdog monitors UDC state. When powered by a power bank / charger
 // (no USB host enumeration for 15+ seconds), it automatically ensures the 2.4GHz Wi-Fi
 // AP ("WIFI") is active so the user is never stranded without hotspot access outdoors.
 func StartPowerBankWatchdog(ctx context.Context, ctrl *Controller) {
+	if keepBamDmuxAwake() {
+		log.Printf("[watchdog] disabled bam-dmux runtime autosuspend (power/control=on)")
+	}
 	go func() {
 		// Allow initial boot/USB enumeration to settle
 		select {
@@ -299,8 +330,21 @@ func (s *Server) guard(ctx context.Context) {
 				var live StatusSnapshot
 				parseModemKV(out, &live)
 				if err == nil && live.ModemState == snap.ModemState {
+					keepBamDmuxAwake()
 					c.timeline.add("蜂窝承载异常，尝试重新连接")
-					_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
+					upOut, upErr := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
+					if upErr != nil && (strings.Contains(upOut, "could not be readied") || strings.Contains(upOut, "config-failed")) && time.Now().After(heal) {
+						log.Printf("[modem-heal] bearer activation wedged (%s); cycling modem operating mode and ModemManager", strings.TrimSpace(upOut))
+						c.timeline.add("蜂窝数据通道异常，正在重置基带恢复")
+						_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-set-operating-mode=low-power")
+						time.Sleep(1200 * time.Millisecond)
+						_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-set-operating-mode=online")
+						time.Sleep(2 * time.Second)
+						_, _ = c.Runner.Run(ctx, "systemctl", "restart", "ModemManager")
+						time.Sleep(7 * time.Second)
+						_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
+						heal = time.Now().Add(10 * time.Minute)
+					}
 					retry = time.Now().Add(time.Minute << min(failures-1, 4))
 				}
 			}

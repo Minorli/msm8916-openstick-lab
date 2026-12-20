@@ -122,3 +122,147 @@ import Testing
     store.setMenuBarPopoverVisible(false)
     #expect(store.currentPollInterval == .seconds(10))
 }
+
+@MainActor @Test func basebandBootingGraceWindow() {
+    var stick = StickStore.makePlaceholderStick(id: "t3", nickname: "wifi-1917")
+    stick.isConnected = true
+    stick.isLiveHardware = true
+    stick.modemState = "failed"
+    stick.modemFailedReason = "sim-missing"
+    stick.uptimeSeconds = 25
+    #expect(stick.isSIMMissing)
+    #expect(stick.isBasebandBooting)
+
+    stick.uptimeSeconds = 100
+    #expect(stick.isSIMMissing)
+    #expect(!stick.isBasebandBooting)
+
+    stick.uptimeSeconds = 20
+    stick.modemState = "connected"
+    stick.modemFailedReason = "none"
+    #expect(!stick.isSIMMissing)
+    #expect(!stick.isBasebandBooting)
+}
+
+@Test func smartAlertsThermalAndQuotaAndBurst() {
+    let engine = SmartAlertEngine()
+    let t0 = Date(timeIntervalSince1970: 1_765_756_800)
+
+    func snap(
+        tempC: Double? = 50,
+        usedGB: Double = 1,
+        limitGB: Double = 20,
+        bytes: UInt64 = 10_000_000,
+        full4G: Bool = false,
+        wifi: Bool = true,
+        roaming: Bool = false,
+        rsrp: Int = -95,
+        wgDown: Bool = false
+    ) -> SmartAlertEngine.Snapshot {
+        SmartAlertEngine.Snapshot(
+            stickID: "wifi-1917",
+            label: "wifi-1917",
+            simKey: "sim-1",
+            temperatureC: tempC,
+            monthlyUsedGB: usedGB,
+            monthlyLimitGB: limitGB,
+            totalCellularBytes: bytes,
+            dataEnabled: true,
+            isRoaming: roaming,
+            rsrp: rsrp,
+            freshRF: true,
+            homeRoutingMode: full4G ? .full4GAndHome : .splitHomeOnly,
+            macWiFiOnline: wifi,
+            wgConfigured: true,
+            wgActive: true,
+            homeReachable: wgDown ? false : true
+        )
+    }
+
+    // Thermal requires 30s sustain
+    #expect(engine.evaluate(snap(tempC: 79.0), now: t0).isEmpty)
+    #expect(engine.evaluate(snap(tempC: 79.5), now: t0.addingTimeInterval(20)).isEmpty)
+    let thermalAlerts = engine.evaluate(snap(tempC: 80.2), now: t0.addingTimeInterval(35))
+    #expect(thermalAlerts.map(\.id) == ["mysticks.thermal.wifi-1917"])
+    // Cooldown prevents repeat within 15m
+    #expect(engine.evaluate(snap(tempC: 81.0), now: t0.addingTimeInterval(60)).isEmpty)
+    // Drop below 72 resets sustain window
+    #expect(engine.evaluate(snap(tempC: 70.0), now: t0.addingTimeInterval(1000)).isEmpty)
+    #expect(engine.evaluate(snap(tempC: 79.0), now: t0.addingTimeInterval(1010)).isEmpty)
+    #expect(engine.evaluate(snap(tempC: 79.0), now: t0.addingTimeInterval(1045)).map(\.id) == ["mysticks.thermal.wifi-1917"])
+
+    // Quota jump straight to 92% fires 90% once without also firing 75%
+    let q90 = engine.evaluate(snap(usedGB: 18.4, limitGB: 20), now: t0.addingTimeInterval(1100))
+    #expect(q90.map(\.id) == ["mysticks.quota.wifi-1917.90"])
+    #expect(engine.evaluate(snap(usedGB: 18.6, limitGB: 20), now: t0.addingTimeInterval(1110)).isEmpty)
+    let q100 = engine.evaluate(snap(usedGB: 20.1, limitGB: 20), now: t0.addingTimeInterval(1120))
+    #expect(q100.map(\.id) == ["mysticks.quota.wifi-1917.100"])
+
+    // Burst drain >= 150 MiB in < 3m
+    #expect(engine.evaluate(snap(bytes: 50_000_000), now: t0.addingTimeInterval(2000)).isEmpty)
+    let burst = engine.evaluate(snap(bytes: 50_000_000 + 160 * 1_048_576), now: t0.addingTimeInterval(2090))
+    #expect(burst.map(\.id) == ["mysticks.burst.wifi-1917"])
+    // 30m cooldown suppresses immediate re-fire
+    #expect(engine.evaluate(snap(bytes: 50_000_000 + 350 * 1_048_576), now: t0.addingTimeInterval(2150)).isEmpty)
+}
+
+@Test func smartAlertsFull4GRoamingWeakSignalAndHomeWG() {
+    let engine = SmartAlertEngine()
+    let t0 = Date(timeIntervalSince1970: 1_765_756_800)
+
+    func snap(
+        full4G: Bool = false,
+        wifi: Bool = true,
+        roaming: Bool = false,
+        rsrp: Int = -95,
+        wgDown: Bool = false
+    ) -> SmartAlertEngine.Snapshot {
+        SmartAlertEngine.Snapshot(
+            stickID: "wifi-1917",
+            label: "wifi-1917",
+            simKey: "sim-2",
+            temperatureC: 48,
+            monthlyUsedGB: 1,
+            monthlyLimitGB: 20,
+            totalCellularBytes: 1_000_000,
+            dataEnabled: true,
+            isRoaming: roaming,
+            rsrp: rsrp,
+            freshRF: true,
+            homeRoutingMode: full4G ? .full4GAndHome : .splitHomeOnly,
+            macWiFiOnline: wifi,
+            wgConfigured: true,
+            wgActive: true,
+            homeReachable: wgDown ? false : true
+        )
+    }
+
+    // Forgotten full-4G while Wi-Fi online (>= 15m)
+    #expect(engine.evaluate(snap(full4G: true, wifi: true), now: t0).isEmpty)
+    #expect(engine.evaluate(snap(full4G: true, wifi: true), now: t0.addingTimeInterval(14 * 60)).isEmpty)
+    #expect(engine.evaluate(snap(full4G: true, wifi: true), now: t0.addingTimeInterval(15 * 60 + 5)).map(\.id) == ["mysticks.full4g.wifi-1917"])
+
+    // Roaming fires once per roaming session
+    #expect(engine.evaluate(snap(roaming: true), now: t0.addingTimeInterval(2000)).map(\.id) == ["mysticks.roaming.wifi-1917"])
+    #expect(engine.evaluate(snap(roaming: true), now: t0.addingTimeInterval(2010)).isEmpty)
+    #expect(engine.evaluate(snap(roaming: false), now: t0.addingTimeInterval(2020)).isEmpty)
+    #expect(engine.evaluate(snap(roaming: true), now: t0.addingTimeInterval(2030)).map(\.id) == ["mysticks.roaming.wifi-1917"])
+
+    // Weak signal <= -118 dBm for >= 2m
+    #expect(engine.evaluate(snap(rsrp: -120), now: t0.addingTimeInterval(3000)).isEmpty)
+    #expect(engine.evaluate(snap(rsrp: -119), now: t0.addingTimeInterval(3125)).map(\.id) == ["mysticks.signal.wifi-1917"])
+
+    // Home WG tunnel outage >= 2m
+    #expect(engine.evaluate(snap(wgDown: true), now: t0.addingTimeInterval(4000)).isEmpty)
+    #expect(engine.evaluate(snap(wgDown: true), now: t0.addingTimeInterval(4125)).map(\.id) == ["mysticks.homewg.wifi-1917"])
+}
+
+@Test func cellLocationReportDecodes() throws {
+    let json = #"{"checked_at":1765756800,"plmn":"46001","tac":"12345","global_cell_id":"67890","earfcn":1650,"band":"LTE B3","serving_pci":128,"loc_engine_lock":"none","neighbors":[{"pci":128,"earfcn":1650,"rsrp":-92.4,"rsrq":-9.1,"rssi":-65.0,"scope":"serving"},{"pci":204,"earfcn":1650,"rsrp":-104.2,"rsrq":-12.3,"rssi":-74.5,"scope":"intra"}]}"#
+    let report = try JSONDecoder().decode(CellLocationReport.self, from: Data(json.utf8))
+    #expect(report.plmn == "46001")
+    #expect(report.servingPCI == 128)
+    #expect(report.neighbors.count == 2)
+    #expect(report.neighbors[0].scopeLabel == "服务小区")
+    #expect(report.neighbors[1].scopeLabel == "同频邻区")
+}
