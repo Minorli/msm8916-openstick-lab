@@ -19,7 +19,16 @@ struct TravelView: View {
                 history
             }.padding(20)
         }
-        .onChange(of:stick.id) { _,_ in store.dnsResult = ""; domain = ""; timelinePage = 0 }
+        .onAppear {
+            store.loadPersistedStickPrefs(for: stick.id)
+            domain = store.testDomain(for: stick.id)
+        }
+        .onChange(of: stick.id) { _, newID in
+            store.dnsResult = ""
+            store.loadPersistedStickPrefs(for: newID)
+            domain = store.testDomain(for: newID)
+            timelinePage = 0
+        }
     }
     private func state(_ value:Bool?) -> String {
         guard let value else { return "待验证" }
@@ -88,7 +97,8 @@ struct TravelView: View {
             if !stick.wwanIPv6.isEmpty { Text("蜂窝 IPv6  \(stick.wwanIPv6)").font(.caption).textSelection(.enabled) }
             Text("按 IPv4 目标查询系统路由。家庭目标 \(stick.paths.target.isEmpty ? "未设置" : stick.paths.target)，未验证 IPv6 隧道。").font(.caption).foregroundStyle(.secondary)
             HStack {
-                TextField("家庭域名，如 nas.home.arpa",text:$domain)
+                TextField("家庭域名，如 nas.home.arpa", text: $domain)
+                    .onChange(of: domain) { _, v in store.setTestDomain(v, for: stick.id) }
                 Button("用 Mac 解析") { store.checkDomain(domain) }.disabled(domain.isEmpty || store.demoModeEnabled)
                 Text(store.dnsResult).font(.caption)
             }
@@ -150,15 +160,21 @@ struct TravelView: View {
     }
     private var failover: some View {
         PanelCard("断网自动接管","arrow.triangle.swap") {
-            Toggle("Mac 断开 Wi-Fi 后自动使用 4G",isOn:$store.autoSwitch4GOnWiFiLoss)
-            Stepper("本次自动接管预算  \(store.autoBudgetMB) MB",value:$store.autoBudgetMB,in:100...10000,step:100)
-            Text("漫游时不自动接管。预算由 Mac 运行期间检查，可能延迟，不能作为运营商硬限额。")
+            Toggle("Mac 断开 Wi-Fi 后自动使用 4G", isOn: Binding(
+                get: { store.autoFailoverEnabled(for: stick.id) },
+                set: { store.setAutoFailover($0, for: stick.id) }
+            ))
+            Stepper("本次自动接管预算  \(store.autoBudgetMB(for: stick.id)) MB", value: Binding(
+                get: { store.autoBudgetMB(for: stick.id) },
+                set: { store.setAutoBudgetMB($0, for: stick.id) }
+            ), in: 100...10000, step: 100)
+            Text("按当前棒子独立持久化保存。漫游时不自动接管；预算由 Mac 运行期间检查，不能作为运营商硬限额。")
                 .font(.caption).foregroundStyle(.secondary)
             if !store.assistantNote.isEmpty { Text(store.assistantNote).foregroundStyle(.blue) }
         }
     }
     private var positioning: some View {
-        let samples = store.positions[stick.id] ?? []
+        let samples = store.positionsForStick(stick.id)
         let best = samples.filter{$0.sinr.count >= 4}.max{$0.score < $1.score}
         return PanelCard("摆位对比","antenna.radiowaves.left.and.right") {
             HStack {
@@ -166,7 +182,7 @@ struct TravelView: View {
                 Button(store.measuring ? "采样中…" : "采样 32 秒") {
                     store.measurePosition(location,id:stick.id)
                 }.disabled(location.isEmpty || store.measuring || !stick.isConnected || store.demoModeEnabled)
-                Button("清空") { store.positions[stick.id]=[] }.disabled(store.measuring)
+                Button("清空") { store.clearPositions(for: stick.id) }.disabled(store.measuring)
             }
             Text("使用基带样本，不发起测速。优先选择 SINR 较高、RSRQ 波动较小的位置，至少需要 4 个样本。").font(.caption).foregroundStyle(.secondary)
             ForEach(samples) { item in

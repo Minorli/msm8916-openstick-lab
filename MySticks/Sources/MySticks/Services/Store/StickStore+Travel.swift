@@ -65,9 +65,98 @@ extension StickStore {
                 try? await Task.sleep(for:.seconds(1))
             }
             guard epoch == gen else { return }
-            positions[id,default:[]].append(contentsOf:samples.values)
+            appendPositions(Array(samples.values), for: id)
             if samples.isEmpty { showToast("未获得有效射频样本") }
         }
+    }
+
+    // MARK: - Per-Stick Persistent Preferences
+
+    func loadPersistedStickPrefs(for id: String) {
+        guard !id.isEmpty else { return }
+        let d = UserDefaults.standard
+        if perStickAutoFailover[id] == nil {
+            perStickAutoFailover[id] = d.bool(forKey: "mysticks.autoFailover.\(id)")
+        }
+        if perStickAutoBudgetMB[id] == nil {
+            let saved = d.integer(forKey: "mysticks.autoBudgetMB.\(id)")
+            perStickAutoBudgetMB[id] = saved >= 100 ? saved : 500
+        }
+        if perStickTestDomain[id] == nil {
+            perStickTestDomain[id] = d.string(forKey: "mysticks.testDomain.\(id)") ?? ""
+        }
+        if positions[id] == nil,
+           let data = d.data(forKey: "mysticks.positions.\(id)"),
+           let decoded = try? JSONDecoder().decode([PositionResult].self, from: data) {
+            positions[id] = decoded
+        }
+    }
+
+    func autoFailoverEnabled(for id: String) -> Bool {
+        if let cached = perStickAutoFailover[id] { return cached }
+        return UserDefaults.standard.bool(forKey: "mysticks.autoFailover.\(id)")
+    }
+
+    func setAutoFailover(_ enabled: Bool, for id: String) {
+        guard !id.isEmpty else { return }
+        perStickAutoFailover[id] = enabled
+        guard !demoModeEnabled else { return }
+        UserDefaults.standard.set(enabled, forKey: "mysticks.autoFailover.\(id)")
+    }
+
+    func autoBudgetMB(for id: String) -> Int {
+        if let cached = perStickAutoBudgetMB[id] { return cached }
+        let saved = UserDefaults.standard.integer(forKey: "mysticks.autoBudgetMB.\(id)")
+        return saved >= 100 ? saved : 500
+    }
+
+    func setAutoBudgetMB(_ mb: Int, for id: String) {
+        guard !id.isEmpty else { return }
+        let clamped = max(100, min(10000, mb))
+        perStickAutoBudgetMB[id] = clamped
+        guard !demoModeEnabled else { return }
+        UserDefaults.standard.set(clamped, forKey: "mysticks.autoBudgetMB.\(id)")
+    }
+
+    func testDomain(for id: String) -> String {
+        if let cached = perStickTestDomain[id] { return cached }
+        return UserDefaults.standard.string(forKey: "mysticks.testDomain.\(id)") ?? ""
+    }
+
+    func setTestDomain(_ domain: String, for id: String) {
+        guard !id.isEmpty else { return }
+        perStickTestDomain[id] = domain
+        guard !demoModeEnabled else { return }
+        UserDefaults.standard.set(domain, forKey: "mysticks.testDomain.\(id)")
+    }
+
+    func positionsForStick(_ id: String) -> [PositionResult] {
+        if let cached = positions[id] { return cached }
+        if let data = UserDefaults.standard.data(forKey: "mysticks.positions.\(id)"),
+           let decoded = try? JSONDecoder().decode([PositionResult].self, from: data) {
+            return decoded
+        }
+        return []
+    }
+
+    func appendPositions(_ newItems: [PositionResult], for id: String) {
+        guard !newItems.isEmpty else { return }
+        var list = positionsForStick(id)
+        list.append(contentsOf: newItems)
+        if list.count > 20 {
+            list.removeFirst(list.count - 20)
+        }
+        positions[id] = list
+        guard !demoModeEnabled else { return }
+        if let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: "mysticks.positions.\(id)")
+        }
+    }
+
+    func clearPositions(for id: String) {
+        positions[id] = []
+        guard !demoModeEnabled else { return }
+        UserDefaults.standard.removeObject(forKey: "mysticks.positions.\(id)")
     }
 
     func runPreflight(for id: String) {

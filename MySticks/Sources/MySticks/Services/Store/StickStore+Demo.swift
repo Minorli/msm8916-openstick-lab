@@ -8,9 +8,7 @@ extension StickStore {
         guard !isBusyAction && !isScanningWiFi && runningSpeedTestRegion == nil else { showToast("请等待当前操作完成"); return }
         epoch += 1
         routes.reset()
-        autoSwitch4GOnWiFiLoss = false
         lastHTTPByteSample.removeAll()
-        positions.removeAll()
         stopCallDurationTimer()
         fullProbes.removeAll()
         configRead.removeAll()
@@ -21,6 +19,11 @@ extension StickStore {
             applyDemoData()
             showToast("已开启演示模式")
         } else {
+            perStickAutoFailover.removeAll()
+            perStickAutoBudgetMB.removeAll()
+            perStickTestDomain.removeAll()
+            positions.removeAll()
+            for s in sticks { loadPersistedStickPrefs(for: s.id) }
             showToast("已退出演示模式")
             Task { [weak self] in
                 await self?.pollOnce(showSuccessToast: false)

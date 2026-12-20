@@ -76,8 +76,8 @@ actor PathInspector {
     }
 }
 
-struct PositionResult: Identifiable, Hashable {
-    let id = UUID()
+struct PositionResult: Identifiable, Hashable, Codable {
+    var id = UUID()
     let name: String
     let cell: String
     var sinr: [Double] = []

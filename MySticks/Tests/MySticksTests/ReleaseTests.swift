@@ -280,3 +280,39 @@ import Testing
     #expect(cmd.whitelist == ["13800138000"])
     #expect(cmd.prefix == "#")
 }
+
+@MainActor @Test func perStickSettingsPersistIndependently() {
+    let idA = "test-persist-a-\(UUID().uuidString.prefix(6))"
+    let idB = "test-persist-b-\(UUID().uuidString.prefix(6))"
+    defer {
+        for id in [idA, idB] {
+            UserDefaults.standard.removeObject(forKey: "mysticks.autoFailover.\(id)")
+            UserDefaults.standard.removeObject(forKey: "mysticks.autoBudgetMB.\(id)")
+            UserDefaults.standard.removeObject(forKey: "mysticks.testDomain.\(id)")
+            UserDefaults.standard.removeObject(forKey: "mysticks.positions.\(id)")
+        }
+    }
+
+    let s1 = StickStore(startServices: false)
+    s1.setAutoFailover(true, for: idA)
+    s1.setAutoBudgetMB(1200, for: idA)
+    s1.setTestDomain("nas.home.arpa", for: idA)
+    s1.appendPositions([PositionResult(name: "窗边", cell: "B3 · PCI 338", sinr: [15.0], rsrq: [-9], rsrp: [-88])], for: idA)
+
+    s1.setAutoFailover(false, for: idB)
+    s1.setAutoBudgetMB(300, for: idB)
+
+    // Recreate store to simulate app relaunch
+    let s2 = StickStore(startServices: false)
+    s2.loadPersistedStickPrefs(for: idA)
+    s2.loadPersistedStickPrefs(for: idB)
+    #expect(s2.autoFailoverEnabled(for: idA) == true)
+    #expect(s2.autoBudgetMB(for: idA) == 1200)
+    #expect(s2.testDomain(for: idA) == "nas.home.arpa")
+    #expect(s2.positionsForStick(idA).count == 1)
+    #expect(s2.positionsForStick(idA)[0].name == "窗边")
+
+    #expect(s2.autoFailoverEnabled(for: idB) == false)
+    #expect(s2.autoBudgetMB(for: idB) == 300)
+    #expect(s2.positionsForStick(idB).isEmpty)
+}

@@ -4,7 +4,8 @@
 
 # MSM8916 OpenStick Lab
 
-> **2026-12-21 · [v1.3.5 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.5)（「硬件实验箱」完全体：稀疏 FAT32 U 盘、TTL 伪装、热点限速拉黑、串口救砖、HID 键盘、短信指令与零流量快传）**：
+> **2026-12-21 · [v1.3.6 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.6)（全栈按棒独立持久化 +「硬件实验箱」完全体）**：
+> - **Mac 端按设备独立持久化**：修复「断网自动接管（自动切 4G 开关与接管预算 MB）」、家庭域名解析输入、摆位对比采样记录、上次选中设备与诊断项重启丢失问题，改为按每只棒子独立持久化至 `UserDefaults`（演示模式隔离不污染真实配置）。
 > - **可选容量稀疏 FAT32 应急 U 盘**：支持 **128 MB / 512 MB / 1 GB / 2 GB**（纯 Go 零依赖生成，512 MB 实占仅 ~20 KB，强制保留 ≥1 GB 系统余量），支持只读/可写切换与一键重建。
 > - **`nf_tables` 网络护盾**：一键开启蜂窝出口 **TTL 伪装（65 / 64，含 IPv6 HopLimit）**防运营商热点检测；热点支持 **访客总限速（2/5/10/20 Mbps）**、客户端 MAC/信号/流量透视与一键拉黑踢出。
 > - **USB 复合极客外设**：单端点复合 **HID 鼠标防锁屏 + 硬件键盘输入器**；新增 **USB 虚拟串口救砖口（`usb_f_acm` → `/dev/cu.usbmodem*`）**。
@@ -71,8 +72,8 @@ msm8916-openstick-lab/
 ```
 
 ```text
-Mac (MySticks.app v1.3.5 · 零系统配置 · Clash TUN 友好共存 · 7 项智能告警)
-  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.5 (:17917)
+Mac (MySticks.app v1.3.6 · 零系统配置 · Clash TUN 友好共存 · 7 项智能告警)
+  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.6 (:17917)
   │     ├── Debian 13.8 (Trixie) + Linux 6.12.1 LTS (6 路温度 / PM8916 看门狗 / bam-dmux 保活 / 物理按键)
   │     ├── ModemManager 1.24 / QMI (LTE · 邻区探测 · 白名单短信指令 · SMS归档 · Webhook · Voice · lpac)
   │     ├── NetworkManager 1.52 / nftables (Option 121 分流 · TTL 伪装 · 热点限速/MAC 拉黑 · AP/STA)
@@ -85,11 +86,11 @@ Mac (MySticks.app v1.3.5 · 零系统配置 · Clash TUN 友好共存 · 7 项�
 
 ### 快速开始
 
-1. **全新老旧 Android 棒子从零开始**：按 [从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) 一步步完成 9008 备份刷机与升级（底层 9008 镜像、6.12.1 内核与补丁 DTB 托管于 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)，最新版客户端与优化脚本托管于 [v1.3.5 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.5)）。
+1. **全新老旧 Android 棒子从零开始**：按 [从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) 一步步完成 9008 备份刷机与升级（底层 9008 镜像、6.12.1 内核与补丁 DTB 托管于 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)，最新版客户端与优化脚本托管于 [v1.3.6 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.6)）。
 2. **安装或构建原生 macOS 客户端（自动编译、测试并嵌入 `linux/arm64` 版 `stickd`）**：
 
 ```sh
-# 方式 A：直接从 GitHub Releases 下载 MySticks-1.3.5-macos-arm64.dmg 拖入 /Applications
+# 方式 A：直接从 GitHub Releases 下载 MySticks-1.3.6-macos-arm64.dmg 拖入 /Applications
 # 方式 B：源码编译并自动原子安装到 /Applications/MySticks.app
 cd MySticks
 sh Scripts/build-app.sh release

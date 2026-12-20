@@ -10,7 +10,12 @@ final class StickStore {
         didSet { syncMenuBarPresentation() }
     }
     var selectedStickID: String {
-        didSet { syncMenuBarPresentation() }
+        didSet {
+            syncMenuBarPresentation()
+            if !demoModeEnabled, !selectedStickID.isEmpty {
+                UserDefaults.standard.set(selectedStickID, forKey: "mysticks.selectedStickID")
+            }
+        }
     }
     var selectedSection: SidebarSection = .overview
     var showSpeedInMenuBar: Bool = UserDefaults.standard.object(forKey: "mysticks.menuSpeed") as? Bool ?? true {
@@ -37,7 +42,11 @@ final class StickStore {
     var bannerMessage: String?
     var activeCallNumber: String?
     var activeCallDuration: Int = 0
-    var selectedDiagnosticPreset: DiagnosticPreset = .modemSummary
+    var selectedDiagnosticPreset: DiagnosticPreset = DiagnosticPreset(
+        rawValue: UserDefaults.standard.string(forKey: "mysticks.diagPreset") ?? ""
+    ) ?? .modemSummary {
+        didSet { UserDefaults.standard.set(selectedDiagnosticPreset.rawValue, forKey: "mysticks.diagPreset") }
+    }
     var diagnosticOutput: String = "选择诊断项后点击「运行」以获取设备信息。"
     var isRunningDiagnostic: Bool = false
     var scannedWiFiNetworks: [ScannedWiFiNetwork] = []
@@ -50,14 +59,24 @@ final class StickStore {
     @ObservationIgnored var configRead = Set<String>()
     @ObservationIgnored var archiveRevision: [String: UInt64] = [:]
     @ObservationIgnored var epoch = 0
-    var autoBudgetMB = 500
+    /// Per-stick persisted preferences (backed by UserDefaults so each stick keeps its own settings across restarts).
+    var perStickAutoFailover: [String: Bool] = [:]
+    var perStickAutoBudgetMB: [String: Int] = [:]
+    var perStickTestDomain: [String: String] = [:]
     var positions: [String: [PositionResult]] = [:]
     var measuring = false
     var assistantNote = ""
     var dnsResult = ""
     let routes = RouteCoordinator()
     let inspector = PathInspector()
-    var autoSwitch4GOnWiFiLoss: Bool = false
+    var autoSwitch4GOnWiFiLoss: Bool {
+        get { autoFailoverEnabled(for: selectedStickID) }
+        set { setAutoFailover(newValue, for: selectedStickID) }
+    }
+    var autoBudgetMB: Int {
+        get { autoBudgetMB(for: selectedStickID) }
+        set { setAutoBudgetMB(newValue, for: selectedStickID) }
+    }
     var macWiFiOnline: Bool = true
     var bundledAgentManifest: AgentManifest?
     var speedTestCN: HTTPSpeedTestResult?
@@ -92,7 +111,15 @@ final class StickStore {
     init(startServices: Bool = true) {
         let initial = StickStore.makeInitialSticks()
         self.sticks = initial
-        self.selectedStickID = initial[0].id
+        let savedStick = UserDefaults.standard.string(forKey: "mysticks.selectedStickID")
+        if let savedStick, initial.contains(where: { $0.id == savedStick }) {
+            self.selectedStickID = savedStick
+        } else {
+            self.selectedStickID = initial[0].id
+        }
+        for stick in initial {
+            loadPersistedStickPrefs(for: stick.id)
+        }
         syncMenuBarPresentation()
         guard startServices else { return }
         self.adbAvailable = bridge.findADBPath() != nil

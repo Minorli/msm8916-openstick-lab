@@ -21,10 +21,10 @@ final class RouteCoordinator {
     func evaluate(in store: StickStore) {
         guard !store.demoModeEnabled, !store.isBusyAction, Date().timeIntervalSince(linkChange) > 7,
               Date().timeIntervalSince(lastRouteChange) > 25, store.sticks.allSatisfy({ !$0.isConnected || $0.trialUntil == 0 }) else { return }
-        if let paths = store.activeConnectedStick?.paths,
-           (paths.defaultInterface.hasPrefix("utun") || paths.homeHijackedByTUN),
-           autoRouteOwner == nil && store.autoSwitch4GOnWiFiLoss {
-            store.assistantNote = paths.homeHijackedByTUN
+        if let device = store.activeConnectedStick,
+           (device.paths.defaultInterface.hasPrefix("utun") || device.paths.homeHijackedByTUN),
+           autoRouteOwner == nil && store.autoFailoverEnabled(for: device.id) {
+            store.assistantNote = device.paths.homeHijackedByTUN
                 ? "Mac 虚拟隧道劫持了家庭网段，暂停自动接管"
                 : "检测到全局虚拟隧道接管默认路由，暂停自动接管"
             return
@@ -36,14 +36,17 @@ final class RouteCoordinator {
         guard let device = store.activeConnectedStick, device.isLiveHardware else { return }
         if let owner = autoRouteOwner, let current = store.sticks.first(where: { $0.id == owner && $0.isConnected }) {
             if current.homeRoutingMode != .full4GAndHome { autoRouteOwner = nil; return }
-            let over = current.monthlyUsedGB * 1024 - autoStartMB >= Double(store.autoBudgetMB)
-            if store.macWiFiOnline || !store.autoSwitch4GOnWiFiLoss || over || current.isRoaming || !current.trafficWarning.isEmpty {
-                if over || current.isRoaming || !current.trafficWarning.isEmpty { store.autoSwitch4GOnWiFiLoss = false }
+            let over = current.monthlyUsedGB * 1024 - autoStartMB >= Double(store.autoBudgetMB(for: current.id))
+            let enabled = store.autoFailoverEnabled(for: current.id)
+            if store.macWiFiOnline || !enabled || over || current.isRoaming || !current.trafficWarning.isEmpty {
+                if over || current.isRoaming || !current.trafficWarning.isEmpty {
+                    store.setAutoFailover(false, for: current.id)
+                }
                 verifyAutomaticRoute(current, full: false, in: store)
             }
             return
         }
-        guard store.autoSwitch4GOnWiFiLoss && !store.macWiFiOnline && device.homeRoutingMode == .splitHomeOnly,
+        guard store.autoFailoverEnabled(for: device.id) && !store.macWiFiOnline && device.homeRoutingMode == .splitHomeOnly,
               device.dataAllowed && device.dataEnabled && device.registrationState.lowercased() == "home",
               !device.simKey.isEmpty && device.trafficWarning.isEmpty && !device.homeSubnets.isEmpty,
               device.cellularReachable == true && device.monthlyUsedGB < device.monthlyLimitGB else { return }
@@ -65,7 +68,7 @@ final class RouteCoordinator {
             do {
                 try await Task.sleep(for: .seconds(7))
                 let after = await store.inspector.measure(usb: device.managementIP, target: target)
-                let stillWanted = await MainActor.run { !full || (!store.macWiFiOnline && store.autoSwitch4GOnWiFiLoss) }
+                let stillWanted = await MainActor.run { !full || (!store.macWiFiOnline && store.autoFailoverEnabled(for: id)) }
                 let routeApplied = after.virtualRoute
                     ? (after.physicalDefaultIsUSB == full)
                     : ((after.internet == after.usb) == full && (after.domestic == after.usb) == full)
@@ -81,7 +84,7 @@ final class RouteCoordinator {
                 }
             } catch {
                 try? await store.httpClient.trial(NetworkPlan(action: "rollback"), for: id)
-                if full { await MainActor.run { store.autoSwitch4GOnWiFiLoss = false } }
+                if full { await MainActor.run { store.setAutoFailover(false, for: id) } }
                 throw error
             }
         }
