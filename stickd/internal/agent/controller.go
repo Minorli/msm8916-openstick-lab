@@ -12,6 +12,49 @@ import (
 	"github.com/minorli/msm8916-openstick-lab/stickd/internal/socks5"
 )
 
+type smartHealTracker struct {
+	mu         sync.Mutex
+	count      int
+	lastAt     int64
+	lastReason string
+	dayKey     string
+	dayCount   int
+}
+
+func (h *smartHealTracker) allowDeepHeal(now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	key := now.Format("2006-01-02")
+	if h.dayKey != key {
+		h.dayKey = key
+		h.dayCount = 0
+	}
+	return h.dayCount < 3
+}
+
+func (h *smartHealTracker) record(reason string, deep bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := time.Now()
+	key := now.Format("2006-01-02")
+	if h.dayKey != key {
+		h.dayKey = key
+		h.dayCount = 0
+	}
+	h.count++
+	if deep {
+		h.dayCount++
+	}
+	h.lastAt = now.Unix()
+	h.lastReason = reason
+}
+
+func (h *smartHealTracker) stats() (count int, lastAt int64, lastReason string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.count, h.lastAt, h.lastReason
+}
+
 type Controller struct {
 	Runner           CommandRunner
 	Socks            *socks5.Server
@@ -21,6 +64,9 @@ type Controller struct {
 	timeline         Timeline
 	trial            TrialManager
 	jiggler          hidJiggler
+	labCfg           labConfigStore
+	smsCmd           smsCommandManager
+	smartHeal        smartHealTracker
 	AirplaneMode     bool
 	UserDisabledData bool
 }

@@ -4,7 +4,7 @@ import "time"
 
 // AgentVersion and ProtocolVersion are injected or bumped on release.
 var (
-	AgentVersion    = "1.3.4"
+	AgentVersion    = "1.3.5"
 	ProtocolVersion = 1
 	BinarySHA256    = "dev"
 )
@@ -46,8 +46,14 @@ func DefaultCapabilities() []string {
 		"hw.watchdog",
 		"hw.button",
 		"lab.hid",
+		"lab.hid_keyboard",
 		"lab.mass_storage",
+		"lab.acm_serial",
 		"lab.cell_location",
+		"lab.net_guard",
+		"lab.sms_commands",
+		"lab.file_drop",
+		"lab.smart_heal",
 	}
 }
 
@@ -64,7 +70,11 @@ type HealthResponse struct {
 type ConnectedClient struct {
 	Name       string `json:"name"`
 	IPAddress  string `json:"ip_address"`
+	MAC        string `json:"mac,omitempty"`
 	SignalRSSI int    `json:"signal_rssi"`
+	RxBytes    uint64 `json:"rx_bytes,omitempty"`
+	TxBytes    uint64 `json:"tx_bytes,omitempty"`
+	Blocked    bool   `json:"blocked,omitempty"`
 }
 
 type ScannedWiFi struct {
@@ -126,6 +136,20 @@ type StatusSnapshot struct {
 	HIDJigglerActive     bool               `json:"hid_jiggler_active"`
 	USBMassStorageActive bool               `json:"usb_mass_storage_active"`
 	USBMassStorageRO     bool               `json:"usb_mass_storage_ro"`
+	USBDriveSizeMB       int                `json:"usb_drive_size_mb,omitempty"`
+	USBDriveUsedMB       int                `json:"usb_drive_used_mb,omitempty"`
+	USBACMActive         bool               `json:"usb_acm_active"`
+	TTLFixValue          int                `json:"ttl_fix_value"`
+	HotspotLimitMbps     int                `json:"hotspot_limit_mbps"`
+	BlockedMACs          []string           `json:"blocked_macs,omitempty"`
+	NFTAvailable         bool               `json:"nft_available"`
+	SmartHealEnabled     bool               `json:"smart_heal_enabled"`
+	SmartHealCount       int                `json:"smart_heal_count"`
+	LastSmartHealAt      int64              `json:"last_smart_heal_at,omitempty"`
+	LastSmartHealReason  string             `json:"last_smart_heal_reason,omitempty"`
+	SMSCommandsEnabled   bool               `json:"sms_commands_enabled"`
+	DropzoneFileCount    int                `json:"dropzone_file_count"`
+	DropzoneUsedBytes    uint64             `json:"dropzone_used_bytes"`
 	IPv6              string   `json:"wwan_ipv6"`
 
 	CollectedAt         time.Time           `json:"collected_at"`

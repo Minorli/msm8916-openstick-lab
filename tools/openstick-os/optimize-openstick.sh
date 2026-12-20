@@ -234,6 +234,12 @@ else
   systemctl enable bluetooth.service 2>/dev/null || true
 fi
 
+if ! command -v nft >/dev/null 2>&1 || ! command -v iw >/dev/null 2>&1; then
+  echo "==> 7b. Installing nftables & iw (for TTL spoofing, hotspot guard, and station stats)"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nftables iw 2>/dev/null || true
+  systemctl disable --now nftables 2>/dev/null || true
+fi
+
 if [[ "$HARDEN_SSH" -eq 1 ]]; then
   echo "==> 8. Hardening SSH (key-only auth)"
   if [[ ! -s /home/user/.ssh/authorized_keys ]]; then

@@ -14,6 +14,7 @@ type routePolicy struct {
 	DuringTrial bool // POST may run while a network trial awaits confirmation
 	Public      bool // no PIN or device token required
 	NoLock      bool // POST skips the device check and the command lock
+	RawBody     bool // POST streams binary/file payload without 64KB JSON gate or c.ops lock
 }
 
 type route struct {
@@ -82,8 +83,18 @@ var routeTable = []route{
 
 	{"/api/v1/lab/cell-location", (*Server).handleLabCellLocation, routePolicy{Read: true, MacOnly: true}},
 	{"/api/v1/lab/usb-gadget", (*Server).handleLabUSBGadget, routePolicy{MacOnly: true}},
+	{"/api/v1/lab/usb-drive/rebuild", (*Server).handleLabUSBDriveRebuild, routePolicy{MacOnly: true}},
 	{"/api/v1/lab/hid/jiggle", (*Server).handleLabHIDJiggle, routePolicy{MacOnly: true, DuringTrial: true}},
 	{"/api/v1/lab/hid/jiggler", (*Server).handleLabHIDJiggler, routePolicy{MacOnly: true, DuringTrial: true}},
+	{"/api/v1/lab/hid/type", (*Server).handleLabHIDType, routePolicy{MacOnly: true, DuringTrial: true}},
+	{"/api/v1/lab/ttl", (*Server).handleLabTTL, routePolicy{MacOnly: true, DuringTrial: true}},
+	{"/api/v1/lab/hotspot-guard", (*Server).handleLabHotspotGuard, routePolicy{MacOnly: true, DuringTrial: true}},
+	{"/api/v1/lab/smart-heal", (*Server).handleLabSmartHeal, routePolicy{MacOnly: true, DuringTrial: true}},
+	{"/api/v1/lab/sms-commands", (*Server).handleLabSMSCommands, routePolicy{Read: true, MacOnly: true, DuringTrial: true}},
+	{"/api/v1/files", (*Server).handleFilesList, read},
+	{"/api/v1/files/upload", (*Server).handleFilesUpload, routePolicy{DuringTrial: true, RawBody: true}},
+	{"/api/v1/files/download", (*Server).handleFilesDownload, read},
+	{"/api/v1/files/delete", (*Server).handleFilesDelete, trialSafe},
 }
 
 var routePolicies = func() map[string]routePolicy {

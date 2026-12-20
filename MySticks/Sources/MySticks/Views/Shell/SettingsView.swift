@@ -27,6 +27,19 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("智能告警通知", isOn: $store.smartAlertsEnabled)
+                HStack {
+                    Text("验证通知权限")
+                    Spacer()
+                    Button("发送测试通知") {
+                        SMSNotifier.shared.postSmartAlert(
+                            id: "mysticks.test.\(Int(Date().timeIntervalSince1970))",
+                            title: "MySticks 通知测试",
+                            body: "智能告警通道工作正常（可在 macOS「系统设置 → 通知 → MySticks」调整横幅样式）。"
+                        )
+                        store.showToast("已发送测试通知")
+                    }
+                    .controlSize(.small)
+                }
             } header: {
                 Text("告警与提醒")
             } footer: {

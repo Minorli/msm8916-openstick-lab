@@ -119,19 +119,85 @@ extension ModesNetworkView {
                 }
             }
 
+            if stick.isLiveHardware && stick.supports("lab.net_guard") {
+                Divider()
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("热点访客限速")
+                            .font(.subheadline)
+                        Text(stick.nftAvailable ? "限制热点客户端总转发速率，防止他人后台下载吸干 4G 流量。" : "需棒内安装 nftables 后生效。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("限速", selection: Binding(
+                        get: { stick.hotspotLimitMbps },
+                        set: { store.setHotspotLimit($0, for: stick.id) }
+                    )) {
+                        Text("不限速").tag(0)
+                        Text("2 Mbps").tag(2)
+                        Text("5 Mbps").tag(5)
+                        Text("10 Mbps").tag(10)
+                        Text("20 Mbps").tag(20)
+                    }
+                    .labelsHidden()
+                    .frame(width: 110)
+                    .disabled(!stick.nftAvailable || store.isBusyAction)
+                }
+            }
+
             if !stick.hotspot.connectedClients.isEmpty {
                 Divider()
                 Text("已连接设备（\(stick.hotspot.connectedClients.count)）")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 ForEach(stick.hotspot.connectedClients) { client in
-                    HStack {
-                        Label(client.name, systemImage: "iphone")
+                    HStack(spacing: 8) {
+                        Label(client.name, systemImage: client.blocked ? "hand.raised.slash.fill" : "iphone")
                             .font(.subheadline)
+                            .foregroundStyle(client.blocked ? .red : .primary)
                         Spacer()
-                        Text(client.ipAddress)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(client.ipAddress)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            let totalBytes = client.rxBytes &+ client.txBytes
+                            if !client.mac.isEmpty || totalBytes > 0 {
+                                let traffic = totalBytes > 0 ? " · \(StickDevice.formatDataAmount(mb: Double(totalBytes) / 1_048_576.0))" : ""
+                                let rssi = client.signalRSSI < 0 ? " · \(client.signalRSSI) dBm" : ""
+                                Text("\(client.mac)\(rssi)\(traffic)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        if !client.mac.isEmpty && stick.nftAvailable && stick.supports("lab.net_guard") {
+                            if client.blocked {
+                                Button("解除") { store.unblockHotspotMAC(client.mac, for: stick.id) }
+                                    .controlSize(.mini)
+                                    .disabled(store.isBusyAction)
+                            } else {
+                                Button("拉黑") { store.blockHotspotMAC(client.mac, for: stick.id) }
+                                    .controlSize(.mini)
+                                    .tint(.red)
+                                    .disabled(store.isBusyAction)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !stick.blockedMACs.isEmpty {
+                Divider()
+                Text("已拉黑设备（\(stick.blockedMACs.count)）")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.red)
+                ForEach(stick.blockedMACs, id: \.self) { mac in
+                    HStack {
+                        Text(mac).font(.caption.monospaced())
+                        Spacer()
+                        Button("解除拉黑") { store.unblockHotspotMAC(mac, for: stick.id) }
+                            .controlSize(.mini)
+                            .disabled(store.isBusyAction)
                     }
                 }
             }

@@ -276,6 +276,70 @@ async function runDiag(preset){
   try{const d=await api('/api/v1/diagnostics?preset='+encodeURIComponent(preset));document.getElementById('diagOut').textContent=d.output||'(无输出)';}
   catch(e){document.getElementById('diagOut').textContent='错误: '+e.message;}
 }
+async function loadFiles(){
+  const box=document.getElementById('dropList');
+  if(!box)return;
+  try{
+    const d=await api('/api/v1/files');
+    const files=d.files||[];
+    if(!files.length){box.textContent='暂无文件（剩余 '+fmtBytes(d.free_bytes)+'）';return;}
+    box.replaceChildren();
+    for(const f of files){
+      const row=document.createElement('div');
+      row.className='row';
+      row.style.marginTop='6px';
+      const label=document.createElement('span');
+      label.style.flex='1';
+      label.textContent=f.name+' ('+fmtBytes(f.size)+')';
+      const dl=document.createElement('button');
+      dl.className='sm';
+      dl.textContent='下载';
+      dl.onclick=()=>downloadDropFile(f.name);
+      const del=document.createElement('button');
+      del.className='sm danger';
+      del.textContent='删';
+      del.onclick=()=>deleteDropFile(f.name);
+      row.append(label,dl,del);
+      box.append(row);
+    }
+  }catch(e){box.textContent='读取失败: '+e.message;}
+}
+async function uploadDropFile(){
+  const inp=document.getElementById('dropFile');
+  const file=inp?.files?.[0];
+  if(!file){toast('请先选择文件');return;}
+  const btn=document.getElementById('btnUpload');
+  btn.disabled=true; btn.textContent='上传中…';
+  try{
+    const headers={'Content-Type':'application/octet-stream'};
+    if(lastStatus) headers['X-MySticks-Device']=lastStatus.device_id;
+    if(savedPin) headers['X-MySticks-PIN']=savedPin;
+    const r=await fetch('/api/v1/files/upload?name='+encodeURIComponent(file.name),{method:'POST',headers,body:file});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+    inp.value='';
+    toast('已上传 '+file.name);
+    loadFiles();
+  }catch(e){toast('上传失败: '+e.message);}
+  finally{btn.disabled=false; btn.textContent='上传';}
+}
+async function downloadDropFile(name){
+  try{
+    const headers={};
+    if(savedPin) headers['X-MySticks-PIN']=savedPin;
+    const r=await fetch('/api/v1/files/download?name='+encodeURIComponent(name),{headers});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const blob=await r.blob();
+    const u=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=u; a.download=name; document.body.append(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(u),2000);
+  }catch(e){toast('下载失败: '+e.message);}
+}
+async function deleteDropFile(name){
+  if(!confirm('删除文件「'+name+'」？'))return;
+  try{await api('/api/v1/files/delete',{name});toast('已删除');loadFiles();}catch(e){toast(e.message);}
+}
 const TABS=['status','sms','net','more'];
 function showTab(name){
   if(!TABS.includes(name)) name='status';
@@ -283,6 +347,7 @@ function showTab(name){
     document.getElementById('tab-'+t).hidden = t!==name;
     document.getElementById('tb-'+t).className = t===name ? 'active' : '';
   }
+  if(name==='more') loadFiles();
   if(globalThis.location && location.hash!=='#'+name) history.replaceState(null,'','#'+name);
   return name;
 }

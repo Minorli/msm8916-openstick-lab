@@ -196,11 +196,16 @@ func (s *Server) access(next http.Handler) http.Handler {
 			}
 		}
 		if r.Method == "POST" {
-			if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
-				writeError(w, 415, "仅接受 JSON")
-				return
+			pol := policyFor(r.URL.Path)
+			if pol.RawBody {
+				r.Body = http.MaxBytesReader(w, r.Body, maxDropzoneFileSize+64<<10)
+			} else {
+				if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+					writeError(w, 415, "仅接受 JSON")
+					return
+				}
+				r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -252,6 +257,11 @@ func (s *Server) commandGate(next http.Handler) http.Handler {
 		c := s.Controller
 		if c == nil {
 			writeError(w, 503, "服务未启动")
+			return
+		}
+		if policy.RawBody {
+			// Streaming file uploads enforce auth & device binding without holding c.ops.Lock().
+			next.ServeHTTP(w, r)
 			return
 		}
 		c.ops.Lock()

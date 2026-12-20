@@ -114,6 +114,20 @@ extension StickStore {
                 s.hidJigglerActive = st.hidJigglerActive ?? false
                 s.usbMassStorageActive = st.usbMassStorageActive ?? false
                 s.usbMassStorageRO = st.usbMassStorageRO ?? true
+                s.usbDriveSizeMB = st.usbDriveSizeMB ?? 512
+                s.usbDriveUsedMB = st.usbDriveUsedMB ?? 0
+                s.usbACMActive = st.usbACMActive ?? false
+                s.ttlFixValue = st.ttlFixValue ?? 0
+                s.hotspotLimitMbps = st.hotspotLimitMbps ?? 0
+                s.blockedMACs = st.blockedMACs ?? []
+                s.nftAvailable = st.nftAvailable ?? false
+                s.smartHealEnabled = st.smartHealEnabled ?? true
+                s.smartHealCount = st.smartHealCount ?? 0
+                s.lastSmartHealAt = st.lastSmartHealAt ?? 0
+                s.lastSmartHealReason = st.lastSmartHealReason ?? ""
+                s.smsCommandsEnabled = st.smsCommandsEnabled ?? false
+                s.dropzoneFileCount = st.dropzoneFileCount ?? 0
+                s.dropzoneUsedBytes = st.dropzoneUsedBytes ?? 0
                 s.sensorValues = [st.temperature.map { String(format:"%.1f °C", $0) },
                                   st.voltage.map { String(format:"%.2f V", $0) },
                                   st.current.map { String(format:"%.2f A", $0) }].compactMap { $0 }.joined(separator:"  ·  ")
@@ -137,7 +151,17 @@ extension StickStore {
                 s.hotspot.enabled = st.wifiEnabled
                 s.hotspot.ssid = st.wifiSSID
                 s.hotspot.channel = st.wifiChannel
-                s.hotspot.connectedClients = st.wifiClients.map { ConnectedClient(name:$0.name, ipAddress:$0.ipAddress, signalRSSI:$0.signalRSSI) }
+                s.hotspot.connectedClients = st.wifiClients.map {
+                    ConnectedClient(
+                        name: $0.name,
+                        ipAddress: $0.ipAddress,
+                        mac: $0.mac ?? "",
+                        signalRSSI: $0.signalRSSI,
+                        rxBytes: $0.rxBytes ?? 0,
+                        txBytes: $0.txBytes ?? 0,
+                        blocked: $0.blocked ?? false
+                    )
+                }
                 s.socks5Running = st.socks5Running
                 if let slot = DeviceRegistry().slot(for: stickID) { s.socks5Port = 10808 + slot }
                 s.homeRoutingMode = st.homeRoutingMode == "full" ? .full4GAndHome : .splitHomeOnly

@@ -24,6 +24,10 @@ final class StickStore {
     }
     var cellLocation: [String: CellLocationReport] = [:]
     var isProbingCellLocation: Bool = false
+    var smsCommandConfigs: [String: SMSCommandConfigModel] = [:]
+    var dropzoneFiles: [String: DropzoneListResponse] = [:]
+    var isLoadingDropzone: Bool = false
+    var isUploadingDropzone: Bool = false
     var menuBarIconName: String = "cellularbars"
     var menuBarSpeedText: String? = nil
     var demoModeEnabled: Bool = false

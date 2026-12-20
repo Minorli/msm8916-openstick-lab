@@ -101,6 +101,7 @@ func (s *Server) Start(ctx context.Context) error {
 	} else if cfg.UserDisabledData {
 		_ = c.applyData(ctx, false)
 	}
+	_ = c.ApplyLabNetGuard(ctx)
 	f := &snapshotFeed{ready: make(chan struct{}), refresh: make(chan struct{}, 1), bearerReady: make(chan struct{}, 1)}
 	s.feed = f
 	go func() {
@@ -109,6 +110,27 @@ func (s *Server) Start(ctx context.Context) error {
 			sc, cancel := context.WithTimeout(ctx, 16*time.Second)
 			v := s.Collector.Collect(sc, c.Socks != nil && c.Socks.IsRunning(), s.SOCKS5Port)
 			v.HIDJigglerActive = c.jiggler.isActive()
+			lc := c.labConfig()
+			v.TTLFixValue = lc.TTLFixValue
+			v.HotspotLimitMbps = lc.HotspotLimitMbps
+			v.BlockedMACs = lc.BlockedMACs
+			if v.USBDriveSizeMB == 0 {
+				v.USBDriveSizeMB = validUSBDriveSizeMB(lc.USBDriveSizeMB)
+			}
+			v.SmartHealEnabled = c.smartHealEnabled()
+			v.SmartHealCount, v.LastSmartHealAt, v.LastSmartHealReason = c.smartHeal.stats()
+			v.SMSCommandsEnabled = c.smsCmd.get().Enabled
+			if len(lc.BlockedMACs) > 0 && len(v.WiFiClients) > 0 {
+				blockedSet := map[string]bool{}
+				for _, bm := range lc.BlockedMACs {
+					blockedSet[strings.ToLower(bm)] = true
+				}
+				for i := range v.WiFiClients {
+					if blockedSet[strings.ToLower(v.WiFiClients[i].MAC)] {
+						v.WiFiClients[i].Blocked = true
+					}
+				}
+			}
 			if v.WGActive {
 				out, _ := c.Runner.Run(sc, "wg", "show", "home", "latest-handshakes")
 				v.WGHandshake = latestHandshake(out)
@@ -168,6 +190,7 @@ func (s *Server) Start(ctx context.Context) error {
 			err := s.Collector.archiveOnce(sc, c, s.Config.Get(), s.SMS)
 			cancel()
 			if err == nil {
+				s.processIncomingSMSCommands(ctx, s.SMS.List())
 				err = s.SMS.deliver(ctx, s.Config.Get())
 			}
 			f.mu.Lock()

@@ -6,6 +6,8 @@ struct TravelView: View {
     @State private var preset: TravelPreset = .hotel
     @State private var location = ""
     @State private var domain = ""
+    @State private var timelinePage = 0
+    private let timelinePageSize = 10
 
     var body: some View {
         ScrollView {
@@ -17,7 +19,7 @@ struct TravelView: View {
                 history
             }.padding(20)
         }
-        .onChange(of:stick.id) { _,_ in store.dnsResult = ""; domain = "" }
+        .onChange(of:stick.id) { _,_ in store.dnsResult = ""; domain = ""; timelinePage = 0 }
     }
     private func state(_ value:Bool?) -> String {
         guard let value else { return "待验证" }
@@ -181,13 +183,37 @@ struct TravelView: View {
         }
     }
     private var history: some View {
-        PanelCard("网络时间线","clock.arrow.circlepath") {
-            if stick.networkEvents.isEmpty { Text("暂无变化").foregroundStyle(.secondary) }
-            ForEach(Array(stick.networkEvents.reversed().enumerated()),id:\.offset) { _, event in
-                HStack(spacing:18) {
-                    Text(Date(timeIntervalSince1970:Double(event.at)),format:.dateTime.month().day().hour().minute().second())
-                        .monospacedDigit().foregroundStyle(.secondary)
-                    Text(event.message)
+        let all = Array(stick.networkEvents.reversed())
+        let pageCount = max(1, (all.count + timelinePageSize - 1) / timelinePageSize)
+        let safePage = min(max(0, timelinePage), pageCount - 1)
+        let start = safePage * timelinePageSize
+        let end = min(all.count, start + timelinePageSize)
+        let slice = start < end ? Array(all[start..<end]) : []
+        return PanelCard("网络时间线","clock.arrow.circlepath") {
+            if all.isEmpty {
+                Text("暂无变化").foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(slice.enumerated()), id: \.offset) { _, event in
+                    HStack(spacing: 18) {
+                        Text(Date(timeIntervalSince1970: Double(event.at)), format: .dateTime.month().day().hour().minute().second())
+                            .monospacedDigit().foregroundStyle(.secondary)
+                        Text(event.message)
+                    }
+                }
+                if pageCount > 1 {
+                    Divider()
+                    HStack {
+                        Text("第 \(safePage + 1) / \(pageCount) 页 · 共 \(all.count) 条")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("上一页") { timelinePage = max(0, safePage - 1) }
+                            .controlSize(.small)
+                            .disabled(safePage == 0)
+                        Button("下一页") { timelinePage = min(pageCount - 1, safePage + 1) }
+                            .controlSize(.small)
+                            .disabled(safePage >= pageCount - 1)
+                    }
                 }
             }
         }

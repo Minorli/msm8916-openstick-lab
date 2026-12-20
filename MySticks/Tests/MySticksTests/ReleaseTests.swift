@@ -266,3 +266,17 @@ import Testing
     #expect(report.neighbors[0].scopeLabel == "服务小区")
     #expect(report.neighbors[1].scopeLabel == "同频邻区")
 }
+
+@Test func dropzoneAndSMSCommandModelsDecode() throws {
+    let dropJSON = #"{"files":[{"name":"demo.pdf","size":1048576,"mod_time":1765756800}],"total_bytes":1048576,"free_bytes":5368709120}"#
+    let drop = try JSONDecoder().decode(DropzoneListResponse.self, from: Data(dropJSON.utf8))
+    #expect(drop.files.count == 1)
+    #expect(drop.files[0].name == "demo.pdf")
+    #expect(drop.totalBytes == 1_048_576)
+
+    let cmdJSON = ##"{"enabled":true,"whitelist":["13800138000"],"prefix":"#"}"##
+    let cmd = try JSONDecoder().decode(SMSCommandConfigModel.self, from: Data(cmdJSON.utf8))
+    #expect(cmd.enabled)
+    #expect(cmd.whitelist == ["13800138000"])
+    #expect(cmd.prefix == "#")
+}

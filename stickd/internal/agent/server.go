@@ -40,15 +40,23 @@ func assembleWebUI() []byte {
 }
 
 type Server struct {
-	feed       *snapshotFeed
-	attempts   pinLimiter
-	Collector  *Collector
-	Controller *Controller
-	Config     *ConfigStore
-	SMS        *SMSStore
-	Traffic    *TrafficTracker
-	StartedAt  time.Time
-	SOCKS5Port int
+	feed        *snapshotFeed
+	attempts    pinLimiter
+	Collector   *Collector
+	Controller  *Controller
+	Config      *ConfigStore
+	SMS         *SMSStore
+	Traffic     *TrafficTracker
+	DropzoneDir string
+	StartedAt   time.Time
+	SOCKS5Port  int
+}
+
+func (s *Server) latestSnapshot() StatusSnapshot {
+	if s.feed != nil {
+		return s.feed.get()
+	}
+	return StatusSnapshot{}
 }
 
 type statusCaptureWriter struct {

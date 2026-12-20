@@ -11,6 +11,13 @@ struct DeviceView: View {
     @State var showHardwareLab: Bool = false
     @State var showAdvancedTools: Bool = false
     @State var showEventLog: Bool = false
+    @State var hidTypeDraft: String = ""
+    @State var hidTypeEnter: Bool = true
+    @State var driveSizeDraft: Int = 512
+    @State var smsCmdEnabledDraft: Bool = false
+    @State var smsCmdWhitelistDraft: String = ""
+    @State var smsCmdPrefixDraft: String = "#"
+    @State var smsCmdLoadedStickID: String = ""
 
     var body: some View {
         ScrollView {

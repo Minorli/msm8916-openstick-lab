@@ -133,7 +133,10 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 	snap.WatchdogActive, snap.WatchdogTimeout = readWatchdogStatus("/sys/class/watchdog/watchdog0")
 	snap.HWButtonReady = FindHardwareButtonDevice() != ""
 	snap.BamDmuxNoPM = readBamDmuxNoPM()
-	snap.USBHIDActive, snap.USBMassStorageActive, snap.USBMassStorageRO = readUSBLabGadgetState()
+	snap.USBHIDActive, snap.USBMassStorageActive, snap.USBMassStorageRO, snap.USBACMActive = readUSBLabGadgetState()
+	snap.USBDriveSizeMB, snap.USBDriveUsedMB = readUSBDriveStats(usbDriveImagePath)
+	snap.NFTAvailable = hasNFTBinary()
+	snap.DropzoneFileCount, snap.DropzoneUsedBytes, _, _ = readDropzoneSummary(defaultDropzoneDir)
 
 	// USB Gadget functions & UDC power-source state
 	snap.UDCState = ReadUDCState()
@@ -372,16 +375,25 @@ func (c *Collector) Collect(ctx context.Context, socksRunning bool, socksPort in
 func (c *Collector) collectWiFiClients(ctx context.Context) []ConnectedClient {
 	clients := []ConnectedClient{}
 	seen := map[string]bool{}
+	stations := map[string]iwStationInfo{}
+	if out, err := c.Runner.Run(ctx, "iw", "dev", "wlan0", "station", "dump"); err == nil {
+		stations = ParseIWStationDump(out)
+	}
 	if data, err := os.ReadFile("/var/lib/NetworkManager/dnsmasq-wlan0.leases"); err == nil {
 		for _, line := range nonEmptyLines(string(data)) {
 			f := strings.Fields(line)
 			if len(f) >= 4 && !seen[f[2]] {
 				seen[f[2]] = true
+				mac := strings.ToLower(f[1])
 				name := f[3]
 				if name == "*" {
-					name = f[1]
+					name = mac
 				}
-				clients = append(clients, ConnectedClient{Name: name, IPAddress: f[2], SignalRSSI: 0})
+				st := stations[mac]
+				clients = append(clients, ConnectedClient{
+					Name: name, IPAddress: f[2], MAC: mac,
+					SignalRSSI: st.SignalRSSI, RxBytes: st.RxBytes, TxBytes: st.TxBytes,
+				})
 			}
 		}
 	}
@@ -393,14 +405,20 @@ func (c *Collector) collectWiFiClients(ctx context.Context) []ConnectedClient {
 			f := strings.Fields(line)
 			if len(f) >= 4 && strings.Contains(f[0], ".") && !seen[f[0]] {
 				seen[f[0]] = true
+				mac := ""
 				name := f[0]
 				for i := 0; i < len(f)-1; i++ {
 					if f[i] == "lladdr" {
-						name = f[i+1]
+						mac = strings.ToLower(f[i+1])
+						name = mac
 						break
 					}
 				}
-				clients = append(clients, ConnectedClient{Name: name, IPAddress: f[0], SignalRSSI: 0})
+				st := stations[mac]
+				clients = append(clients, ConnectedClient{
+					Name: name, IPAddress: f[0], MAC: mac,
+					SignalRSSI: st.SignalRSSI, RxBytes: st.RxBytes, TxBytes: st.TxBytes,
+				})
 			}
 		}
 	}

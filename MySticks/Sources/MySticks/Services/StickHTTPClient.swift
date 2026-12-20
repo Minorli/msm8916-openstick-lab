@@ -47,6 +47,20 @@ struct StickHTTPStatus: Codable, Sendable {
     let hidJigglerActive: Bool?
     let usbMassStorageActive: Bool?
     let usbMassStorageRO: Bool?
+    let usbDriveSizeMB: Int?
+    let usbDriveUsedMB: Int?
+    let usbACMActive: Bool?
+    let ttlFixValue: Int?
+    let hotspotLimitMbps: Int?
+    let blockedMACs: [String]?
+    let nftAvailable: Bool?
+    let smartHealEnabled: Bool?
+    let smartHealCount: Int?
+    let lastSmartHealAt: Int64?
+    let lastSmartHealReason: String?
+    let smsCommandsEnabled: Bool?
+    let dropzoneFileCount: Int?
+    let dropzoneUsedBytes: UInt64?
     let trafficSource: String?
     let trafficWarning: String?
     let simKey: String?
@@ -166,6 +180,20 @@ struct StickHTTPStatus: Codable, Sendable {
         case hidJigglerActive = "hid_jiggler_active"
         case usbMassStorageActive = "usb_mass_storage_active"
         case usbMassStorageRO = "usb_mass_storage_ro"
+        case usbDriveSizeMB = "usb_drive_size_mb"
+        case usbDriveUsedMB = "usb_drive_used_mb"
+        case usbACMActive = "usb_acm_active"
+        case ttlFixValue = "ttl_fix_value"
+        case hotspotLimitMbps = "hotspot_limit_mbps"
+        case blockedMACs = "blocked_macs"
+        case nftAvailable = "nft_available"
+        case smartHealEnabled = "smart_heal_enabled"
+        case smartHealCount = "smart_heal_count"
+        case lastSmartHealAt = "last_smart_heal_at"
+        case lastSmartHealReason = "last_smart_heal_reason"
+        case smsCommandsEnabled = "sms_commands_enabled"
+        case dropzoneFileCount = "dropzone_file_count"
+        case dropzoneUsedBytes = "dropzone_used_bytes"
         case trafficSource = "traffic_source"
         case trafficWarning = "traffic_warning"
         case simKey = "sim_key"
@@ -263,12 +291,18 @@ struct StickHTTPStatus: Codable, Sendable {
 struct HTTPConnectedClient: Codable, Sendable {
     let name: String
     let ipAddress: String
+    let mac: String?
     let signalRSSI: Int
+    let rxBytes: UInt64?
+    let txBytes: UInt64?
+    let blocked: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case name
+        case name, mac, blocked
         case ipAddress = "ip_address"
         case signalRSSI = "signal_rssi"
+        case rxBytes = "rx_bytes"
+        case txBytes = "tx_bytes"
     }
 }
 
@@ -675,12 +709,18 @@ actor StickHTTPClient {
         return try JSONDecoder().decode(CellLocationReport.self, from: data)
     }
 
-    func setLabUSBGadget(hid: Bool, massStorage: Bool, readOnly: Bool, for id: String) async throws {
+    func setLabUSBGadget(hid: Bool, massStorage: Bool, readOnly: Bool, sizeMB: Int, acm: Bool, for id: String) async throws {
         _ = try await postJSON("/api/v1/lab/usb-gadget", object: [
             "hid": hid,
             "mass_storage": massStorage,
             "mass_storage_ro": readOnly,
+            "mass_storage_size_mb": sizeMB,
+            "acm": acm,
         ], for: id)
+    }
+
+    func rebuildUSBDrive(sizeMB: Int, for id: String) async throws {
+        _ = try await postJSON("/api/v1/lab/usb-drive/rebuild", object: ["size_mb": sizeMB], for: id)
     }
 
     func jiggleHID(for id: String) async throws {
@@ -689,6 +729,84 @@ actor StickHTTPClient {
 
     func setHIDJiggler(enabled: Bool, for id: String) async throws {
         _ = try await post("/api/v1/lab/hid/jiggler", body: ["enabled": enabled], for: id)
+    }
+
+    func typeHIDText(_ text: String, pressEnter: Bool, for id: String) async throws {
+        _ = try await postJSON("/api/v1/lab/hid/type", object: ["text": text, "press_enter": pressEnter], for: id)
+    }
+
+    func setLabTTL(_ ttl: Int, for id: String) async throws {
+        _ = try await postJSON("/api/v1/lab/ttl", object: ["ttl": ttl], for: id)
+    }
+
+    func setHotspotGuard(limitMbps: Int? = nil, blockMAC: String? = nil, unblockMAC: String? = nil, for id: String) async throws {
+        var obj: [String: Any] = [:]
+        if let limitMbps { obj["limit_mbps"] = limitMbps }
+        if let blockMAC { obj["block_mac"] = blockMAC }
+        if let unblockMAC { obj["unblock_mac"] = unblockMAC }
+        _ = try await postJSON("/api/v1/lab/hotspot-guard", object: obj, for: id)
+    }
+
+    func setSmartHeal(enabled: Bool, for id: String) async throws {
+        _ = try await post("/api/v1/lab/smart-heal", body: ["enabled": enabled], for: id)
+    }
+
+    func fetchSMSCommands(for id: String) async throws -> SMSCommandConfigModel {
+        let data = try await get("\(baseURL(for: id))/api/v1/lab/sms-commands", timeout: 8, for: id)
+        return try JSONDecoder().decode(SMSCommandConfigModel.self, from: data)
+    }
+
+    func saveSMSCommands(_ cfg: SMSCommandConfigModel, for id: String) async throws -> SMSCommandConfigModel {
+        let data = try await post("/api/v1/lab/sms-commands", body: cfg, for: id)
+        return try JSONDecoder().decode(SMSCommandConfigModel.self, from: data)
+    }
+
+    // MARK: - Zero-Cellular LAN Dropzone
+
+    func fetchDropzoneFiles(for id: String) async throws -> DropzoneListResponse {
+        let data = try await get("\(baseURL(for: id))/api/v1/files", timeout: 8, for: id)
+        return try JSONDecoder().decode(DropzoneListResponse.self, from: data)
+    }
+
+    func uploadDropzoneFile(fileURL: URL, for id: String) async throws {
+        let name = fileURL.lastPathComponent
+        guard let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "\(baseURL(for: id))/api/v1/files/upload?name=\(encoded)") else {
+            throw URLError(.badURL)
+        }
+        guard let device = devices[id], !device.isEmpty else {
+            throw ADBError.commandFailed("请等待设备身份核验完成")
+        }
+        var req = URLRequest(url: url, timeoutInterval: 600)
+        req.httpMethod = "POST"
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue(device, forHTTPHeaderField: "X-MySticks-Device")
+        if let token = tokens[id] { req.setValue(token, forHTTPHeaderField: "X-MySticks-Token") }
+        let (data, resp) = try await session.upload(for: req, fromFile: fileURL)
+        try validate(resp: resp, data: data)
+    }
+
+    func downloadDropzoneFile(name: String, to destinationURL: URL, for id: String) async throws {
+        guard let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "\(baseURL(for: id))/api/v1/files/download?name=\(encoded)") else {
+            throw URLError(.badURL)
+        }
+        var req = URLRequest(url: url, timeoutInterval: 600)
+        req.httpMethod = "GET"
+        if let token = tokens[id] { req.setValue(token, forHTTPHeaderField: "X-MySticks-Token") }
+        let (tmpURL, resp) = try await session.download(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw ADBError.commandFailed("下载失败（HTTP \(http.statusCode)）")
+        }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destinationURL.path) {
+            try fm.removeItem(at: destinationURL)
+        }
+        try fm.moveItem(at: tmpURL, to: destinationURL)
+    }
+
+    func deleteDropzoneFile(name: String, for id: String) async throws {
+        _ = try await postJSON("/api/v1/files/delete", object: ["name": name], for: id)
     }
 
     // MARK: - Helpers

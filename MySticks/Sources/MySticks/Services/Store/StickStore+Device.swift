@@ -252,15 +252,30 @@ extension StickStore {
         }
     }
 
-    // MARK: - Hardware Lab (USB HID / Mass Storage / QMI Cell Location)
+    // MARK: - Hardware Lab (USB HID / Mass Storage / ACM / Net Guard / SMS Commands / Dropzone / QMI Cell)
 
-    func setLabUSBGadget(hid: Bool, massStorage: Bool, readOnly: Bool, for id: String) {
+    func setLabUSBGadget(hid: Bool, massStorage: Bool, readOnly: Bool, sizeMB: Int? = nil, acm: Bool? = nil, for id: String) {
         guard !demoModeEnabled else { showToast("演示模式不会修改 USB 设备"); return }
-        let parts = [hid ? "HID 鼠标" : nil, massStorage ? (readOnly ? "只读 U 盘" : "可写 U 盘") : nil].compactMap { $0 }
+        let stick = sticks.first(where: { $0.id == id })
+        let finalSize = sizeMB ?? stick?.usbDriveSizeMB ?? 512
+        let finalACM = acm ?? stick?.usbACMActive ?? false
+        let parts = [
+            hid ? "HID 键鼠" : nil,
+            massStorage ? "\(finalSize)MB \(readOnly ? "只读" : "可写") U 盘" : nil,
+            finalACM ? "虚拟串口" : nil,
+        ].compactMap { $0 }
         let label = parts.isEmpty ? "恢复纯净 USB 网卡模式" : "启用复合 USB：\(parts.joined(separator: " + "))"
         runHardwareAction(stickID: id, label: label) {
             await self.ensureHTTPChannel(for: id)
-            try await self.httpClient.setLabUSBGadget(hid: hid, massStorage: massStorage, readOnly: readOnly, for: id)
+            try await self.httpClient.setLabUSBGadget(hid: hid, massStorage: massStorage, readOnly: readOnly, sizeMB: finalSize, acm: finalACM, for: id)
+        }
+    }
+
+    func rebuildUSBDrive(sizeMB: Int, for id: String) {
+        guard !demoModeEnabled else { showToast("演示模式不会修改镜像"); return }
+        runHardwareAction(stickID: id, label: "重建 \(sizeMB) MB FAT32 应急 U 盘") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.rebuildUSBDrive(sizeMB: sizeMB, for: id)
         }
     }
 
@@ -290,6 +305,162 @@ extension StickStore {
         runHardwareAction(stickID: id, label: target ? "开启自动防锁屏微移（45s）" : "关闭自动防锁屏微移") {
             await self.ensureHTTPChannel(for: id)
             try await self.httpClient.setHIDJiggler(enabled: target, for: id)
+        }
+    }
+
+    func typeHIDText(_ text: String, pressEnter: Bool, for id: String) {
+        guard !demoModeEnabled else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.typeHIDText(text, pressEnter: pressEnter, for: id)
+                self.appendLog(to: id, level: .ok, message: "已通过 USB 虚拟键盘键入 \(text.count) 个字符")
+                self.showToast("已完成硬件键盘输入")
+            } catch {
+                self.appendLog(to: id, level: .warn, message: "HID 键盘输入失败：\(error.localizedDescription)")
+                self.showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    func setLabTTL(_ ttl: Int, for id: String) {
+        guard !demoModeEnabled else { return }
+        let label = ttl == 0 ? "关闭出口 TTL 伪装" : "设置蜂窝出口 TTL=\(ttl)"
+        runHardwareAction(stickID: id, label: label) {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.setLabTTL(ttl, for: id)
+        }
+    }
+
+    func setHotspotLimit(_ mbps: Int, for id: String) {
+        guard !demoModeEnabled else { return }
+        let label = mbps == 0 ? "取消热点访客限速" : "设置热点访客限速 \(mbps) Mbps"
+        runHardwareAction(stickID: id, label: label) {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.setHotspotGuard(limitMbps: mbps, for: id)
+        }
+    }
+
+    func blockHotspotMAC(_ mac: String, for id: String) {
+        guard !demoModeEnabled else { return }
+        runHardwareAction(stickID: id, label: "拉黑并踢出设备 \(mac)") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.setHotspotGuard(blockMAC: mac, for: id)
+        }
+    }
+
+    func unblockHotspotMAC(_ mac: String, for id: String) {
+        guard !demoModeEnabled else { return }
+        runHardwareAction(stickID: id, label: "解除拉黑 \(mac)") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.setHotspotGuard(unblockMAC: mac, for: id)
+        }
+    }
+
+    func toggleSmartHeal(for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        let target = !stick.smartHealEnabled
+        guard !demoModeEnabled else {
+            updateStick(id) { $0.smartHealEnabled = target }
+            return
+        }
+        runHardwareAction(stickID: id, label: target ? "开启智能基带自愈" : "暂停智能基带自愈") {
+            await self.ensureHTTPChannel(for: id)
+            try await self.httpClient.setSmartHeal(enabled: target, for: id)
+        }
+    }
+
+    func loadSMSCommandsConfig(for id: String) {
+        guard !demoModeEnabled else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.ensureHTTPChannel(for: id)
+            if let cfg = try? await self.httpClient.fetchSMSCommands(for: id) {
+                self.smsCommandConfigs[id] = cfg
+            }
+        }
+    }
+
+    func saveSMSCommandsConfig(_ cfg: SMSCommandConfigModel, for id: String) {
+        guard !demoModeEnabled else { return }
+        runHardwareAction(stickID: id, label: cfg.enabled ? "保存并开启白名单短信指令" : "关闭白名单短信指令") {
+            await self.ensureHTTPChannel(for: id)
+            let saved = try await self.httpClient.saveSMSCommands(cfg, for: id)
+            await MainActor.run { self.smsCommandConfigs[id] = saved }
+        }
+    }
+
+    func refreshDropzoneFiles(for id: String) {
+        guard !demoModeEnabled else { return }
+        isLoadingDropzone = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isLoadingDropzone = false }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                let list = try await self.httpClient.fetchDropzoneFiles(for: id)
+                self.dropzoneFiles[id] = list
+            } catch {
+                self.showToast("读取快传列表失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func uploadDropzoneFileInteractive(for id: String) {
+        guard !demoModeEnabled, !isUploadingDropzone else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.prompt = "传至棒内快传区"
+        guard panel.runModal() == .OK, let fileURL = panel.url else { return }
+        isUploadingDropzone = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isUploadingDropzone = false }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.uploadDropzoneFile(fileURL: fileURL, for: id)
+                self.appendLog(to: id, level: .ok, message: "零流量快传：已上传 \(fileURL.lastPathComponent)")
+                self.showToast("已上传 \(fileURL.lastPathComponent)")
+                self.refreshDropzoneFiles(for: id)
+            } catch {
+                self.appendLog(to: id, level: .warn, message: "上传失败：\(error.localizedDescription)")
+                self.showToast("上传失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func downloadDropzoneFileToDownloads(name: String, for id: String) {
+        guard !demoModeEnabled else { return }
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+        let dest = downloads.appendingPathComponent(name)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.downloadDropzoneFile(name: name, to: dest, for: id)
+                self.showToast("已保存至「下载/\(name)」")
+                NSWorkspace.shared.activateFileViewerSelecting([dest])
+            } catch {
+                self.showToast("下载失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func deleteDropzoneFile(name: String, for id: String) {
+        guard !demoModeEnabled else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                await self.ensureHTTPChannel(for: id)
+                try await self.httpClient.deleteDropzoneFile(name: name, for: id)
+                self.showToast("已删除 \(name)")
+                self.refreshDropzoneFiles(for: id)
+            } catch {
+                self.showToast("删除失败：\(error.localizedDescription)")
+            }
         }
     }
 

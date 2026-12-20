@@ -249,7 +249,41 @@ struct ConnectedClient: Identifiable, Hashable {
     let id = UUID()
     var name: String
     var ipAddress: String
+    var mac: String = ""
     var signalRSSI: Int
+    var rxBytes: UInt64 = 0
+    var txBytes: UInt64 = 0
+    var blocked: Bool = false
+}
+
+struct SMSCommandConfigModel: Codable, Hashable, Sendable {
+    var enabled: Bool = false
+    var whitelist: [String] = []
+    var prefix: String = "#"
+}
+
+struct DropzoneFileItem: Identifiable, Codable, Hashable, Sendable {
+    var id: String { name }
+    let name: String
+    let size: Int64
+    let modTime: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case name, size
+        case modTime = "mod_time"
+    }
+}
+
+struct DropzoneListResponse: Codable, Hashable, Sendable {
+    let files: [DropzoneFileItem]
+    let totalBytes: UInt64
+    let freeBytes: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case files
+        case totalBytes = "total_bytes"
+        case freeBytes = "free_bytes"
+    }
 }
 
 struct ScannedWiFiNetwork: Identifiable, Hashable, Sendable, Decodable {
@@ -449,6 +483,20 @@ struct StickDevice: Identifiable, Hashable {
     var hidJigglerActive: Bool = false
     var usbMassStorageActive: Bool = false
     var usbMassStorageRO: Bool = true
+    var usbDriveSizeMB: Int = 512
+    var usbDriveUsedMB: Int = 0
+    var usbACMActive: Bool = false
+    var ttlFixValue: Int = 0
+    var hotspotLimitMbps: Int = 0
+    var blockedMACs: [String] = []
+    var nftAvailable: Bool = false
+    var smartHealEnabled: Bool = true
+    var smartHealCount: Int = 0
+    var lastSmartHealAt: Int64 = 0
+    var lastSmartHealReason: String = ""
+    var smsCommandsEnabled: Bool = false
+    var dropzoneFileCount: Int = 0
+    var dropzoneUsedBytes: UInt64 = 0
     var memoryUsedMB: Int
     var memoryTotalMB: Int
     var monthlyUsedGB: Double

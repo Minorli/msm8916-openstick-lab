@@ -116,6 +116,26 @@ extension DeviceView {
             .toggleStyle(.switch)
             .disabled(!stick.isLiveHardware)
 
+            if stick.supports("lab.smart_heal") {
+                Toggle(isOn: Binding(
+                    get: { stick.smartHealEnabled },
+                    set: { _ in store.toggleSmartHeal(for: stick.id) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("智能基带故障自愈")
+                            .font(.subheadline)
+                        let hist = stick.smartHealCount > 0
+                            ? "累计已自愈 \(stick.smartHealCount) 次（最近：\(stick.lastSmartHealReason)）。"
+                            : "仅在连续检测断流或通道卡死时阶梯恢复（每日深度重置 ≤3 次，不做盲目定时重启）。"
+                        Text(hist)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .disabled(!stick.isLiveHardware || store.isBusyAction)
+            }
+
             if stick.isConnected && (!stick.thermalZones.isEmpty || stick.watchdogActive || stick.hwButtonReady || stick.bamDmuxNoPM) {
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {

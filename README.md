@@ -4,10 +4,13 @@
 
 # MSM8916 OpenStick Lab
 
-> **2026-12-21 · [v1.3.4 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.4)（硬件能力全量解锁、稳定性根治、智能告警与「硬件实验箱」）**：
-> - **硬件与系统稳定性根治**：禁用 6.12 主线内核 `bam-dmux` 自动休眠（`power/control=on` + udev 规则 + `guard` 假死自动自愈），根治高负载下偶发 `wwan0 EAGAIN`；启用 PM8916 30 秒硬件看门狗、6 路分区分温遥测、独占 `evdev` 机身物理按键（短按熄灯 / 双击切回家全局 / 长按切热点）；修复 Debian 13 `noexec /run` 下 USB 协议持久化、NM 1.52 STA 联网、连续切换 USB Gadget 瞬态单元冲突与 `qmi-proxy` 升级阻塞。
-> - **macOS 体验与 7 项防抖智能告警**：新增持续高温（≥78°C）、月度流量阶段（75/90/100%）、3 分钟突增 ≥150 MB、Mac 有 Wi-Fi 时忘关全量 4G、进入真实漫游网络、持续极弱信号与回家隧道失联告警（全内置观察窗 + 冷却防抖，可在设置一键开关）；冷启动前 90 秒友好展示「基带初始化」；设备名默认跟随 Linux 主机名；优化菜单栏后台内存占用。
-> - **「硬件实验箱」（开发者工具 · 仅 Mac USB ADB 可控）**：复合加载 **USB 虚拟 HID 防锁屏鼠标**（含 1px 测试与 45s 自动微移）、**16 MB FAT16 应急 U 盘**（支持只读/可写切换，纯 Go 零外部依赖生成）以及 **QMI 蜂窝服务小区与同频/异频邻区探测**。
+> **2026-12-21 · [v1.3.5 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.5)（「硬件实验箱」完全体：稀疏 FAT32 U 盘、TTL 伪装、热点限速拉黑、串口救砖、HID 键盘、短信指令与零流量快传）**：
+> - **可选容量稀疏 FAT32 应急 U 盘**：支持 **128 MB / 512 MB / 1 GB / 2 GB**（纯 Go 零依赖生成，512 MB 实占仅 ~20 KB，强制保留 ≥1 GB 系统余量），支持只读/可写切换与一键重建。
+> - **`nf_tables` 网络护盾**：一键开启蜂窝出口 **TTL 伪装（65 / 64，含 IPv6 HopLimit）**防运营商热点检测；热点支持 **访客总限速（2/5/10/20 Mbps）**、客户端 MAC/信号/流量透视与一键拉黑踢出。
+> - **USB 复合极客外设**：单端点复合 **HID 鼠标防锁屏 + 硬件键盘输入器**；新增 **USB 虚拟串口救砖口（`usb_f_acm` → `/dev/cu.usbmodem*`）**。
+> - **离线自治与便携快传**：升级**智能基带故障自愈**（连续异常才阶梯恢复，每日深度重置 ≤3 次，无盲目定时重启）；新增**白名单短信远程指令**（`#状态/#重连回家/#重置基带/#热点开/#热点关/#重启`，自动忽略历史短信）；新增 **零流量局域网快传**（手机连热点打开 HTTPS Web 控制台与 Mac 免 4G 直传，流式读写不破 64 MB 内存上限）；**网络时间线分页**（每页 10 条）与设置页一键测试通知。
+>
+> **2026-12-21 · [v1.3.4 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.4)**：根治 6.12 内核 `bam-dmux` 自动休眠断流，新增 7 项防抖智能告警、冷启动友好状态、PM8916 硬件看门狗、物理按键接管与初代硬件实验箱。
 >
 > **2026-12-16 · [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)（Debian 13 + Linux 6.12.1 双棒实机验收 & 9008 离线底包）**：已在 `1917` 主力棒与 `1679` 实验棒全部完成 **Debian 13.8 (Trixie) + `linux-postmarketos-qcom-msm8916 6.12.1` + 补丁版 DTB** 升级与优化。大体积 9008 基础底包、6.12.1 内核 `.deb` 与补丁版 DTB 均长期托管于 `v1.3.2` Release，详见 [全流程刷机与升级手册](docs/FLASH_AND_UPGRADE_GUIDE.md)。
 >
@@ -68,25 +71,25 @@ msm8916-openstick-lab/
 ```
 
 ```text
-Mac (MySticks.app v1.3.4 · 零系统配置 · Clash TUN 友好共存 · 7 项智能告警)
-  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.4 (:17917)
+Mac (MySticks.app v1.3.5 · 零系统配置 · Clash TUN 友好共存 · 7 项智能告警)
+  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.5 (:17917)
   │     ├── Debian 13.8 (Trixie) + Linux 6.12.1 LTS (6 路温度 / PM8916 看门狗 / bam-dmux 保活 / 物理按键)
-  │     ├── ModemManager 1.24 / QMI (LTE · 邻区探测 · SMS加密归档 · Webhook · Voice · lpac eUICC)
-  │     ├── NetworkManager 1.52 / dnsmasq (Option 121 回家分流 · Split-DNS · AP/STA PMF 修复)
-  │     ├── Linux configfs (免插拔软切 CDC NCM/ECM/RNDIS + 复合 HID 防锁屏鼠标 / 16 MB 应急 U 盘)
+  │     ├── ModemManager 1.24 / QMI (LTE · 邻区探测 · 白名单短信指令 · SMS归档 · Webhook · Voice · lpac)
+  │     ├── NetworkManager 1.52 / nftables (Option 121 分流 · TTL 伪装 · 热点限速/MAC 拉黑 · AP/STA)
+  │     ├── Linux configfs (免插拔软切 CDC NCM/ECM/RNDIS + 复合 HID 键鼠 / 稀疏 FAT32 U 盘 / ACM 串口)
   │     ├── GPIO SIM MUX (外置实体卡槽 ⇄ 板载贴片卡)
-  │     ├── 内建 SOCKS5 代理 (:10808) + WireGuard + TCP MSS 防黑洞
+  │     ├── 内建 SOCKS5 代理 (:10808) + WireGuard + TCP MSS 防黑洞 + 零流量局域网快传
   │     └── 充电宝自适应热点看门狗 + 内嵌 Web 控制台 (HTTPS :17943 · PIN 保护)
   └── 换插充电宝 ──▶ 手机连热点访问默认地址 https://10.42.0.1:17943/ 或 ssh user@10.42.0.1
 ```
 
 ### 快速开始
 
-1. **全新老旧 Android 棒子从零开始**：按 [从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) 一步步完成 9008 备份刷机与升级（底层 9008 镜像、6.12.1 内核与补丁 DTB 托管于 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)，最新版客户端与优化脚本托管于 [v1.3.4 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.4)）。
+1. **全新老旧 Android 棒子从零开始**：按 [从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) 一步步完成 9008 备份刷机与升级（底层 9008 镜像、6.12.1 内核与补丁 DTB 托管于 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)，最新版客户端与优化脚本托管于 [v1.3.5 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.5)）。
 2. **安装或构建原生 macOS 客户端（自动编译、测试并嵌入 `linux/arm64` 版 `stickd`）**：
 
 ```sh
-# 方式 A：直接从 GitHub Releases 下载 MySticks-1.3.4-macos-arm64.dmg 拖入 /Applications
+# 方式 A：直接从 GitHub Releases 下载 MySticks-1.3.5-macos-arm64.dmg 拖入 /Applications
 # 方式 B：源码编译并自动原子安装到 /Applications/MySticks.app
 cd MySticks
 sh Scripts/build-app.sh release
@@ -113,7 +116,7 @@ open /Applications/MySticks.app
 | 无线 / 蓝牙 | 2.4 GHz AP / STA 双模（`wcn36xx` PMF 已关），`hci0` + BlueZ 5.82 | 同左 |
 | 蜂窝与隧道 | 中国联通外置 LTE 实卡 + WireGuard 回家（Mac `ping 172.16.0.1` 53 ms） | 空外置卡槽 + 板载 MFF2 贴片卡（实测软切读出 `usim`） |
 | 短信 / 语音 | QMI WMS 加密归档 + 收发已实机验收；VoLTE/CSFB 边界见 `macos.md` | QMI WMS 1.10、VOICE 2.1 |
-| `stickd` 状态 | **`v1.3.4`** 实机在线，`bam-dmux` 保活 / 看门狗 / 按键 / 硬件实验箱均已实测 | `v1.3.3` 已验（接入自动升 `v1.3.4`） |
+| `stickd` 状态 | **`v1.3.5`** 实机在线，全套实验箱 / 稀疏 FAT32 / `nftables` / 快传已实测 | `v1.3.3` 已验（接入自动升 `v1.3.5`） |
 
 两只的 `soc_id` 都是 206，revision 1.0，CPU part 为 `0xd03`。设备树的内存区为 512 MiB，内核报告 `MemTotal: 381596 kB`。eMMC 精确容量为 7,566,524,416 字节，根分区约 6.7 GiB，可用约 5.5 GiB。
 

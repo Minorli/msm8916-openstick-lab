@@ -51,17 +51,17 @@ extension DeviceView {
     var hardwareLabCard: some View {
         DisclosureGroup(isExpanded: $showHardwareLab) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("基于 Linux USB Gadget 与高通 QMI 扩展能力（仅本机 Mac 经 USB ADB 可控，热点客户端无法访问）。切换 USB 复合功能时 USB 网卡会重连约 2–3 秒。")
+                Text("基于 Linux USB Gadget、nf_tables 与高通 QMI 扩展能力（除局域网快传支持热点 PIN 互传外，硬件与运维控制均仅限本机 Mac 经 USB ADB 触发）。切换 USB 复合功能时 USB 网卡会重连约 2–3 秒。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                // 1. USB HID Mouse & Auto-Jiggler
+                // 1. USB HID Mouse & Keyboard Typer
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("USB 虚拟 HID 防锁屏鼠标")
+                            Text("USB 虚拟 HID 键鼠（防锁屏 + 硬件键盘输入）")
                                 .font(.subheadline.weight(.medium))
-                            Text("在当前 USB 网卡 + ADB 基础上复合加载 usb_f_hid，免驱动识别为标准鼠标。")
+                            Text("单端点复合加载免驱虚拟鼠标与标准键盘，支持防锁屏微移与无剪贴板环境硬件键入。")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -69,7 +69,7 @@ extension DeviceView {
                         Toggle("", isOn: Binding(
                             get: { stick.usbHIDActive },
                             set: { target in
-                                store.setLabUSBGadget(hid: target, massStorage: stick.usbMassStorageActive, readOnly: stick.usbMassStorageRO, for: stick.id)
+                                store.setLabUSBGadget(hid: target, massStorage: stick.usbMassStorageActive, readOnly: stick.usbMassStorageRO, sizeMB: stick.usbDriveSizeMB, acm: stick.usbACMActive, for: stick.id)
                             }
                         ))
                         .labelsHidden()
@@ -101,18 +101,38 @@ extension DeviceView {
                         }
                         .padding(8)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.blue.opacity(0.06)))
+
+                        if stick.supports("lab.hid_keyboard") {
+                            HStack(spacing: 8) {
+                                TextField("输入 ASCII 命令或文本（通过硬件键盘敲入宿主机）", text: $hidTypeDraft)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption.monospaced())
+                                Toggle("附带回车", isOn: $hidTypeEnter)
+                                    .controlSize(.small)
+                                Button("硬件键入") {
+                                    let text = hidTypeDraft
+                                    hidTypeDraft = ""
+                                    store.typeHIDText(text, pressEnter: hidTypeEnter, for: stick.id)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled((hidTypeDraft.isEmpty && !hidTypeEnter) || store.isBusyAction)
+                            }
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.indigo.opacity(0.06)))
+                        }
                     }
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
 
-                // 2. USB Mass Storage (16 MB FAT16 emergency drive)
+                // 2. USB Mass Storage (Configurable Sparse FAT32)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("USB 应急 U 盘（16 MB FAT16）")
+                            Text("USB 应急 U 盘（稀疏 FAT32 · \(stick.usbDriveSizeMB) MB）")
                                 .font(.subheadline.weight(.medium))
-                            Text("挂载棒内 /var/lib/mysticks/usb-drive.img（卷标 OPENSTICK），适合随身携带驱动或配置脚本。")
+                            Text("卷标 OPENSTICK，按实际写入占用 eMMC（当前已占约 \(stick.usbDriveUsedMB) MB），自动保留 ≥1 GB 系统余量。")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -120,7 +140,7 @@ extension DeviceView {
                         Toggle("", isOn: Binding(
                             get: { stick.usbMassStorageActive },
                             set: { target in
-                                store.setLabUSBGadget(hid: stick.usbHIDActive, massStorage: target, readOnly: stick.usbMassStorageRO, for: stick.id)
+                                store.setLabUSBGadget(hid: stick.usbHIDActive, massStorage: target, readOnly: stick.usbMassStorageRO, sizeMB: driveSizeDraft, acm: stick.usbACMActive, for: stick.id)
                             }
                         ))
                         .labelsHidden()
@@ -128,34 +148,234 @@ extension DeviceView {
                         .disabled(!stick.isLiveHardware || !stick.supports("lab.mass_storage") || store.isBusyAction)
                     }
 
-                    if stick.usbMassStorageActive {
-                        HStack(spacing: 10) {
-                            Image(systemName: stick.usbMassStorageRO ? "lock.doc" : "externaldrive.badge.checkmark")
-                                .foregroundStyle(stick.usbMassStorageRO ? .teal : .orange)
-                            Text(stick.usbMassStorageRO ? "当前为只读挂载（安全防篡改）" : "当前为可读写挂载（拔出前请在访达推出）")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
+                    HStack(spacing: 10) {
+                        Text("容量")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Picker("容量", selection: $driveSizeDraft) {
+                            Text("128 MB").tag(128)
+                            Text("512 MB").tag(512)
+                            Text("1 GB").tag(1024)
+                            Text("2 GB").tag(2048)
+                        }
+                        .labelsHidden()
+                        .frame(width: 96)
+                        .disabled(stick.usbMassStorageActive || store.isBusyAction)
+
+                        Button("重建/清空镜像") {
+                            store.rebuildUSBDrive(sizeMB: driveSizeDraft, for: stick.id)
+                        }
+                        .controlSize(.small)
+                        .disabled(!stick.isLiveHardware || stick.usbMassStorageActive || store.isBusyAction)
+
+                        Spacer()
+
+                        if stick.usbMassStorageActive {
                             Button(stick.usbMassStorageRO ? "切换为可读写" : "切换为只读") {
-                                store.setLabUSBGadget(hid: stick.usbHIDActive, massStorage: true, readOnly: !stick.usbMassStorageRO, for: stick.id)
+                                store.setLabUSBGadget(hid: stick.usbHIDActive, massStorage: true, readOnly: !stick.usbMassStorageRO, sizeMB: stick.usbDriveSizeMB, acm: stick.usbACMActive, for: stick.id)
                             }
                             .controlSize(.small)
                             .disabled(store.isBusyAction)
                         }
+                    }
+
+                    if stick.usbMassStorageActive {
+                        HStack(spacing: 8) {
+                            Image(systemName: stick.usbMassStorageRO ? "lock.doc" : "externaldrive.badge.checkmark")
+                                .foregroundStyle(stick.usbMassStorageRO ? .teal : .orange)
+                            Text(stick.usbMassStorageRO ? "当前为只读挂载（插公用电脑防病毒篡改）" : "当前为可读写挂载（关闭开关或拔棒前请在访达推出）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                         .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.teal.opacity(0.07)))
                     }
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
 
-                // 3. QMI Cell Location & Neighbor Probe
+                // 3. USB Virtual Serial Rescue Console (ACM)
+                if stick.supports("lab.acm_serial") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("USB 虚拟串口救砖口（usb_f_acm）")
+                                    .font(.subheadline.weight(.medium))
+                                Text("复合暴露免驱串口（/dev/ttyGS0），网络或 SSH 异常时可通过 macOS 终端 screen /dev/cu.usbmodem* 115200 救急。")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { stick.usbACMActive },
+                                set: { target in
+                                    store.setLabUSBGadget(hid: stick.usbHIDActive, massStorage: stick.usbMassStorageActive, readOnly: stick.usbMassStorageRO, sizeMB: stick.usbDriveSizeMB, acm: target, for: stick.id)
+                                }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .disabled(!stick.isLiveHardware || store.isBusyAction)
+                        }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
+                }
+
+                // 4. Carrier TTL Anti-Detection
+                if stick.supports("lab.net_guard") {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("蜂窝出口 TTL 伪装（运营商热点反检测）")
+                                .font(.subheadline.weight(.medium))
+                            Text(stick.nftAvailable
+                                 ? "经 nf_tables 统一改写 wwan0 出口 IPv4 TTL 与 IPv6 HopLimit；热点访客限速与拉黑请在「网络 → Wi-Fi」设置。"
+                                 : "需棒内安装 nftables 后生效。")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("TTL", selection: Binding(
+                            get: { stick.ttlFixValue },
+                            set: { store.setLabTTL($0, for: stick.id) }
+                        )) {
+                            Text("关闭").tag(0)
+                            Text("固定 65（推荐）").tag(65)
+                            Text("固定 64").tag(64)
+                        }
+                        .labelsHidden()
+                        .frame(width: 132)
+                        .disabled(!stick.isLiveHardware || !stick.nftAvailable || store.isBusyAction)
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
+                }
+
+                // 5. Whitelist SMS Remote Commands
+                if stick.supports("lab.sms_commands") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("白名单短信远程指令（离线带外运维）")
+                                    .font(.subheadline.weight(.medium))
+                                Text("仅响应白名单手机号发来的 10 分钟内新短信，支持：#状态 · #重连回家 · #重置基带 · #热点开 · #热点关 · #重启 · #帮助。")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $smsCmdEnabledDraft)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                        }
+                        HStack(spacing: 8) {
+                            TextField("白名单手机号（多个用逗号分隔）", text: $smsCmdWhitelistDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption.monospaced())
+                            TextField("前缀", text: $smsCmdPrefixDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption.monospaced())
+                                .frame(width: 56)
+                            Button("保存") {
+                                let nums = smsCmdWhitelistDraft
+                                    .components(separatedBy: CharacterSet(charactersIn: ",，\n "))
+                                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                    .filter { !$0.isEmpty }
+                                store.saveSMSCommandsConfig(
+                                    SMSCommandConfigModel(enabled: smsCmdEnabledDraft, whitelist: nums, prefix: smsCmdPrefixDraft),
+                                    for: stick.id
+                                )
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(!stick.isLiveHardware || store.isBusyAction)
+                        }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
+                }
+
+                // 6. Zero-Cellular LAN Quick File Transfer (Dropzone)
+                if stick.supports("lab.file_drop") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("零流量局域网快传（\(stick.dropzoneFileCount) 个文件）")
+                                    .font(.subheadline.weight(.medium))
+                                let webAddr = stick.wifiIP.isEmpty || stick.wifiIP == "—" ? "10.42.0.1" : stick.wifiIP
+                                Text("手机连热点打开 https://\(webAddr):17943/ →「更多 → 零流量快传」即可与 Mac 免 4G 流量互传文件（单文件上限 512 MB）。")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                store.refreshDropzoneFiles(for: stick.id)
+                            } label: {
+                                if store.isLoadingDropzone { ProgressView().controlSize(.small) }
+                                else { Image(systemName: "arrow.clockwise") }
+                            }
+                            .controlSize(.small)
+                            .disabled(!stick.isLiveHardware || store.isLoadingDropzone)
+
+                            Button {
+                                store.uploadDropzoneFileInteractive(for: stick.id)
+                            } label: {
+                                if store.isUploadingDropzone {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Label("从 Mac 传文件", systemImage: "square.and.arrow.up")
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(!stick.isLiveHardware || store.isUploadingDropzone)
+                        }
+
+                        if let list = store.dropzoneFiles[stick.id] {
+                            if list.files.isEmpty {
+                                Text("快传区暂无文件（设备可用空间 \(StickDevice.formatDataAmount(gb: Double(list.freeBytes) / 1_073_741_824.0))）。")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            } else {
+                                VStack(spacing: 5) {
+                                    ForEach(list.files) { file in
+                                        HStack(spacing: 8) {
+                                            Image(systemName: "doc")
+                                                .foregroundStyle(.secondary)
+                                            Text(file.name)
+                                                .font(.caption)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text(StickDevice.formatDataAmount(mb: Double(file.size) / 1_048_576.0))
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                            Button("下载") {
+                                                store.downloadDropzoneFileToDownloads(name: file.name, for: stick.id)
+                                            }
+                                            .controlSize(.mini)
+                                            Button("删除") {
+                                                store.deleteDropzoneFile(name: file.name, for: stick.id)
+                                            }
+                                            .controlSize(.mini)
+                                            .tint(.red)
+                                        }
+                                    }
+                                }
+                                .padding(8)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.035)))
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
+                }
+
+                // 7. QMI Cell Location & Neighbor Probe
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("蜂窝基站与邻区探测（QMI）")
                                 .font(.subheadline.weight(.medium))
-                            Text("读取服务小区 TAC / Global Cell ID / EARFCN 与同频/异频邻区场强，辅助摆位与频段选择。")
+                            Text("读取服务小区 TAC / Global Cell ID / EARFCN 与同频/异频邻区场强，辅助摆位与频段选择（频段锁在「网络 → 射频与频段」）。")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -224,13 +444,33 @@ extension DeviceView {
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
             }
             .padding(.top, 10)
+            .onAppear {
+                driveSizeDraft = [128, 512, 1024, 2048].contains(stick.usbDriveSizeMB) ? stick.usbDriveSizeMB : 512
+                if stick.isLiveHardware && smsCmdLoadedStickID != stick.id {
+                    smsCmdLoadedStickID = stick.id
+                    store.loadSMSCommandsConfig(for: stick.id)
+                    store.refreshDropzoneFiles(for: stick.id)
+                }
+            }
+            .onChange(of: store.smsCommandConfigs[stick.id]) { _, cfg in
+                guard let cfg else { return }
+                smsCmdEnabledDraft = cfg.enabled
+                smsCmdWhitelistDraft = cfg.whitelist.joined(separator: ", ")
+                smsCmdPrefixDraft = cfg.prefix.isEmpty ? "#" : cfg.prefix
+            }
         } label: {
             HStack(spacing: 8) {
                 Text("硬件实验箱")
                     .font(.headline)
-                if stick.usbHIDActive || stick.usbMassStorageActive {
-                    let tags = [stick.usbHIDActive ? "HID" : nil, stick.usbMassStorageActive ? "U 盘" : nil].compactMap { $0 }.joined(separator: " · ")
-                    Text(tags)
+                let tags = [
+                    stick.usbHIDActive ? "HID" : nil,
+                    stick.usbMassStorageActive ? "U 盘" : nil,
+                    stick.usbACMActive ? "串口" : nil,
+                    stick.ttlFixValue > 0 ? "TTL \(stick.ttlFixValue)" : nil,
+                    stick.smsCommandsEnabled ? "短信指令" : nil,
+                ].compactMap { $0 }
+                if !tags.isEmpty {
+                    Text(tags.joined(separator: " · "))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.teal)
                 }

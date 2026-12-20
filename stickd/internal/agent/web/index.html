@@ -148,6 +148,19 @@
   <section id="tab-more" class="pane">
   <div class="card">
     <div class="card-hd">
+      <h2>零流量快传</h2>
+      <button class="sm" onclick="loadFiles()">刷新</button>
+    </div>
+    <div class="sub" style="margin-bottom:8px">局域网直传，不消耗 4G 流量（单文件上限 512 MB）。</div>
+    <div class="row" style="margin-bottom:8px">
+      <input type="file" id="dropFile" style="flex:1;min-width:140px">
+      <button class="primary sm" id="btnUpload" onclick="uploadDropFile()">上传</button>
+    </div>
+    <div id="dropList" class="sub">暂无文件</div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">
       <h2>诊断与维护</h2>
       <div class="row" style="gap:6px">
         <button class="sm" onclick="softReset()">重置基带</button>

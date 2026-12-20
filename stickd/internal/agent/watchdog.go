@@ -257,9 +257,10 @@ func (s *Server) guard(ctx context.Context) {
 			if snap.ModemState == "failed" && snap.ModemFailedReason == "sim-missing" {
 				threshold = 1
 			}
-			if missing >= threshold && time.Now().After(heal) && c.ops.TryLock() {
+			if missing >= threshold && c.smartHealEnabled() && time.Now().After(heal) && c.ops.TryLock() {
 				if healStuckModem(ctx, c) {
-					c.timeline.add("SIM 初始化异常，已尝试恢复")
+					c.smartHeal.record("SIM 初始化异常恢复", true)
+					c.timeline.add("智能自愈：SIM 初始化异常，已尝试恢复")
 					heal = time.Now().Add(10 * time.Minute)
 				} else {
 					heal = time.Now().Add(45 * time.Second)
@@ -323,7 +324,7 @@ func (s *Server) guard(ctx context.Context) {
 		if failures == 1 {
 			c.timeline.add("蜂窝直连未通过，等待复查")
 		}
-		if (snap.ModemState == "registered" || failures >= 3) && time.Now().After(retry) && c.ops.TryLock() {
+		if (snap.ModemState == "registered" || failures >= 3) && c.smartHealEnabled() && time.Now().After(retry) && c.ops.TryLock() {
 			current := c.policy()
 			if !current.AirplaneMode && !current.UserDisabledData && c.trial.until() == 0 {
 				out, err := c.Runner.Run(ctx, "mmcli", "-m", "any", "-K")
@@ -331,11 +332,13 @@ func (s *Server) guard(ctx context.Context) {
 				parseModemKV(out, &live)
 				if err == nil && live.ModemState == snap.ModemState {
 					keepBamDmuxAwake()
-					c.timeline.add("蜂窝承载异常，尝试重新连接")
+					c.timeline.add("智能自愈：蜂窝承载异常，尝试重新拨号")
+					c.smartHeal.record("蜂窝承载异常重拨", false)
 					upOut, upErr := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
-					if upErr != nil && (strings.Contains(upOut, "could not be readied") || strings.Contains(upOut, "config-failed")) && time.Now().After(heal) {
+					if upErr != nil && (strings.Contains(upOut, "could not be readied") || strings.Contains(upOut, "config-failed")) && time.Now().After(heal) && c.smartHeal.allowDeepHeal(time.Now()) {
 						log.Printf("[modem-heal] bearer activation wedged (%s); cycling modem operating mode and ModemManager", strings.TrimSpace(upOut))
-						c.timeline.add("蜂窝数据通道异常，正在重置基带恢复")
+						c.timeline.add("智能自愈：基带数据通道卡死，正在阶梯重置恢复")
+						c.smartHeal.record("基带通道卡死深度自愈", true)
 						_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-set-operating-mode=low-power")
 						time.Sleep(1200 * time.Millisecond)
 						_, _ = c.Runner.Run(ctx, "qmicli", "-p", "-d", "/dev/wwan0qmi0", "--dms-set-operating-mode=online")
@@ -343,7 +346,7 @@ func (s *Server) guard(ctx context.Context) {
 						_, _ = c.Runner.Run(ctx, "systemctl", "restart", "ModemManager")
 						time.Sleep(7 * time.Second)
 						_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "modem")
-						heal = time.Now().Add(10 * time.Minute)
+						heal = time.Now().Add(15 * time.Minute)
 					}
 					retry = time.Now().Add(time.Minute << min(failures-1, 4))
 				}
