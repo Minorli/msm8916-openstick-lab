@@ -5,7 +5,7 @@ extension StickStore {
 
     static func makeInitialSticks() -> [StickDevice] {
         [
-            makePlaceholderStick(id: "1917", nickname: "主力", accent: "blue")
+            makePlaceholderStick(id: "1917", nickname: "wifi-1917", accent: "blue")
         ]
     }
 

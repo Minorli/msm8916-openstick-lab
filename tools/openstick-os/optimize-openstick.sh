@@ -107,6 +107,7 @@ Storage=volatile
 RuntimeMaxUse=16M
 MaxRetentionSec=1week
 EOF
+chmod 0644 /etc/systemd/journald.conf.d/99-openstick.conf
 systemctl restart systemd-journald || true
 
 if [[ -e /dev/watchdog0 ]]; then
@@ -134,10 +135,33 @@ chmod 0644 /etc/systemd/logind.conf.d/99-openstick-powerkey.conf
 systemctl reload-or-restart systemd-logind || true
 
 echo "==> 5. Ensuring NetworkManager manages USB gadget usb0 and disables 802.11w PMF on wcn36xx AP"
-mkdir -p /etc/udev/rules.d /etc/NetworkManager/conf.d
+mkdir -p /etc/udev/rules.d /etc/NetworkManager/conf.d /etc/modprobe.d /etc/systemd/system/rmtfs.service.d
 cat <<'EOF' > /etc/udev/rules.d/90-nm-gadget-managed.rules
 SUBSYSTEM=="net", ACTION=="add|change", ENV{DEVTYPE}=="gadget", ENV{NM_UNMANAGED}="0"
 EOF
+chmod 0644 /etc/udev/rules.d/90-nm-gadget-managed.rules
+
+# Suppress unused headless video-codec firmware errors (qcom-venus lacks venus.mbn on OpenStick)
+cat <<'EOF' > /etc/modprobe.d/99-openstick-no-venus.conf
+blacklist venus_core
+blacklist venus_dec
+blacklist venus_enc
+EOF
+chmod 0644 /etc/modprobe.d/99-openstick-no-venus.conf
+
+# Smooth rmtfs cold-boot startup race before remoteproc1 appears
+cat <<'EOF' > /etc/systemd/system/rmtfs.service.d/10-wait-udev.conf
+[Unit]
+After=systemd-udev-settle.service
+EOF
+chmod 0644 /etc/systemd/system/rmtfs.service.d/10-wait-udev.conf
+
+# Fix world-writable / executable unit file permission warnings from factory images or adb umask
+for f in /etc/systemd/system/rc-local.service /usr/lib/systemd/system/linux-adbd-utils.service; do
+  [[ -f "$f" ]] && chmod 0644 "$f" || true
+done
+systemctl daemon-reload || true
+
 # NetworkManager 1.52+ (Debian 13) enables 802.11w PMF (WPA-PSK-SHA256) by default on AP mode,
 # which Qualcomm wcn36xx rejects with "nl80211: key setting validation failed".
 # Apply pmf=1 directly on the WIFI AP profile (not globally on wcn36xx) so STA mode can still

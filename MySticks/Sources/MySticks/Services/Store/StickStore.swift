@@ -340,6 +340,9 @@ final class StickStore {
 
         let wasDisconnected = !sticks[idx].isConnected || !sticks[idx].isLiveHardware
 
+        if !snap.hostname.isEmpty && snap.hostname != "unknown" {
+            sticks[idx].nickname = snap.hostname
+        }
         sticks[idx].adbSerial = snap.serial
         sticks[idx].boardID = snap.boardID
         sticks[idx].backupStatus = ModemBackupVault.inspectStatus(boardID: snap.boardID)

@@ -201,7 +201,7 @@ func (s *Server) guard(ctx context.Context) {
 	c := s.Controller
 	var failures, missing, homeFailures int
 	var retry, heal, refresh, probe time.Time
-	tick := time.NewTicker(20 * time.Second)
+	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
 	for {
 		select {
@@ -220,10 +220,18 @@ func (s *Server) guard(ctx context.Context) {
 		}
 		if snap.ModemState == "failed" || snap.ModemState == "unknown" {
 			missing++
-			if missing >= 2 && time.Now().After(heal) && c.ops.TryLock() {
+			// Explicit failed/sim-missing (e.g. cold-boot coex crash) heals on the first 10s tick;
+			// transient "unknown" waits 2 ticks (20s) to avoid racing normal ModemManager startup.
+			threshold := 2
+			if snap.ModemState == "failed" && snap.ModemFailedReason == "sim-missing" {
+				threshold = 1
+			}
+			if missing >= threshold && time.Now().After(heal) && c.ops.TryLock() {
 				if healStuckModem(ctx, c) {
 					c.timeline.add("SIM 初始化异常，已尝试恢复")
 					heal = time.Now().Add(10 * time.Minute)
+				} else {
+					heal = time.Now().Add(45 * time.Second)
 				}
 				c.ops.Unlock()
 			}

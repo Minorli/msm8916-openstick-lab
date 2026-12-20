@@ -86,6 +86,9 @@ extension StickStore {
             lastHTTPByteSample[stickID] = (st.rxBytesTotal, st.txBytesTotal, nowDate)
 
             updateStick(stickID) { s in
+                if !st.hostname.isEmpty && st.hostname != "unknown" {
+                    s.nickname = st.hostname
+                }
                 s.lastUpdate = nowDate
                 s.paths = report
                 s.simKey = st.simKey ?? ""
