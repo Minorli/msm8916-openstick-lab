@@ -9,14 +9,14 @@ extension ModesNetworkView {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Wi-Fi")
                         .font(.headline)
-                    Text("\(stick.wifiRole.rawValue)\(stick.connectedSTASSID.isEmpty ? "" : " · \(stick.connectedSTASSID)")")
+                    Text("\(stick.wifiRole.title)\(stick.connectedSTASSID.isEmpty ? "" : " · \(stick.connectedSTASSID)")")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Picker("", selection: $wifiTab) {
-                    Text("热点").tag(0)
-                    Text("客户端").tag(1)
+                    Text(L("热点", "Hotspot")).tag(0)
+                    Text(L("客户端", "Client")).tag(1)
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
@@ -35,22 +35,22 @@ extension ModesNetworkView {
     var hotspotAPBody: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Toggle("开启 2.4 GHz 热点", isOn: Binding(
+                Toggle(L("开启 2.4 GHz 热点", "Enable 2.4 GHz Hotspot"), isOn: Binding(
                     get: { stick.hotspot.enabled },
                     set: { _ in store.toggleHotspot(for: stick.id) }
                 ))
                 .toggleStyle(.switch)
                 Spacer()
-                Text("信道 \(stick.hotspot.channel) · \(stick.wifiIP)")
+                Text(L("信道 \(stick.hotspot.channel) · \(stick.wifiIP)", "Ch \(stick.hotspot.channel) · \(stick.wifiIP)"))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
 
             if stick.isConnected && stick.wifiRole == .hotspotAP && !stick.hotspotFingerprint.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Label("热点管理   https://\(stick.wifiIP):17943", systemImage: "lock.shield")
+                    Label(L("热点管理   https://\(stick.wifiIP):17943", "Web Console   https://\(stick.wifiIP):17943"), systemImage: "lock.shield")
                         .textSelection(.enabled)
-                    Text("自签名证书 SHA-256  ·  输入 PIN 前核对指纹")
+                    Text(L("自签名证书 SHA-256  ·  输入 PIN 前核对指纹", "Self-signed TLS SHA-256  ·  Verify fingerprint before entering PIN"))
                         .font(.caption).foregroundStyle(.secondary)
                     Text(stick.hotspotFingerprint).font(.caption.monospaced()).textSelection(.enabled)
                 }
@@ -58,7 +58,7 @@ extension ModesNetworkView {
 
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
                 GridRow {
-                    Text("网络名称")
+                    Text(L("网络名称", "SSID"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(width: 90, alignment: .trailing)
@@ -66,7 +66,7 @@ extension ModesNetworkView {
                         TextField("SSID", text: $ssidDraft)
                             .textFieldStyle(.roundedBorder)
                             .frame(maxWidth: 210)
-                        Text("信道")
+                        Text(L("信道", "Channel"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Picker("", selection: $channelDraft) {
@@ -76,23 +76,23 @@ extension ModesNetworkView {
                         }
                         .labelsHidden()
                         .frame(width: 68)
-                        Text("1–11 全球通用")
+                        Text(L("1–11 全球通用", "1–11 Worldwide"))
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
                 }
 
                 GridRow {
-                    Text("密码")
+                    Text(L("密码", "Password"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(width: 90, alignment: .trailing)
                     HStack(spacing: 8) {
                         Group {
                             if showPassword {
-                                TextField("留空保持不变（至少 8 位）", text: $passwordDraft)
+                                TextField(L("留空保持不变（至少 8 位）", "Keep current if empty (8+ chars)"), text: $passwordDraft)
                             } else {
-                                SecureField("留空保持不变（至少 8 位）", text: $passwordDraft)
+                                SecureField(L("留空保持不变（至少 8 位）", "Keep current if empty (8+ chars)"), text: $passwordDraft)
                             }
                         }
                         .textFieldStyle(.roundedBorder)
@@ -105,7 +105,7 @@ extension ModesNetworkView {
                         }
                         .buttonStyle(.borderless)
 
-                        Button("保存") {
+                        Button(L("保存", "Save")) {
                             store.applyHotspotConfig(
                                 for: stick.id,
                                 ssid: ssidDraft,
@@ -123,18 +123,20 @@ extension ModesNetworkView {
                 Divider()
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("热点访客限速")
+                        Text(L("热点访客限速", "Hotspot Guest Speed Cap"))
                             .font(.subheadline)
-                        Text(stick.nftAvailable ? "限制热点客户端总转发速率，防止他人后台下载吸干 4G 流量。" : "需棒内安装 nftables 后生效。")
+                        Text(stick.nftAvailable
+                             ? L("限制热点客户端总转发速率，防止他人后台下载吸干 4G 流量。", "Throttle aggregate hotspot client throughput to protect your cellular quota.")
+                             : L("需棒内安装 nftables 后生效。", "Requires nftables on the stick."))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Picker("限速", selection: Binding(
+                    Picker(L("限速", "Limit"), selection: Binding(
                         get: { stick.hotspotLimitMbps },
                         set: { store.setHotspotLimit($0, for: stick.id) }
                     )) {
-                        Text("不限速").tag(0)
+                        Text(L("不限速", "Unlimited")).tag(0)
                         Text("2 Mbps").tag(2)
                         Text("5 Mbps").tag(5)
                         Text("10 Mbps").tag(10)
@@ -148,7 +150,7 @@ extension ModesNetworkView {
 
             if !stick.hotspot.connectedClients.isEmpty {
                 Divider()
-                Text("已连接设备（\(stick.hotspot.connectedClients.count)）")
+                Text(L("已连接设备（\(stick.hotspot.connectedClients.count)）", "Connected Devices (\(stick.hotspot.connectedClients.count))"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 ForEach(stick.hotspot.connectedClients) { client in
@@ -172,11 +174,11 @@ extension ModesNetworkView {
                         }
                         if !client.mac.isEmpty && stick.nftAvailable && stick.supports("lab.net_guard") {
                             if client.blocked {
-                                Button("解除") { store.unblockHotspotMAC(client.mac, for: stick.id) }
+                                Button(L("解除", "Unblock")) { store.unblockHotspotMAC(client.mac, for: stick.id) }
                                     .controlSize(.mini)
                                     .disabled(store.isBusyAction)
                             } else {
-                                Button("拉黑") { store.blockHotspotMAC(client.mac, for: stick.id) }
+                                Button(L("拉黑", "Block")) { store.blockHotspotMAC(client.mac, for: stick.id) }
                                     .controlSize(.mini)
                                     .tint(.red)
                                     .disabled(store.isBusyAction)
@@ -188,14 +190,14 @@ extension ModesNetworkView {
 
             if !stick.blockedMACs.isEmpty {
                 Divider()
-                Text("已拉黑设备（\(stick.blockedMACs.count)）")
+                Text(L("已拉黑设备（\(stick.blockedMACs.count)）", "Blocked Devices (\(stick.blockedMACs.count))"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.red)
                 ForEach(stick.blockedMACs, id: \.self) { mac in
                     HStack {
                         Text(mac).font(.caption.monospaced())
                         Spacer()
-                        Button("解除拉黑") { store.unblockHotspotMAC(mac, for: stick.id) }
+                        Button(L("解除拉黑", "Unblock")) { store.unblockHotspotMAC(mac, for: stick.id) }
                             .controlSize(.mini)
                             .disabled(store.isBusyAction)
                     }
@@ -207,7 +209,7 @@ extension ModesNetworkView {
     var wifiClientSTABody: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("扫描并加入附近 2.4 GHz 无线网络，扫描期间热点将暂时暂停。")
+                Text(L("扫描并加入附近 2.4 GHz 无线网络，扫描期间热点将暂时暂停。", "Scan and join a nearby 2.4 GHz Wi-Fi network. Hotspot pauses briefly while scanning."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -217,7 +219,7 @@ extension ModesNetworkView {
                     if store.isScanningWiFi {
                         ProgressView().controlSize(.small)
                     } else {
-                        Label("扫描", systemImage: "wifi")
+                        Label(L("扫描", "Scan"), systemImage: "wifi")
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -226,7 +228,7 @@ extension ModesNetworkView {
             }
 
             if store.scannedWiFiNetworks.isEmpty {
-                Text("点击「扫描」查看周边网络。")
+                Text(L("点击「扫描」查看周边网络。", "Click Scan to discover nearby networks."))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .padding(.vertical, 6)
@@ -242,17 +244,17 @@ extension ModesNetworkView {
                                         Text(net.ssid)
                                             .font(.subheadline.weight(.medium))
                                         if net.inUse {
-                                            Text("已连接")
+                                            Text(L("已连接", "Connected"))
                                                 .font(.caption2.weight(.semibold))
                                                 .foregroundStyle(.green)
                                         }
                                     }
-                                    Text("信号 \(net.signal)% · 信道 \(net.channel) · \(net.security)")
+                                    Text(L("信号 \(net.signal)% · 信道 \(net.channel) · \(net.security)", "Signal \(net.signal)% · Ch \(net.channel) · \(net.security)"))
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Button(connectingSSID == net.ssid ? "取消" : "连接") {
+                                Button(connectingSSID == net.ssid ? L("取消", "Cancel") : L("连接", "Connect")) {
                                     if connectingSSID == net.ssid {
                                         connectingSSID = nil
                                     } else {
@@ -268,9 +270,9 @@ extension ModesNetworkView {
                                 HStack(spacing: 8) {
                                     Group {
                                         if showSTAPassword {
-                                            TextField("密码（开放网络留空）", text: $staPasswordDraft)
+                                            TextField(L("密码（开放网络留空）", "Password (leave empty if open)"), text: $staPasswordDraft)
                                         } else {
-                                            SecureField("密码（开放网络留空）", text: $staPasswordDraft)
+                                            SecureField(L("密码（开放网络留空）", "Password (leave empty if open)"), text: $staPasswordDraft)
                                         }
                                     }
                                     .textFieldStyle(.roundedBorder)
@@ -281,9 +283,9 @@ extension ModesNetworkView {
                                         Image(systemName: showSTAPassword ? "eye.slash" : "eye")
                                     }
                                     .buttonStyle(.borderless)
-                                    .help(showSTAPassword ? "隐藏密码" : "显示密码")
+                                    .help(showSTAPassword ? L("隐藏密码", "Hide Password") : L("显示密码", "Show Password"))
 
-                                    Button("加入") {
+                                    Button(L("加入", "Join")) {
                                         store.connectWiFiSTA(for: stick.id, ssid: net.ssid, password: staPasswordDraft)
                                         connectingSSID = nil
                                     }

@@ -6,9 +6,9 @@ extension DeviceView {
         DisclosureGroup(isExpanded: $showDiagnosticsSection) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Picker("诊断项", selection: $store.selectedDiagnosticPreset) {
+                    Picker(L("诊断项", "Preset"), selection: $store.selectedDiagnosticPreset) {
                         ForEach(DiagnosticPreset.allCases) { preset in
-                            Text(preset.rawValue).tag(preset)
+                            Text(preset.title).tag(preset)
                         }
                     }
                     .labelsHidden()
@@ -20,7 +20,7 @@ extension DeviceView {
                         if store.isRunningDiagnostic {
                             ProgressView().controlSize(.small)
                         } else {
-                            Label("运行", systemImage: "play.fill")
+                            Label(L("运行", "Run"), systemImage: "play.fill")
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -42,7 +42,7 @@ extension DeviceView {
             }
             .padding(.top, 10)
         } label: {
-            Text("系统诊断")
+            Text(L("系统诊断", "Diagnostics"))
                 .font(.headline)
         }
         .cardStyle()
@@ -51,7 +51,8 @@ extension DeviceView {
     var hardwareLabCard: some View {
         DisclosureGroup(isExpanded: $showHardwareLab) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("基于 Linux USB Gadget、nf_tables 与高通 QMI 扩展能力（除局域网快传支持热点 PIN 互传外，硬件与运维控制均仅限本机 Mac 经 USB ADB 触发）。切换 USB 复合功能时 USB 网卡会重连约 2–3 秒。")
+                Text(L("基于 Linux USB Gadget、nf_tables 与高通 QMI 扩展能力（除局域网快传支持热点 PIN 互传外，硬件与运维控制均仅限本机 Mac 经 USB ADB 触发）。切换 USB 复合功能时 USB 网卡会重连约 2–3 秒。",
+                       "Powered by Linux USB Gadget, nf_tables, and Qualcomm QMI (all hardware/admin controls require Mac USB ADB; LAN Dropzone also works over PIN-protected hotspot HTTPS). Toggling USB composite gadgets briefly reconnects USB Ethernet for 2–3s."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -59,9 +60,10 @@ extension DeviceView {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("USB 虚拟 HID 键鼠（防锁屏 + 硬件键盘输入）")
+                            Text(L("USB 虚拟 HID 键鼠（防锁屏 + 硬件键盘输入）", "USB HID Mouse & Keyboard (Keep-Awake + Typer)"))
                                 .font(.subheadline.weight(.medium))
-                            Text("单端点复合加载免驱虚拟鼠标与标准键盘，支持防锁屏微移与无剪贴板环境硬件键入。")
+                            Text(L("单端点复合加载免驱虚拟鼠标与标准键盘，支持防锁屏微移与无剪贴板环境硬件键入。",
+                                   "Single-endpoint driverless HID mouse + keyboard for keep-awake jiggling and clipboard-free typing."))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -82,14 +84,14 @@ extension DeviceView {
                             Button {
                                 store.jiggleHIDOnce(for: stick.id)
                             } label: {
-                                Label("微移测试 (±1px)", systemImage: "cursorarrow.motionlines")
+                                Label(L("微移测试 (±1px)", "Test Jiggle (±1px)"), systemImage: "cursorarrow.motionlines")
                             }
                             .controlSize(.small)
                             .disabled(store.isBusyAction)
 
                             Divider().frame(height: 16)
 
-                            Toggle("自动防锁屏（每 45 秒微移）", isOn: Binding(
+                            Toggle(L("自动防锁屏（每 45 秒微移）", "Keep-Awake Jiggler (45s)"), isOn: Binding(
                                 get: { stick.hidJigglerActive },
                                 set: { _ in store.toggleHIDJiggler(for: stick.id) }
                             ))
@@ -104,12 +106,12 @@ extension DeviceView {
 
                         if stick.supports("lab.hid_keyboard") {
                             HStack(spacing: 8) {
-                                TextField("输入 ASCII 命令或文本（通过硬件键盘敲入宿主机）", text: $hidTypeDraft)
+                                TextField(L("输入 ASCII 命令或文本（通过硬件键盘敲入宿主机）", "ASCII command or text to type as hardware keyboard"), text: $hidTypeDraft)
                                     .textFieldStyle(.roundedBorder)
                                     .font(.caption.monospaced())
-                                Toggle("附带回车", isOn: $hidTypeEnter)
+                                Toggle(L("附带回车", "Enter"), isOn: $hidTypeEnter)
                                     .controlSize(.small)
-                                Button("硬件键入") {
+                                Button(L("硬件键入", "Type")) {
                                     let text = hidTypeDraft
                                     hidTypeDraft = ""
                                     store.typeHIDText(text, pressEnter: hidTypeEnter, for: stick.id)
@@ -130,9 +132,10 @@ extension DeviceView {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("USB 应急 U 盘（稀疏 FAT32 · \(stick.usbDriveSizeMB) MB）")
+                            Text(L("USB 应急 U 盘（稀疏 FAT32 · \(stick.usbDriveSizeMB) MB）", "USB Emergency Drive (Sparse FAT32 · \(stick.usbDriveSizeMB) MB)"))
                                 .font(.subheadline.weight(.medium))
-                            Text("卷标 OPENSTICK，按实际写入占用 eMMC（当前已占约 \(stick.usbDriveUsedMB) MB），自动保留 ≥1 GB 系统余量。")
+                            Text(L("卷标 OPENSTICK，按实际写入占用 eMMC（当前已占约 \(stick.usbDriveUsedMB) MB），自动保留 ≥1 GB 系统余量。",
+                                   "Volume OPENSTICK. Sparse allocation uses only ~\(stick.usbDriveUsedMB) MB on eMMC and enforces ≥1 GB free headroom."))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -149,10 +152,10 @@ extension DeviceView {
                     }
 
                     HStack(spacing: 10) {
-                        Text("容量")
+                        Text(L("容量", "Size"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Picker("容量", selection: $driveSizeDraft) {
+                        Picker(L("容量", "Size"), selection: $driveSizeDraft) {
                             Text("128 MB").tag(128)
                             Text("512 MB").tag(512)
                             Text("1 GB").tag(1024)
@@ -162,7 +165,7 @@ extension DeviceView {
                         .frame(width: 96)
                         .disabled(stick.usbMassStorageActive || store.isBusyAction)
 
-                        Button("重建/清空镜像") {
+                        Button(L("重建/清空镜像", "Rebuild / Format")) {
                             store.rebuildUSBDrive(sizeMB: driveSizeDraft, for: stick.id)
                         }
                         .controlSize(.small)
@@ -171,7 +174,7 @@ extension DeviceView {
                         Spacer()
 
                         if stick.usbMassStorageActive {
-                            Button(stick.usbMassStorageRO ? "切换为可读写" : "切换为只读") {
+                            Button(stick.usbMassStorageRO ? L("切换为可读写", "Switch to Read-Write") : L("切换为只读", "Switch to Read-Only")) {
                                 store.setLabUSBGadget(hid: stick.usbHIDActive, massStorage: true, readOnly: !stick.usbMassStorageRO, sizeMB: stick.usbDriveSizeMB, acm: stick.usbACMActive, for: stick.id)
                             }
                             .controlSize(.small)
@@ -183,7 +186,9 @@ extension DeviceView {
                         HStack(spacing: 8) {
                             Image(systemName: stick.usbMassStorageRO ? "lock.doc" : "externaldrive.badge.checkmark")
                                 .foregroundStyle(stick.usbMassStorageRO ? .teal : .orange)
-                            Text(stick.usbMassStorageRO ? "当前为只读挂载（插公用电脑防病毒篡改）" : "当前为可读写挂载（关闭开关或拔棒前请在访达推出）")
+                            Text(stick.usbMassStorageRO
+                                 ? L("当前为只读挂载（插公用电脑防病毒篡改）", "Mounted Read-Only (tamper-safe on untrusted hosts)")
+                                 : L("当前为可读写挂载（关闭开关或拔棒前请在访达推出）", "Mounted Read-Write (eject in Finder before disabling or unplugging)"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -200,9 +205,10 @@ extension DeviceView {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("USB 虚拟串口救砖口（usb_f_acm）")
+                                Text(L("USB 虚拟串口救砖口（usb_f_acm）", "USB Virtual Serial Console (usb_f_acm)"))
                                     .font(.subheadline.weight(.medium))
-                                Text("复合暴露免驱串口（/dev/ttyGS0），网络或 SSH 异常时可通过 macOS 终端 screen /dev/cu.usbmodem* 115200 救急。")
+                                Text(L("复合暴露免驱串口（/dev/ttyGS0），网络或 SSH 异常时可通过 macOS 终端 screen /dev/cu.usbmodem* 115200 救急。",
+                                       "Exposes a driverless rescue serial console (/dev/ttyGS0 → /dev/cu.usbmodem*) for recovery when SSH/network fails."))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -226,11 +232,12 @@ extension DeviceView {
                 if stick.supports("lab.net_guard") {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("蜂窝出口 TTL 伪装（运营商热点反检测）")
+                            Text(L("蜂窝出口 TTL 伪装（运营商热点反检测）", "Outbound TTL Spoofing (Anti-Tether Detection)"))
                                 .font(.subheadline.weight(.medium))
                             Text(stick.nftAvailable
-                                 ? "经 nf_tables 统一改写 wwan0 出口 IPv4 TTL 与 IPv6 HopLimit；热点访客限速与拉黑请在「网络 → Wi-Fi」设置。"
-                                 : "需棒内安装 nftables 后生效。")
+                                 ? L("经 nf_tables 统一改写 wwan0 出口 IPv4 TTL 与 IPv6 HopLimit；热点访客限速与拉黑请在「网络 → Wi-Fi」设置。",
+                                     "Rewrites wwan0 outbound IPv4 TTL & IPv6 HopLimit via nf_tables. Guest speed limits & MAC blocks live in Network → Wi-Fi.")
+                                 : L("需棒内安装 nftables 后生效。", "Requires nftables installed on the stick."))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -239,9 +246,9 @@ extension DeviceView {
                             get: { stick.ttlFixValue },
                             set: { store.setLabTTL($0, for: stick.id) }
                         )) {
-                            Text("关闭").tag(0)
-                            Text("固定 65（推荐）").tag(65)
-                            Text("固定 64").tag(64)
+                            Text(L("关闭", "Off")).tag(0)
+                            Text(L("固定 65（推荐）", "Fix 65 (Best)")).tag(65)
+                            Text(L("固定 64", "Fix 64")).tag(64)
                         }
                         .labelsHidden()
                         .frame(width: 132)
@@ -256,9 +263,10 @@ extension DeviceView {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("白名单短信远程指令（离线带外运维）")
+                                Text(L("白名单短信远程指令（离线带外运维）", "Whitelist SMS Remote Commands"))
                                     .font(.subheadline.weight(.medium))
-                                Text("仅响应白名单手机号发来的 10 分钟内新短信，支持：#状态 · #重连回家 · #重置基带 · #热点开 · #热点关 · #重启 · #帮助。")
+                                Text(L("仅响应白名单手机号发来的 10 分钟内新短信，支持：#状态 · #重连回家 · #重置基带 · #热点开 · #热点关 · #重启 · #帮助。",
+                                       "Executes fresh (<10m) SMS commands from whitelisted numbers only: #status · #wg · #modem · #wifi on/off · #reboot · #help."))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -268,14 +276,14 @@ extension DeviceView {
                                 .toggleStyle(.switch)
                         }
                         HStack(spacing: 8) {
-                            TextField("白名单手机号（多个用逗号分隔）", text: $smsCmdWhitelistDraft)
+                            TextField(L("白名单手机号（多个用逗号分隔）", "Whitelisted phone numbers (comma-separated)"), text: $smsCmdWhitelistDraft)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.caption.monospaced())
-                            TextField("前缀", text: $smsCmdPrefixDraft)
+                            TextField(L("前缀", "Prefix"), text: $smsCmdPrefixDraft)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.caption.monospaced())
                                 .frame(width: 56)
-                            Button("保存") {
+                            Button(L("保存", "Save")) {
                                 let nums = smsCmdWhitelistDraft
                                     .components(separatedBy: CharacterSet(charactersIn: ",，\n "))
                                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -299,10 +307,11 @@ extension DeviceView {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("零流量局域网快传（\(stick.dropzoneFileCount) 个文件）")
+                                Text(L("零流量局域网快传（\(stick.dropzoneFileCount) 个文件）", "Zero-Cellular LAN Dropzone (\(stick.dropzoneFileCount) files)"))
                                     .font(.subheadline.weight(.medium))
                                 let webAddr = stick.wifiIP.isEmpty || stick.wifiIP == "—" ? "10.42.0.1" : stick.wifiIP
-                                Text("手机连热点打开 https://\(webAddr):17943/ →「更多 → 零流量快传」即可与 Mac 免 4G 流量互传文件（单文件上限 512 MB）。")
+                                Text(L("手机连热点打开 https://\(webAddr):17943/ →「更多 → 零流量快传」即可与 Mac 免 4G 流量互传文件（单文件上限 512 MB）。",
+                                       "Open https://\(webAddr):17943/ → More → LAN Dropzone on your phone over hotspot to transfer files with Mac (0 cellular data, max 512 MB/file)."))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -322,7 +331,7 @@ extension DeviceView {
                                 if store.isUploadingDropzone {
                                     ProgressView().controlSize(.small)
                                 } else {
-                                    Label("从 Mac 传文件", systemImage: "square.and.arrow.up")
+                                    Label(L("从 Mac 传文件", "Upload File"), systemImage: "square.and.arrow.up")
                                 }
                             }
                             .buttonStyle(.borderedProminent)
@@ -332,7 +341,8 @@ extension DeviceView {
 
                         if let list = store.dropzoneFiles[stick.id] {
                             if list.files.isEmpty {
-                                Text("快传区暂无文件（设备可用空间 \(StickDevice.formatDataAmount(gb: Double(list.freeBytes) / 1_073_741_824.0))）。")
+                                Text(L("快传区暂无文件（设备可用空间 \(StickDevice.formatDataAmount(gb: Double(list.freeBytes) / 1_073_741_824.0))）。",
+                                       "No files in Dropzone (\(StickDevice.formatDataAmount(gb: Double(list.freeBytes) / 1_073_741_824.0)) free on stick)."))
                                     .font(.caption)
                                     .foregroundStyle(.tertiary)
                             } else {
@@ -348,11 +358,11 @@ extension DeviceView {
                                             Text(StickDevice.formatDataAmount(mb: Double(file.size) / 1_048_576.0))
                                                 .font(.caption2.monospacedDigit())
                                                 .foregroundStyle(.secondary)
-                                            Button("下载") {
+                                            Button(L("下载", "Download")) {
                                                 store.downloadDropzoneFileToDownloads(name: file.name, for: stick.id)
                                             }
                                             .controlSize(.mini)
-                                            Button("删除") {
+                                            Button(L("删除", "Delete")) {
                                                 store.deleteDropzoneFile(name: file.name, for: stick.id)
                                             }
                                             .controlSize(.mini)
@@ -373,9 +383,10 @@ extension DeviceView {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("蜂窝基站与邻区探测（QMI）")
+                            Text(L("蜂窝基站与邻区探测（QMI）", "Cellular Tower & Neighbor Probe (QMI)"))
                                 .font(.subheadline.weight(.medium))
-                            Text("读取服务小区 TAC / Global Cell ID / EARFCN 与同频/异频邻区场强，辅助摆位与频段选择（频段锁在「网络 → 射频与频段」）。")
+                            Text(L("读取服务小区 TAC / Global Cell ID / EARFCN 与同频/异频邻区场强，辅助摆位与频段选择（频段锁在「网络 → 射频与频段」）。",
+                                   "Reads serving cell TAC / Global Cell ID / EARFCN and intra/inter-frequency neighbors (Band Lock is in Network → Cellular)."))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -386,7 +397,7 @@ extension DeviceView {
                             if store.isProbingCellLocation {
                                 ProgressView().controlSize(.small)
                             } else {
-                                Label("立即探测", systemImage: "dot.radiowaves.left.and.right")
+                                Label(L("立即探测", "Probe Now"), systemImage: "dot.radiowaves.left.and.right")
                             }
                         }
                         .buttonStyle(.borderedProminent)
@@ -401,7 +412,7 @@ extension DeviceView {
                             Text("CID \(report.globalCellID.isEmpty ? "—" : report.globalCellID)")
                             if !report.band.isEmpty { Text(report.band) }
                             if report.earfcn > 0 { Text("EARFCN \(report.earfcn)") }
-                            if !report.locEngineLock.isEmpty { Text("GNSS 锁 \(report.locEngineLock)") }
+                            if !report.locEngineLock.isEmpty { Text(L("GNSS 锁 \(report.locEngineLock)", "GNSS Lock \(report.locEngineLock)")) }
                         }
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -409,7 +420,7 @@ extension DeviceView {
                         if !report.neighbors.isEmpty {
                             VStack(spacing: 4) {
                                 HStack {
-                                    Text("类型").frame(width: 68, alignment: .leading)
+                                    Text(L("类型", "Scope")).frame(width: 72, alignment: .leading)
                                     Text("PCI").frame(width: 48, alignment: .trailing)
                                     Text("EARFCN").frame(width: 64, alignment: .trailing)
                                     Text("RSRP").frame(width: 64, alignment: .trailing)
@@ -424,7 +435,7 @@ extension DeviceView {
                                     HStack {
                                         Text(cell.scopeLabel)
                                             .foregroundStyle(cell.scope == "serving" ? .blue : .secondary)
-                                            .frame(width: 68, alignment: .leading)
+                                            .frame(width: 72, alignment: .leading)
                                         Text("\(cell.pci)").frame(width: 48, alignment: .trailing)
                                         Text(cell.earfcn.map { "\($0)" } ?? "—").frame(width: 64, alignment: .trailing)
                                         Text(String(format: "%.1f", cell.rsrp)).frame(width: 64, alignment: .trailing)
@@ -460,14 +471,14 @@ extension DeviceView {
             }
         } label: {
             HStack(spacing: 8) {
-                Text("硬件实验箱")
+                Text(L("硬件实验箱", "Hardware Lab"))
                     .font(.headline)
                 let tags = [
                     stick.usbHIDActive ? "HID" : nil,
-                    stick.usbMassStorageActive ? "U 盘" : nil,
-                    stick.usbACMActive ? "串口" : nil,
+                    stick.usbMassStorageActive ? L("U 盘", "Drive") : nil,
+                    stick.usbACMActive ? L("串口", "Serial") : nil,
                     stick.ttlFixValue > 0 ? "TTL \(stick.ttlFixValue)" : nil,
-                    stick.smsCommandsEnabled ? "短信指令" : nil,
+                    stick.smsCommandsEnabled ? L("短信指令", "SMS Cmd") : nil,
                 ].compactMap { $0 }
                 if !tags.isEmpty {
                     Text(tags.joined(separator: " · "))
@@ -484,9 +495,9 @@ extension DeviceView {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("本地 SOCKS5 代理")
+                        Text(L("本地 SOCKS5 代理", "Local SOCKS5 Proxy"))
                             .font(.subheadline.weight(.medium))
-                        Text("通过 ADB 转发提供独立 4G 出口，供第三方代理客户端按规则分流使用。")
+                        Text(L("通过 ADB 转发提供独立 4G 出口，供第三方代理客户端按规则分流使用。", "Exposes a dedicated 4G SOCKS5 proxy over ADB loopback for rule-based routing clients."))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -505,8 +516,8 @@ extension DeviceView {
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(.green)
                         Spacer()
-                        Button("复制地址") {
-                            store.copyToClipboard("socks5://127.0.0.1:\(stick.socks5Port)", label: "已复制地址")
+                        Button(L("复制地址", "Copy URL")) {
+                            store.copyToClipboard("socks5://127.0.0.1:\(stick.socks5Port)", label: L("已复制地址", "Copied URL"))
                         }
                         .controlSize(.small)
                     }
@@ -517,7 +528,7 @@ extension DeviceView {
             .padding(.top, 10)
         } label: {
             HStack(spacing: 8) {
-                Text("本地 SOCKS5 代理")
+                Text(L("本地 SOCKS5 代理", "Local SOCKS5 Proxy"))
                     .font(.headline)
                 if stick.socks5Running {
                     Text(":\(String(stick.socks5Port))")
@@ -536,7 +547,7 @@ extension DeviceView {
                     Button {
                         store.revealAppLogs()
                     } label: {
-                        Label("打开本机日志目录", systemImage: "folder")
+                        Label(L("打开本机日志目录", "Reveal Mac Logs"), systemImage: "folder")
                     }
                     .controlSize(.small)
 
@@ -546,7 +557,7 @@ extension DeviceView {
                         if store.isLoadingStickLogs {
                             ProgressView().controlSize(.small)
                         } else {
-                            Label("读取设备系统日志", systemImage: "doc.text.magnifyingglass")
+                            Label(L("读取设备系统日志", "Fetch Stick Journal"), systemImage: "doc.text.magnifyingglass")
                         }
                     }
                     .controlSize(.small)
@@ -594,10 +605,10 @@ extension DeviceView {
             .padding(.top, 10)
         } label: {
             HStack {
-                Text("事件与系统日志")
+                Text(L("事件与系统日志", "Event & System Logs"))
                     .font(.headline)
                 Spacer()
-                Text("\(stick.logs.count) 条")
+                Text(L("\(stick.logs.count) 条", "\(stick.logs.count) entries"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

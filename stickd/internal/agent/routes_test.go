@@ -73,4 +73,7 @@ func TestWebConsoleIsOneSelfContainedPage(t *testing.T) {
 	if strings.Count(page, "<script>") != 1 || strings.Count(page, "<style>") != 1 || !strings.Contains(page, "function runPreflight") {
 		t.Fatal("console assets were not inlined")
 	}
+	if !strings.Contains(page, "function toggleLang") || !strings.Contains(page, "LAN Dropzone") || !strings.Contains(page, "零流量快传") {
+		t.Fatal("console must include bilingual EN/ZH support")
+	}
 }

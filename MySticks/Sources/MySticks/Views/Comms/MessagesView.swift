@@ -49,8 +49,8 @@ struct MessagesView: View {
         do {
             try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys]).write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            store.showToast("已导出 \(rows.count) 条短信")
-        } catch { store.showToast("导出失败，请检查保存位置") }
+            store.showToast(L("已导出 \(rows.count) 条短信", "Exported \(rows.count) messages"))
+        } catch { store.showToast(L("导出失败，请检查保存位置", "Export failed; check destination folder")) }
     }
 
     var body: some View {
@@ -89,7 +89,7 @@ struct MessagesView: View {
     private var threadListPane: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("收件箱")
+                Text(L("收件箱", "Inbox"))
                     .font(.headline)
                 Spacer()
                 Button {
@@ -98,7 +98,7 @@ struct MessagesView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .help("刷新")
+                .help(L("刷新", "Refresh"))
 
                 Button {
                     isComposingNew = true
@@ -107,7 +107,7 @@ struct MessagesView: View {
                     Image(systemName: "square.and.pencil")
                 }
                 .buttonStyle(.borderless)
-                .help("新建短信")
+                .help(L("新建短信", "New SMS"))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -115,14 +115,17 @@ struct MessagesView: View {
             Divider()
 
             VStack(spacing: 6) {
-                TextField("搜索号码或正文", text: $query)
+                TextField(L("搜索号码或正文", "Search number or text"), text: $query)
                 HStack {
-                    Picker("筛选", selection: $filter) {
-                        ForEach(["全部","验证码","当前卡","转发异常"], id: \.self) { Text($0) }
+                    Picker(L("筛选", "Filter"), selection: $filter) {
+                        Text(L("全部", "All")).tag("全部")
+                        Text(L("验证码", "OTP")).tag("验证码")
+                        Text(L("当前卡", "Current SIM")).tag("当前卡")
+                        Text(L("转发异常", "Forward Error")).tag("转发异常")
                     }.labelsHidden()
-                    Button("导出") { exportPrompt = true }.disabled(filteredThreads.isEmpty)
-                        .confirmationDialog("将筛选出的短信保存为明文 JSON，可能包含验证码。", isPresented: $exportPrompt) {
-                            Button("选取保存位置", action: exportSelection)
+                    Button(L("导出", "Export")) { exportPrompt = true }.disabled(filteredThreads.isEmpty)
+                        .confirmationDialog(L("将筛选出的短信保存为明文 JSON，可能包含验证码。", "Export filtered messages as plaintext JSON (may contain OTP codes)."), isPresented: $exportPrompt) {
+                            Button(L("选取保存位置", "Choose Destination"), action: exportSelection)
                         }
                 }
             }.padding(10)
@@ -168,10 +171,10 @@ struct MessagesView: View {
         VStack(spacing: 0) {
             HStack {
                 if isComposingNew {
-                    Text("收件人：")
+                    Text(L("收件人：", "To:"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    TextField("手机号码", text: $newRecipient)
+                    TextField(L("手机号码", "Phone number"), text: $newRecipient)
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 260)
                 } else if let thread = activeThread {
@@ -187,13 +190,13 @@ struct MessagesView: View {
                     }
                     .layoutPriority(1)
                 } else {
-                    Text("短信")
+                    Text(L("短信", "Messages"))
                         .font(.headline)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if stick.smsArchiveCount > 0 {
-                    Text("\(stick.smsArchiveCount) 条已归档")
+                    Text(L("\(stick.smsArchiveCount) 条已归档", "\(stick.smsArchiveCount) archived"))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
@@ -211,7 +214,7 @@ struct MessagesView: View {
                             MessageBubbleView(
                                 message: msg,
                                 onCopyOTP: { otp in
-                                    store.copyToClipboard(otp, label: "已复制验证码")
+                                    store.copyToClipboard(otp, label: L("已复制验证码", "Copied OTP"))
                                 },
                                 onDelete: { archiveOnly in
                                     store.deleteSMS(msg, for: stick.id, archiveOnly: archiveOnly)
@@ -220,18 +223,18 @@ struct MessagesView: View {
                         }
                     } else if isComposingNew {
                         ContentUnavailableView(
-                            "新短信",
+                            L("新短信", "New Message"),
                             systemImage: "paperplane",
-                            description: Text("输入号码并在下方编写内容，通过 \(stick.label) 发送。")
+                            description: Text(L("输入号码并在下方编写内容，通过 \(stick.label) 发送。", "Enter a number and type your message below to send via \(stick.label)."))
                         )
                         .padding(.top, 80)
                     } else {
                         ContentUnavailableView(
-                            "暂无短信",
+                            L("暂无短信", "No Messages"),
                             systemImage: "message",
                             description: Text(stick.isSIMMissing
-                                ? "插入 SIM 卡后将自动接收并归档短信。"
-                                : "收到新短信或发送消息后将显示在这里。")
+                                ? L("插入 SIM 卡后将自动接收并归档短信。", "Insert a SIM card to receive and archive SMS automatically.")
+                                : L("收到新短信或发送消息后将显示在这里。", "Incoming and outgoing SMS will appear here."))
                         )
                         .padding(.top, 80)
                     }
@@ -242,7 +245,7 @@ struct MessagesView: View {
             Divider()
 
             HStack(spacing: 10) {
-                TextField("输入短信内容…", text: $draftMessage, axis: .vertical)
+                TextField(L("输入短信内容…", "Type an SMS message…"), text: $draftMessage, axis: .vertical)
                     .lineLimit(1...4)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 12)
@@ -323,15 +326,21 @@ private struct MessageBubbleView: View {
                     )
 
                 HStack(spacing: 8) {
-                    if !message.sim.isEmpty { Text("卡 · " + String(message.sim.suffix(4))).font(.caption2) }
-                    if let label = ["pending":"待转发","sent":"已转发","expired":"转发过期","failed":"转发失败","cancelled":"已取消"][message.delivery] {
+                    if !message.sim.isEmpty { Text(L("卡 · ", "SIM · ") + String(message.sim.suffix(4))).font(.caption2) }
+                    if let label = [
+                        "pending": L("待转发", "Pending"),
+                        "sent": L("已转发", "Forwarded"),
+                        "expired": L("转发过期", "Expired"),
+                        "failed": L("转发失败", "Failed"),
+                        "cancelled": L("已取消", "Cancelled")
+                    ][message.delivery] {
                         Text(label).font(.caption2)
                     }
                     if let otp = message.extractedOTP, (0...300).contains(Date().timeIntervalSince(message.date)) {
                         Button {
                             onCopyOTP(otp)
                         } label: {
-                            Label("复制 \(otp)", systemImage: "doc.on.doc")
+                            Label(L("复制 \(otp)", "Copy \(otp)"), systemImage: "doc.on.doc")
                                 .font(.caption.weight(.medium).monospacedDigit())
                         }
                         .buttonStyle(.borderedProminent)
@@ -350,14 +359,14 @@ private struct MessageBubbleView: View {
                             .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
-                    .help("删除")
-                    .confirmationDialog("选择删除范围", isPresented: $confirmDelete) {
-                        Button("仅删除归档", role: .destructive) { onDelete(true) }
+                    .help(L("删除", "Delete"))
+                    .confirmationDialog(L("选择删除范围", "Delete Message"), isPresented: $confirmDelete) {
+                        Button(L("仅删除归档", "Delete from Archive Only"), role: .destructive) { onDelete(true) }
                         if !message.modemSMSID.isEmpty {
-                            Button("从设备和归档中删除", role: .destructive) { onDelete(false) }
+                            Button(L("从设备和归档中删除", "Delete from SIM & Archive"), role: .destructive) { onDelete(false) }
                         }
                     } message: {
-                        Text("仍在设备里的短信可能再次归档。")
+                        Text(L("仍在设备里的短信可能再次归档。", "Messages still stored on the SIM may be re-archived."))
                     }
                 }
             }

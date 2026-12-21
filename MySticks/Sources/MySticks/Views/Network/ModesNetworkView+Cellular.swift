@@ -6,7 +6,7 @@ extension ModesNetworkView {
     var cellularSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("蜂窝网络与漫游")
+                Text(L("蜂窝网络与漫游", "Cellular & Roaming"))
                     .font(.headline)
                 Spacer()
                 HStack(spacing: 6) {
@@ -22,7 +22,7 @@ extension ModesNetworkView {
             }
 
             HStack(spacing: 16) {
-                Toggle("蜂窝数据", isOn: Binding(
+                Toggle(L("蜂窝数据", "Cellular Data"), isOn: Binding(
                     get: { stick.dataAllowed },
                     set: { _ in store.toggleCellularData(for: stick.id) }
                 ))
@@ -31,7 +31,7 @@ extension ModesNetworkView {
 
                 Divider().frame(height: 18)
 
-                Toggle("数据漫游", isOn: Binding(
+                Toggle(L("数据漫游", "Data Roaming"), isOn: Binding(
                     get: { stick.dataRoaming },
                     set: { _ in store.toggleDataRoaming(for: stick.id) }
                 ))
@@ -43,13 +43,13 @@ extension ModesNetworkView {
             .padding(11)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
 
-            Text("关闭蜂窝数据后仍可正常接收短信和来电；出差或境外漫游时请确认数据漫游开关状态。")
+            Text(L("关闭蜂窝数据后仍可正常接收短信和来电；出差或境外漫游时请确认数据漫游开关状态。", "SMS and incoming calls still work with cellular data off. Check Data Roaming before traveling abroad."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
                 GridRow {
-                    Text("SIM 卡槽")
+                    Text(L("SIM 卡槽", "SIM Slot"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(width: 90, alignment: .trailing)
@@ -57,8 +57,8 @@ extension ModesNetworkView {
                         get: { stick.activeSIMSlot },
                         set: { store.switchSIMSlot($0, for: stick.id) }
                     )) {
-                        Text("外置卡槽").tag(1)
-                        Text("板载贴片卡").tag(2)
+                        Text(L("外置卡槽", "External Slot")).tag(1)
+                        Text(L("板载贴片卡", "Onboard eSIM")).tag(2)
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
@@ -72,17 +72,17 @@ extension ModesNetworkView {
                         .foregroundStyle(.secondary)
                         .frame(width: 90, alignment: .trailing)
                     HStack(spacing: 8) {
-                        TextField("留空自动识别", text: $apnDraft)
+                        TextField(L("留空自动识别", "Auto if empty"), text: $apnDraft)
                             .textFieldStyle(.roundedBorder)
                             .frame(maxWidth: 180)
-                        Button("保存") {
+                        Button(L("保存", "Save")) {
                             store.applyAPN(for: stick.id, apn: apnDraft)
                         }
                         .controlSize(.small)
 
                         Divider().frame(height: 15)
 
-                        Button("自动") {
+                        Button(L("自动", "Auto")) {
                             apnDraft = ""
                             store.applyAPN(for: stick.id, apn: "")
                         }

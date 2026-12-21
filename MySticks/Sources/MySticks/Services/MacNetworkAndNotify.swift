@@ -42,7 +42,7 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
         configured = true
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        let copyAction = UNNotificationAction(identifier: copyActionID, title: "复制验证码", options: [.authenticationRequired])
+        let copyAction = UNNotificationAction(identifier: copyActionID, title: L("复制验证码", "Copy Code"), options: [.authenticationRequired])
         let category = UNNotificationCategory(identifier: categoryID, actions: [copyAction], intentIdentifiers: [])
         center.setNotificationCategories([category])
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
@@ -52,8 +52,8 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
         guard isAppBundle else { return }
         setupIfPossible()
         let content = UNMutableNotificationContent()
-        content.title = otp == nil ? "新短信" : "收到验证码"
-        content.body = "打开 MySticks 查看详情"
+        content.title = otp == nil ? L("新短信", "New SMS") : L("收到验证码", "Verification Code Received")
+        content.body = L("打开 MySticks 查看详情", "Open MySticks to view details")
         content.sound = .default
         if let otp {
             content.categoryIdentifier = categoryID
@@ -67,8 +67,8 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
         guard isAppBundle else { return }
         setupIfPossible()
         let content = UNMutableNotificationContent()
-        content.title = "来电提醒 · \(stickLabel)"
-        content.body = "请在 MySticks「通话」页查看来电。"
+        content.title = L("来电提醒 · \(stickLabel)", "Incoming Call · \(stickLabel)")
+        content.body = L("请在 MySticks「通话」页查看来电。", "Open MySticks → Comms to manage this call.")
         content.sound = .default
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)

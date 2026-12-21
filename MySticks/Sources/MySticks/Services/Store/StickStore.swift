@@ -27,6 +27,14 @@ final class StickStore {
     var smartAlertsEnabled: Bool = UserDefaults.standard.object(forKey: "mysticks.smartAlerts") as? Bool ?? true {
         didSet { UserDefaults.standard.set(smartAlertsEnabled, forKey: "mysticks.smartAlerts") }
     }
+    var appLanguage: AppLanguage = L10n.loadPersistedLanguage() {
+        didSet {
+            L10n.setLanguage(appLanguage)
+            languageRevision &+= 1
+            syncMenuBarPresentation()
+        }
+    }
+    var languageRevision: Int = 0
     var cellLocation: [String: CellLocationReport] = [:]
     var isProbingCellLocation: Bool = false
     var smsCommandConfigs: [String: SMSCommandConfigModel] = [:]
@@ -148,7 +156,7 @@ final class StickStore {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.appendLog(to: self.selectedStickID, level: .info, message: "Mac 已唤醒，正在重连设备…")
+                self.appendLog(to: self.selectedStickID, level: .info, message: L("Mac 已唤醒，正在重连设备…", "Mac woke from sleep; reconnecting sticks…"))
                 try? await Task.sleep(for: .milliseconds(1500))
                 for stick in self.sticks where stick.isConnected {
                     if let serial = stick.adbSerial {
@@ -306,7 +314,7 @@ final class StickStore {
                     let key = "mysticks.board.\(id)"
                     let digest = DeviceIdentity.board(snap.boardID)
                     if let saved = UserDefaults.standard.string(forKey:key), saved != digest {
-                        showToast("设备板号与已配对记录不符")
+                        showToast(L("设备板号与已配对记录不符", "Board ID does not match paired record"))
                         continue
                     }
                     UserDefaults.standard.set(digest, forKey:key)
@@ -342,13 +350,13 @@ final class StickStore {
                 selectedStickID = only
             }
             if showSuccessToast {
-                showToast(seenIDs.isEmpty ? "未检测到设备" : "已刷新（\(seenIDs.sorted().joined(separator: ", "))）")
+                showToast(seenIDs.isEmpty ? L("未检测到设备", "No sticks detected") : L("已刷新（\(seenIDs.sorted().joined(separator: ", "))）", "Refreshed (\(seenIDs.sorted().joined(separator: ", ")))"))
             }
         } catch {
             for i in sticks.indices where sticks[i].isLiveHardware { sticks[i].isConnected = false; sticks[i].adbSerial = nil }
             adbAvailable = bridge.findADBPath() != nil
             if showSuccessToast {
-                showToast("ADB 探测失败：\(error.localizedDescription)")
+                showToast(L("ADB 探测失败：\(error.localizedDescription)", "ADB probe failed: \(L10n.translateDynamic(error.localizedDescription))"))
             }
         }
     }
@@ -506,7 +514,7 @@ final class StickStore {
 
     func removePairing(_ item: PairedStick) async throws {
         guard !demoModeEnabled, !isBusyAction, (sticks.first(where: { $0.id == item.id })?.trialUntil ?? 0) == 0 else {
-            throw ADBError.commandFailed("请先结束设备操作和网络试用")
+            throw ADBError.commandFailed(L("请先结束设备操作和网络试用", "Finish active operations and network trials first"))
         }
         isBusyAction = true
         defer { isBusyAction = false }
@@ -524,10 +532,11 @@ final class StickStore {
         selectedStickID = id
     }
 
-    func copyToClipboard(_ text: String, label: String = "已复制") {
+    func copyToClipboard(_ text: String, label: String? = nil) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        showToast("\(label)：\(text)")
+        let prefix = label ?? L("已复制", "Copied")
+        showToast(L("\(prefix)：\(text)", "\(prefix): \(text)"))
     }
 
     // MARK: - Helpers
@@ -535,36 +544,39 @@ final class StickStore {
     func runHardwareAction(stickID: String, label: String, work: @escaping @Sendable () async throws -> Void) {
         guard !demoModeEnabled, !isBusyAction, sticks.contains(where: {
             $0.id == stickID && $0.isConnected && $0.isLiveHardware && $0.adbSerial != nil
-        }) else { showToast("设备离线、演示中或已有操作进行中"); return }
+        }) else { showToast(L("设备离线、演示中或已有操作进行中", "Device offline, in Demo Mode, or busy")); return }
         configRead.remove(stickID)
         fullProbes[stickID] = nil
         isBusyAction = true
-        appendLog(to: stickID, level: .info, message: "执行：\(label)…")
+        let localizedLabel = L10n.translateDynamic(label)
+        appendLog(to: stickID, level: .info, message: L("执行：\(label)…", "Running: \(localizedLabel)…"))
         Task { [weak self] in
             guard let self else { return }
             do {
                 await self.ensureHTTPChannel(for: stickID)
                 try await work()
-                self.appendLog(to: stickID, level: .ok, message: "完成：\(label)")
-                self.showToast("已完成：\(label)")
+                self.appendLog(to: stickID, level: .ok, message: L("完成：\(label)", "Done: \(localizedLabel)"))
+                self.showToast(L("已完成：\(label)", "Done: \(localizedLabel)"))
                 try? await Task.sleep(for: .milliseconds(600))
                 await self.pollOnce(showSuccessToast: false)
             } catch {
-                self.appendLog(to: stickID, level: .warn, message: "失败（\(label)）：\(error.localizedDescription)")
-                self.showToast("失败：\(error.localizedDescription)")
+                let err = L10n.translateDynamic(error.localizedDescription)
+                self.appendLog(to: stickID, level: .warn, message: L("失败（\(label)）：\(err)", "Failed (\(localizedLabel)): \(err)"))
+                self.showToast(L("失败：\(err)", "Failed: \(err)"))
             }
             self.isBusyAction = false
         }
     }
 
     func showToast(_ text: String) {
+        let display = L10n.translateDynamic(text)
         withAnimation(.snappy(duration: 0.25)) {
-            bannerMessage = text
+            bannerMessage = display
         }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2.8))
             await MainActor.run {
-                if self?.bannerMessage == text {
+                if self?.bannerMessage == display {
                     withAnimation(.snappy(duration: 0.25)) {
                         self?.bannerMessage = nil
                     }

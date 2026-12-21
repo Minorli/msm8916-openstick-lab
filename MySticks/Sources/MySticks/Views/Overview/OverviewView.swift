@@ -19,23 +19,23 @@ struct OverviewView: View {
                     spacing: 12
                 ) {
                     kpiCard(
-                        title: "实时下行",
+                        title: L("实时下行", "Download"),
                         value: stick.isConnected && !stick.airplaneMode && stick.dataEnabled
                             ? String(format: "%.2f", stick.currentDownloadMbps)
                             : "—",
                         unit: "Mbps",
-                        footnote: "上行 \(String(format: "%.2f", stick.currentUploadMbps)) Mbps",
+                        footnote: L("上行 \(String(format: "%.2f", stick.currentUploadMbps)) Mbps", "Up \(String(format: "%.2f", stick.currentUploadMbps)) Mbps"),
                         symbol: "arrow.down.circle.fill",
                         tint: .blue
                     )
                     kpiCard(
-                        title: "蜂窝信号",
+                        title: L("蜂窝信号", "Cellular Signal"),
                         value: stick.isConnected
-                            ? (stick.isBasebandBooting ? "初始化" : (stick.isSIMMissing ? "无卡" : "\(stick.rf.rsrp)"))
+                            ? (stick.isBasebandBooting ? L("初始化", "Booting") : (stick.isSIMMissing ? L("无卡", "No SIM") : "\(stick.rf.rsrp)"))
                             : "—",
                         unit: (stick.isBasebandBooting || stick.isSIMMissing) ? "" : "dBm",
                         footnote: stick.isBasebandBooting
-                            ? "冷启动基带自愈中，请稍候…"
+                            ? L("冷启动基带自愈中，请稍候…", "Initializing baseband after cold boot…")
                             : (stick.isSIMMissing
                                 ? stick.supportedBands.joined(separator: " / ")
                                 : "\(stick.rf.band) · SINR \(String(format: "%.1f", stick.rf.sinr))"),
@@ -43,15 +43,15 @@ struct OverviewView: View {
                         tint: stick.isBasebandBooting ? .blue : (stick.isSIMMissing ? .orange : .green)
                     )
                     kpiCard(
-                        title: "今日流量",
+                        title: L("今日流量", "Today"),
                         value: stick.isConnected ? formattedNumberPart(mb: stick.todayUsedMB) : "—",
                         unit: stick.isConnected ? formattedUnitPart(mb: stick.todayUsedMB) : "",
-                        footnote: "本月 \(StickDevice.formatDataAmount(gb: stick.monthlyUsedGB))",
+                        footnote: L("本月 \(StickDevice.formatDataAmount(gb: stick.monthlyUsedGB))", "Month \(StickDevice.formatDataAmount(gb: stick.monthlyUsedGB))"),
                         symbol: "arrow.up.arrow.down.circle.fill",
                         tint: .indigo
                     )
                     kpiCard(
-                        title: "系统状态",
+                        title: L("系统状态", "System"),
                         value: stick.isConnected ? "\(stick.memoryUsedMB)" : "—",
                         unit: "/ \(stick.memoryTotalMB) MB",
                         footnote: {
@@ -60,7 +60,7 @@ struct OverviewView: View {
                                 parts.append(String(format: "%.0f °C", stick.temperatureC))
                             }
                             if stick.uptimeSeconds > 0 {
-                                parts.append("已运行 \(stick.formattedUptime)")
+                                parts.append(L("已运行 \(stick.formattedUptime)", "Up \(stick.formattedUptime)"))
                             } else if !stick.diskSummary.isEmpty {
                                 parts.append(stick.diskSummary)
                             }
@@ -152,7 +152,7 @@ struct OverviewView: View {
             if isRunning {
                 HStack(spacing: 4) {
                     ProgressView().controlSize(.mini)
-                    Text("测速中")
+                    Text(L("测速中", "Testing"))
                 }
             } else {
                 Text(title)
@@ -176,7 +176,7 @@ struct OverviewView: View {
             Text(String(format: "%.1f Mbps", result.downloadMbps))
                 .font(.caption.weight(.semibold).monospacedDigit())
             if result.egressMode == "global" {
-                Text("全局")
+                Text(L("全局", "Global"))
                     .font(.caption2)
                     .foregroundStyle(.purple)
             }

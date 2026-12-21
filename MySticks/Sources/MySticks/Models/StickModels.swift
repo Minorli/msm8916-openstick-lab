@@ -10,6 +10,16 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 
     var id: String { rawValue }
 
+    var title: String {
+        switch self {
+        case .overview: return L("概览", "Overview")
+        case .comms: return L("通信", "Comms")
+        case .network: return L("网络", "Network")
+        case .travel: return L("出行", "Travel")
+        case .device: return L("设备", "Device")
+        }
+    }
+
     var symbol: String {
         switch self {
         case .overview: return "gauge.with.dots.needle.67percent"
@@ -31,26 +41,26 @@ enum USBProtocolMode: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .adbOnly: return "仅 ADB"
+        case .adbOnly: return L("仅 ADB", "ADB Only")
         default: return rawValue
         }
     }
 
     var subtitle: String {
         switch self {
-        case .cdcNCM: return "macOS / Linux 原生免驱高速网卡"
-        case .cdcECM: return "macOS / 路由器通用兼容模式"
-        case .rndis: return "Windows 兼容模式"
-        case .adbOnly: return "关闭虚拟网卡，仅保留 ADB 连接"
+        case .cdcNCM: return L("macOS / Linux 原生免驱高速网卡", "Driverless high-speed NIC for macOS / Linux")
+        case .cdcECM: return L("macOS / 路由器通用兼容模式", "Broad compatibility for macOS / routers")
+        case .rndis: return L("Windows 兼容模式", "Windows compatibility mode")
+        case .adbOnly: return L("关闭虚拟网卡，仅保留 ADB 连接", "Disable USB Ethernet; keep ADB only")
         }
     }
 
     var badge: String {
         switch self {
-        case .cdcNCM: return "推荐"
-        case .cdcECM: return "兼容"
+        case .cdcNCM: return L("推荐", "Best")
+        case .cdcECM: return L("兼容", "Compat")
         case .rndis: return "Win"
-        case .adbOnly: return "仅调试"
+        case .adbOnly: return L("仅调试", "Debug")
         }
     }
 }
@@ -78,11 +88,19 @@ enum StickWorkMode: String, CaseIterable, Identifiable {
         }
     }
 
+    var title: String {
+        switch self {
+        case .usbDirect: return L("仅 USB", "USB Only")
+        case .wifiHotspot: return L("仅热点", "Hotspot Only")
+        case .hybrid: return L("USB + 热点", "USB + Hotspot")
+        }
+    }
+
     var detail: String {
         switch self {
-        case .usbDirect: return "关闭无线热点，发热更低"
-        case .wifiHotspot: return "仅开启 2.4 GHz 热点，关闭 USB 网卡"
-        case .hybrid: return "Mac 有线直连，同时共享无线热点"
+        case .usbDirect: return L("关闭无线热点，发热更低", "Wi-Fi hotspot off for lower heat")
+        case .wifiHotspot: return L("仅开启 2.4 GHz 热点，关闭 USB 网卡", "2.4 GHz hotspot only; USB NIC off")
+        case .hybrid: return L("Mac 有线直连，同时共享无线热点", "USB tethering to Mac plus 2.4 GHz hotspot")
         }
     }
 }
@@ -94,6 +112,17 @@ enum TransportChannel: String {
     case adbBridge = "ADB 通道"
     case mock = "演示模式"
     case disconnected = "未连接"
+
+    var label: String {
+        switch self {
+        case .stickdHTTP: return L("本地直连", "Local HTTP")
+        case .usbEthernet: return L("USB 网卡", "USB Ethernet")
+        case .adbLive: return L("ADB 连接", "ADB Live")
+        case .adbBridge: return L("ADB 通道", "ADB Bridge")
+        case .mock: return L("演示模式", "Demo")
+        case .disconnected: return L("未连接", "Disconnected")
+        }
+    }
 
     var color: Color {
         switch self {
@@ -110,6 +139,19 @@ enum VoiceCapabilityState: String {
     case csFallbackOnly = "语音信令与音频通道均已就绪。"
     case untested = "等待基带注册语音网络。"
     case unavailable = "未检测到 SIM 卡，当前仅支持紧急呼叫。"
+
+    var localizedText: String {
+        switch self {
+        case .signalingReadyNoAudio:
+            return L(rawValue, "Voice signaling ready (dial, ring alert, answer/hangup, DTMF). No audio soundcard in kernel; voice audio is unavailable.")
+        case .csFallbackOnly:
+            return L(rawValue, "Voice signaling and audio path ready.")
+        case .untested:
+            return L(rawValue, "Waiting for modem voice registration.")
+        case .unavailable:
+            return L(rawValue, "No SIM detected; emergency calls only.")
+        }
+    }
 }
 
 enum WireGuardEgressMode: String, CaseIterable, Identifiable, Hashable, Sendable {
@@ -127,16 +169,22 @@ enum WireGuardEgressMode: String, CaseIterable, Identifiable, Hashable, Sendable
         }
     }
 
-    var shortLabel: String { rawValue }
+    var shortLabel: String {
+        switch self {
+        case .off: return L("关闭", "Off")
+        case .homeOnly: return L("仅内网", "Home LAN")
+        case .globalHome: return L("全局出口", "Global Exit")
+        }
+    }
 
     var detail: String {
         switch self {
         case .off:
-            return "直接通过 4G 访问公网，不启用隧道。"
+            return L("直接通过 4G 访问公网，不启用隧道。", "Direct 4G internet access without WireGuard tunnel.")
         case .homeOnly:
-            return "内网网段经 WireGuard 回连家中，其余流量直出 4G。"
+            return L("内网网段经 WireGuard 回连家中，其余流量直出 4G。", "Home subnets route via WireGuard; all other traffic uses 4G directly.")
         case .globalHome:
-            return "全部流量经家中网关出口，并自动使用家中 DNS。"
+            return L("全部流量经家中网关出口，并自动使用家中 DNS。", "All traffic exits through your home gateway using home DNS.")
         }
     }
 
@@ -167,16 +215,16 @@ struct LiveCallRecord: Identifiable, Hashable, Sendable {
 
     var stateDisplayName: String {
         switch state.lowercased() {
-        case "dialing": return "正在拨号…"
-        case "ringing-out": return "对方振铃中…"
-        case "ringing-in": return "来电振铃"
-        case "active": return "通话中"
-        case "held": return "通话保持"
-        case "waiting": return "来电等待"
+        case "dialing": return L("正在拨号…", "Dialing…")
+        case "ringing-out": return L("对方振铃中…", "Ringing…")
+        case "ringing-in": return L("来电振铃", "Incoming Call")
+        case "active": return L("通话中", "Active")
+        case "held": return L("通话保持", "On Hold")
+        case "waiting": return L("来电等待", "Call Waiting")
         case "terminated":
-            return stateReason.isEmpty ? "已结束" : "已结束（\(stateReason)）"
+            return stateReason.isEmpty ? L("已结束", "Ended") : L("已结束（\(stateReason)）", "Ended (\(stateReason))")
         default:
-            return state.isEmpty ? "未知状态" : state
+            return state.isEmpty ? L("未知状态", "Unknown") : state
         }
     }
 }
@@ -228,11 +276,11 @@ struct RFMetrics: Hashable {
 
     var qualityLabel: String {
         switch signalBars {
-        case 4: return "极佳"
-        case 3: return "良好"
-        case 2: return "一般"
-        case 1: return "较弱"
-        default: return "无信号"
+        case 4: return L("极佳", "Excellent")
+        case 3: return L("良好", "Good")
+        case 2: return L("一般", "Fair")
+        case 1: return L("较弱", "Weak")
+        default: return L("无信号", "No Signal")
         }
     }
 }
@@ -309,6 +357,14 @@ enum WiFiRadioRole: String, Hashable, Sendable {
     case hotspotAP = "热点"
     case clientSTA = "客户端"
     case off = "已关闭"
+
+    var title: String {
+        switch self {
+        case .hotspotAP: return L("热点", "Hotspot")
+        case .clientSTA: return L("客户端", "Client")
+        case .off: return L("已关闭", "Off")
+        }
+    }
 }
 
 enum HomeRoutingMode: String, CaseIterable, Identifiable, Hashable, Sendable {
@@ -317,12 +373,19 @@ enum HomeRoutingMode: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     var id: String { rawValue }
 
+    var title: String {
+        switch self {
+        case .splitHomeOnly: return L("仅内网分流", "Split (Home Only)")
+        case .full4GAndHome: return L("全部流量", "Full 4G + Home")
+        }
+    }
+
     var detail: String {
         switch self {
         case .splitHomeOnly:
-            return "不下发默认网关，仅将下方内网网段指向设备，公网继续走 Mac Wi-Fi。"
+            return L("不下发默认网关，仅将下方内网网段指向设备，公网继续走 Mac Wi-Fi。", "No default gateway advertised; only home subnets route via USB while internet stays on Mac Wi-Fi.")
         case .full4GAndHome:
-            return "下发默认网关与内网路由，Mac 全部流量经由设备转发。"
+            return L("下发默认网关与内网路由，Mac 全部流量经由设备转发。", "Advertises default gateway and home routes; all Mac traffic routes through the stick.")
         }
     }
 }
@@ -543,27 +606,27 @@ struct StickDevice: Identifiable, Hashable {
 
     var registrationLabel: String {
         switch registrationState.lowercased() {
-        case "home": return "本地网络"
-        case "roaming": return "漫游中"
-        case "searching": return "搜网中"
-        case "denied": return "拒绝注册"
-        case "idle": return "空闲"
+        case "home": return L("本地网络", "Home")
+        case "roaming": return L("漫游中", "Roaming")
+        case "searching": return L("搜网中", "Searching")
+        case "denied": return L("拒绝注册", "Denied")
+        case "idle": return L("空闲", "Idle")
         default: return registrationState.isEmpty ? "—" : registrationState
         }
     }
 
     var formattedUptime: String {
         let mins = uptimeSeconds / 60
-        if mins < 60 { return "\(mins) 分钟" }
+        if mins < 60 { return L("\(mins) 分钟", "\(mins)m") }
         let hrs = mins / 60
-        if hrs < 24 { return "\(hrs) 小时 \(mins % 60) 分" }
-        return "\(hrs / 24) 天 \(hrs % 24) 小时"
+        if hrs < 24 { return L("\(hrs) 小时 \(mins % 60) 分", "\(hrs)h \(mins % 60)m") }
+        return L("\(hrs / 24) 天 \(hrs % 24) 小时", "\(hrs / 24)d \(hrs % 24)h")
     }
 
     var powerSourceLabel: String {
         switch powerSource {
-        case "usb_host": return "USB 主机"
-        case "power_bank": return "独立供电"
+        case "usb_host": return L("USB 主机", "USB Host")
+        case "power_bank": return L("独立供电", "Power Bank")
         default: return "—"
         }
     }

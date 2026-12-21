@@ -29,7 +29,9 @@ import Testing
     // 1. Clean coexistence: Clash TUN on utun8 + Wi-Fi en0 + home directly on en7 (split)
     stick.wgActive = true
     stick.wgEgressMode = .homeOnly
-    let coexist = MacChecks.items(for: stick).first { $0.id == "mac.route" }
+    let coexist = L10n.$overrideLanguage.withValue(.zhHans) {
+        MacChecks.items(for: stick).first { $0.id == "mac.route" }
+    }
     #expect(coexist?.status == "ok")
     #expect(coexist?.detail.contains("并行") == true)
     #expect(stick.paths.viaUSB)
@@ -38,14 +40,18 @@ import Testing
 
     // 2. Real conflict A: global WireGuard + active Clash TUN -> double proxy warn
     stick.wgEgressMode = .globalHome
-    let doubleProxy = MacChecks.items(for: stick).first { $0.id == "mac.route" }
+    let doubleProxy = L10n.$overrideLanguage.withValue(.zhHans) {
+        MacChecks.items(for: stick).first { $0.id == "mac.route" }
+    }
     #expect(doubleProxy?.status == "warn")
     #expect(doubleProxy?.detail.contains("双重代理") == true)
 
     // 3. Real conflict B: Clash TUN hijacked home target -> warn
     stick.wgEgressMode = .homeOnly
     stick.paths.home = "utun8"
-    let hijacked = MacChecks.items(for: stick).first { $0.id == "mac.route" }
+    let hijacked = L10n.$overrideLanguage.withValue(.zhHans) {
+        MacChecks.items(for: stick).first { $0.id == "mac.route" }
+    }
     #expect(stick.paths.homeHijackedByTUN)
     #expect(hijacked?.status == "warn")
     #expect(hijacked?.detail.contains("劫持") == true)

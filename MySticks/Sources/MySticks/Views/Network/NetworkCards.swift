@@ -9,21 +9,21 @@ struct WebPINCard: View {
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("网页管理 PIN")
+                Text(L("网页管理 PIN", "Web Console PIN"))
                     .font(.headline)
-                Text("热点或 USB 上的浏览器需要此 PIN。当前 \(stick.webPIN.isEmpty ? "—" : stick.webPIN)")
+                Text(L("热点或 USB 上的浏览器需要此 PIN。当前 \(stick.webPIN.isEmpty ? "—" : stick.webPIN)", "Required for browser login over hotspot or USB. Current: \(stick.webPIN.isEmpty ? "—" : stick.webPIN)"))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             Spacer()
             if !stick.webPIN.isEmpty {
-                Button("复制") { store.copyToClipboard(stick.webPIN, label: "已复制 PIN") }
+                Button(L("复制", "Copy")) { store.copyToClipboard(stick.webPIN, label: L("已复制 PIN", "Copied PIN")) }
                     .controlSize(.small)
             }
-            TextField("4–16 位新 PIN", text: $pinDraft)
+            TextField(L("4–16 位新 PIN", "New PIN (4–16)"), text: $pinDraft)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 118)
-            Button("更新") {
+            Button(L("更新", "Update")) {
                 store.updateWebPIN(pinDraft, for: stick.id)
                 pinDraft = ""
             }
@@ -45,20 +45,22 @@ struct GatewayTrialCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(interface == .usb ? "USB 网段" : "热点网段")
+            Text(interface == .usb ? L("USB 网段", "USB Subnet") : L("热点网段", "Hotspot Subnet"))
                 .font(.headline)
             HStack {
-                TextField(interface == .usb ? "USB 网关，如 10.167.9.1/24" : "热点网关，如 10.43.0.1/24", text: $gateway)
+                TextField(interface == .usb
+                          ? L("USB 网关，如 10.167.9.1/24", "USB gateway, e.g. 10.167.9.1/24")
+                          : L("热点网关，如 10.43.0.1/24", "Hotspot gateway, e.g. 10.43.0.1/24"), text: $gateway)
                     .textFieldStyle(.roundedBorder)
-                Button(interface == .usb ? "试用新网段" : "试用热点网段") {
+                Button(interface == .usb ? L("试用新网段", "Try Subnet") : L("试用热点网段", "Try Hotspot Subnet")) {
                     let plan = interface == .usb ? NetworkPlan(gateway: gateway) : NetworkPlan(hotspot_gateway: gateway)
                     store.startPlan(plan, id: stick.id)
                 }
                 .disabled(gateway.isEmpty || (interface == .hotspot && stick.wifiRole != .hotspotAP))
             }
             Text(interface == .usb
-                 ? "检查与家庭网段的冲突，90 秒内确认，否则恢复原地址。"
-                 : "通过 USB 调整已开启的热点。连接会短暂中断，请重新连接并核对新地址和证书指纹。")
+                 ? L("检查与家庭网段的冲突，90 秒内确认，否则恢复原地址。", "Checks for home subnet conflicts. Confirm within 90s or it auto-reverts.")
+                 : L("通过 USB 调整已开启的热点。连接会短暂中断，请重新连接并核对新地址和证书指纹。", "Adjusts active hotspot via USB. Clients briefly disconnect; reconnect and verify the new IP & TLS fingerprint."))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

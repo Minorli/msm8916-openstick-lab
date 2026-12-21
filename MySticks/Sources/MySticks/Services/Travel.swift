@@ -16,10 +16,11 @@ struct PathReport: Hashable, Sendable {
     var target = ""
     var viaUSB: Bool { !usb.isEmpty && home == usb }
     var caption: String {
-        guard !internet.isEmpty else { return "等待路由" }
+        guard !internet.isEmpty else { return L("等待路由", "Waiting for routes") }
         let net = virtualRoute && !defaultInterface.isEmpty && !defaultInterface.hasPrefix("utun")
-            ? "\(internet) 经 \(defaultInterface)" : internet
-        return "公网 \(net)  ·  家庭 \(viaUSB ? "经 USB" : (home.isEmpty ? "待验证" : home))"
+            ? L("\(internet) 经 \(defaultInterface)", "\(internet) via \(defaultInterface)") : internet
+        return L("公网 \(net)  ·  家庭 \(viaUSB ? "经 USB" : (home.isEmpty ? "待验证" : home))",
+                 "Internet \(net)  ·  Home \(viaUSB ? "via USB" : (home.isEmpty ? "Pending" : home))")
     }
     static func homeTarget(_ dns: String, _ networks: [String]) -> String {
         if inet_addr(dns) != INADDR_NONE && !dns.isEmpty { return dns }
@@ -58,7 +59,7 @@ actor PathInspector {
     }
 
     func lookup(_ host: String, networks: [String]) -> String {
-        guard host.contains("."), host.range(of: #"^[A-Za-z0-9.-]+$"#, options:.regularExpression) != nil else { return "请输入完整的家庭域名" }
+        guard host.contains("."), host.range(of: #"^[A-Za-z0-9.-]+$"#, options:.regularExpression) != nil else { return L("请输入完整的家庭域名", "Enter a full home hostname") }
         let out = read("/usr/bin/dscacheutil", ["-q","host","-a","name",host])
         for line in out.split(separator:"\n") where line.hasPrefix("ip_address:") {
             let addr = String(line.split(separator:" ").last ?? "")
@@ -66,7 +67,7 @@ actor PathInspector {
                 return "\(addr)  ·  \(route(addr))"
             }
         }
-        return "未解析到已配置的家庭网段"
+        return L("未解析到已配置的家庭网段", "Did not resolve to configured home subnets")
     }
     static func contains(_ cidr: String, _ host: String) -> Bool {
         let p = cidr.split(separator:"/")
@@ -93,8 +94,11 @@ struct PositionResult: Identifiable, Hashable, Codable {
     var meanPower: Int { rsrp.reduce(0,+)/max(1,rsrp.count) }
     var score: Double { median - Double(variation) * 0.5 }
     var description: String {
-        if sinr.isEmpty { return "等待基带采样" }
-        return String(format: "SINR %.1f dB   ·   RSRP %d dBm   ·   RSRQ 波动 %d dB", median,meanPower,variation)
+        if sinr.isEmpty { return L("等待基带采样", "Waiting for RF samples") }
+        return L(
+            String(format: "SINR %.1f dB   ·   RSRP %d dBm   ·   RSRQ 波动 %d dB", median, meanPower, variation),
+            String(format: "SINR %.1f dB   ·   RSRP %d dBm   ·   RSRQ jitter %d dB", median, meanPower, variation)
+        )
     }
 }
 
@@ -114,13 +118,22 @@ enum TravelPreset: String, CaseIterable, Identifiable {
         case .inbox: return "envelope"
         }
     }
+    var title: String {
+        switch self {
+        case .hotel: return L("酒店办公", "Hotel Desk")
+        case .mobile: return L("移动办公", "Mobile 4G")
+        case .global: return L("全局回家", "Global Home")
+        case .power: return L("充电宝", "Power Bank")
+        case .inbox: return L("独立收信", "SMS Inbox")
+        }
+    }
     var detail: String {
         switch self {
-        case .hotel: return "保留 Wi-Fi 上网，只让家庭网段经 USB 回家"
-        case .mobile: return "USB 提供 IPv4 默认路由，家庭网段经隧道"
-        case .global: return "USB 接管 IPv4，棒子通过家庭网关访问公网"
-        case .power: return "打开热点并保留 USB 网卡，拔线后可继续管理"
-        case .inbox: return "关闭热点，减少采样，不改变数据开关。离线时推送需等待联网"
+        case .hotel: return L("保留 Wi-Fi 上网，只让家庭网段经 USB 回家", "Keep Mac Wi-Fi for internet; route home subnets over USB")
+        case .mobile: return L("USB 提供 IPv4 默认路由，家庭网段经隧道", "Use 4G USB as default route; home subnets via WireGuard")
+        case .global: return L("USB 接管 IPv4，棒子通过家庭网关访问公网", "Route all Mac traffic over USB and exit through home WireGuard")
+        case .power: return L("打开热点并保留 USB 网卡，拔线后可继续管理", "Enable 2.4 GHz hotspot with USB NIC ready for standalone power")
+        case .inbox: return L("关闭热点，减少采样，不改变数据开关。离线时推送需等待联网", "Hotspot off, low-power polling for SMS archival & forwarding")
         }
     }
     var plan: NetworkPlan {
@@ -137,13 +150,13 @@ enum TravelPreset: String, CaseIterable, Identifiable {
 /// Mirrors stickd's hotspot validation so a short password is refused before it is sent.
 enum HotspotRules {
     static func problem(ssid: String, password: String) -> String? {
-        if ssid.isEmpty || ssid.utf8.count > 32 { return "SSID 需为 1~32 字节" }
+        if ssid.isEmpty || ssid.utf8.count > 32 { return L("SSID 需为 1~32 字节", "SSID must be 1–32 bytes") }
         if password.isEmpty { return nil }
         let hexDigits = CharacterSet(charactersIn: "0123456789abcdefABCDEF")
         if password.count == 64, password.unicodeScalars.allSatisfy({ hexDigits.contains($0) }) { return nil }
-        guard (8...63).contains(password.count) else { return "热点密码需为 8~63 位" }
+        guard (8...63).contains(password.count) else { return L("热点密码需为 8~63 位", "Hotspot password must be 8–63 characters") }
         guard password.unicodeScalars.allSatisfy({ (0x20...0x7e).contains($0.value) }) else {
-            return "热点密码仅支持英文字母、数字和常见符号"
+            return L("热点密码仅支持英文字母、数字和常见符号", "Hotspot password must use printable ASCII characters only")
         }
         return nil
     }
@@ -175,8 +188,8 @@ struct PreflightReport: Decodable, Equatable {
     var verdict: String {
         let fails = items.filter { $0.status == "fail" }.count
         let warns = items.filter { $0.status == "warn" }.count
-        if fails > 0 { return "\(fails) 项需处理" }
-        return warns > 0 ? "可出发 · \(warns) 项注意" : "可出发"
+        if fails > 0 { return L("\(fails) 项需处理", "\(fails) issue(s) to fix") }
+        return warns > 0 ? L("可出发 · \(warns) 项注意", "Ready · \(warns) notice(s)") : L("可出发", "Ready to Travel")
     }
 
     static func symbol(_ status: String) -> String {
@@ -200,45 +213,45 @@ enum MacChecks {
         }
         let paths = stick.paths
         if stick.usbProtocol == .adbOnly {
-            add("usb", "Mac 到设备", "ok", "仅 ADB 模式，Mac 不经设备上网")
+            add("usb", L("Mac 到设备", "Mac to Stick"), "ok", L("仅 ADB 模式，Mac 不经设备上网", "ADB-only mode; Mac does not route via USB"))
         } else if paths.checked == .distantPast {
-            add("usb", "Mac 到设备", "unknown", "尚未测量 Mac 路由")
+            add("usb", L("Mac 到设备", "Mac to Stick"), "unknown", L("尚未测量 Mac 路由", "Mac routes not measured yet"))
         } else if paths.usb.isEmpty {
-            add("usb", "Mac 到设备", "fail", "Mac 没有经 USB 到设备的路由")
+            add("usb", L("Mac 到设备", "Mac to Stick"), "fail", L("Mac 没有经 USB 到设备的路由", "No USB route from Mac to stick"))
         } else {
-            add("usb", "Mac 到设备", "ok", "USB 网卡 \(paths.usb)")
+            add("usb", L("Mac 到设备", "Mac to Stick"), "ok", L("USB 网卡 \(paths.usb)", "USB NIC \(paths.usb)"))
         }
         if paths.homeHijackedByTUN {
-            add("route", "Mac 默认路由", "warn", "Mac 虚拟隧道（\(paths.home)）劫持了家庭目标 \(paths.target)，请在 Clash/VPN TUN 排除该网段")
+            add("route", L("Mac 默认路由", "Mac Default Route"), "warn", L("Mac 虚拟隧道（\(paths.home)）劫持了家庭目标 \(paths.target)，请在 Clash/VPN TUN 排除该网段", "Virtual tunnel (\(paths.home)) captures home target \(paths.target); exclude it in Clash/VPN TUN"))
         } else if paths.virtualRoute && stick.wgEgressMode == .globalHome && stick.wgActive {
-            add("route", "Mac 默认路由", "warn", "棒子已开全局走家且 Mac 正在运行虚拟隧道（\(paths.virtualTunnelInterface)），存在双重代理；建议二选一")
+            add("route", L("Mac 默认路由", "Mac Default Route"), "warn", L("棒子已开全局走家且 Mac 正在运行虚拟隧道（\(paths.virtualTunnelInterface)），存在双重代理；建议二选一", "Both stick Global Home and Mac TUN (\(paths.virtualTunnelInterface)) are active (double VPN); pick one"))
         } else if paths.virtualRoute {
             let tun = paths.virtualTunnelInterface
-            let homeNote = paths.viaUSB ? "，回家直走 \(paths.usb)" : ""
+            let homeNote = paths.viaUSB ? L("，回家直走 \(paths.usb)", ", home via \(paths.usb)") : ""
             if !paths.defaultInterface.isEmpty && !paths.defaultInterface.hasPrefix("utun") {
-                add("route", "Mac 默认路由", "ok", "与 Mac 虚拟隧道（\(tun)）并行，底层出口 \(paths.defaultInterface)\(homeNote)")
+                add("route", L("Mac 默认路由", "Mac Default Route"), "ok", L("与 Mac 虚拟隧道（\(tun)）并行，底层出口 \(paths.defaultInterface)\(homeNote)", "Coexisting with TUN (\(tun)), underlay \(paths.defaultInterface)\(homeNote)"))
             } else {
-                add("route", "Mac 默认路由", "ok", "Mac 虚拟隧道 \(tun) 运行中\(homeNote)")
+                add("route", L("Mac 默认路由", "Mac Default Route"), "ok", L("Mac 虚拟隧道 \(tun) 运行中\(homeNote)", "Mac TUN \(tun) active\(homeNote)"))
             }
         } else if paths.defaultInterface.isEmpty {
-            add("route", "Mac 默认路由", "unknown", "尚未测量")
+            add("route", L("Mac 默认路由", "Mac Default Route"), "unknown", L("尚未测量", "Not measured"))
         } else {
-            add("route", "Mac 默认路由", "ok", "默认经 \(paths.defaultInterface)")
+            add("route", L("Mac 默认路由", "Mac Default Route"), "ok", L("默认经 \(paths.defaultInterface)", "Default via \(paths.defaultInterface)"))
         }
         let left = stick.monthlyLimitGB - stick.monthlyUsedGB
         if stick.monthlyLimitGB <= 0 {
-            add("quota", "月流量", "unknown", "未设置月配额")
+            add("quota", L("月流量", "Monthly Quota"), "unknown", L("未设置月配额", "Quota not configured"))
         } else if left <= 0 {
-            add("quota", "月流量", "warn", String(format: "已超出月配额 %.1f GB", -left))
+            add("quota", L("月流量", "Monthly Quota"), "warn", L(String(format: "已超出月配额 %.1f GB", -left), String(format: "Exceeded quota by %.1f GB", -left)))
         } else if left < stick.monthlyLimitGB * 0.1 {
-            add("quota", "月流量", "warn", String(format: "仅剩 %.2f GB", left))
+            add("quota", L("月流量", "Monthly Quota"), "warn", L(String(format: "仅剩 %.2f GB", left), String(format: "Only %.2f GB left", left)))
         } else {
-            add("quota", "月流量", "ok", String(format: "剩余 %.1f GB / %.0f GB", left, stick.monthlyLimitGB))
+            add("quota", L("月流量", "Monthly Quota"), "ok", L(String(format: "剩余 %.1f GB / %.0f GB", left, stick.monthlyLimitGB), String(format: "%.1f GB / %.0f GB remaining", left, stick.monthlyLimitGB)))
         }
         if abs(stick.systemTimeDriftSec) > 120 {
-            add("clock", "与 Mac 对时", "warn", "设备时钟与 Mac 相差 \(stick.systemTimeDriftSec) 秒")
+            add("clock", L("与 Mac 对时", "Clock Sync"), "warn", L("设备时钟与 Mac 相差 \(stick.systemTimeDriftSec) 秒", "Clock drift \(stick.systemTimeDriftSec)s vs Mac"))
         } else {
-            add("clock", "与 Mac 对时", "ok", "相差 \(stick.systemTimeDriftSec) 秒")
+            add("clock", L("与 Mac 对时", "Clock Sync"), "ok", L("相差 \(stick.systemTimeDriftSec) 秒", "Drift \(stick.systemTimeDriftSec)s"))
         }
         return items
     }
@@ -247,7 +260,7 @@ enum MacChecks {
     static func verdict(_ items: [PreflightReport.Item]) -> (ready: Bool, text: String) {
         let fails = items.filter { $0.status == "fail" }.count
         let warns = items.filter { $0.status == "warn" }.count
-        if fails > 0 { return (false, "\(fails) 项需处理") }
-        return (true, warns > 0 ? "可出发 · \(warns) 项注意" : "可出发")
+        if fails > 0 { return (false, L("\(fails) 项需处理", "\(fails) issue(s) to fix")) }
+        return (true, warns > 0 ? L("可出发 · \(warns) 项注意", "Ready · \(warns) notice(s)") : L("可出发", "Ready to Travel"))
     }
 }

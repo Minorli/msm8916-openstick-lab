@@ -6,7 +6,7 @@ extension ModesNetworkView {
     var workModeSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("工作方式")
+                Text(L("工作方式", "Work Mode"))
                     .font(.headline)
                 Spacer()
                 Text(stick.usbProtocol.displayName)
@@ -40,7 +40,7 @@ extension ModesNetworkView {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(selected ? .blue : .secondary.opacity(0.35))
                 }
-                Text(mode.rawValue)
+                Text(mode.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                 Text(mode.detail)

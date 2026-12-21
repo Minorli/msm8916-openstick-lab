@@ -75,6 +75,18 @@ enum DiagnosticPreset: String, CaseIterable, Identifiable, Sendable {
     case macHardwarePorts = "macOS 硬件网卡与路由表"
 
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .gadgetStatus: return L(rawValue, "USB Gadget Status (configfs)")
+        case .modemSummary: return L(rawValue, "ModemManager Status")
+        case .qmiServices: return L(rawValue, "QMI Service Versions")
+        case .qmiRoutes: return L(rawValue, "QMI SMS Routes (WMS)")
+        case .qmiVoice: return L(rawValue, "QMI Voice Profile (VOICE)")
+        case .networkRoutes: return L(rawValue, "Stick Routes & DHCP Option 121")
+        case .macHardwarePorts: return L(rawValue, "macOS Interfaces & Routing Table")
+        }
+    }
 }
 
 enum ADBError: LocalizedError {
@@ -84,9 +96,9 @@ enum ADBError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .adbNotFound:
-            return "未找到 adb 命令（请确认已安装 Android Platform-Tools）"
+            return L("未找到 adb 命令（请确认已安装 Android Platform-Tools）", "adb not found (install Android Platform-Tools)")
         case .commandFailed(let detail):
-            return detail.isEmpty ? "ADB 命令执行失败" : detail
+            return detail.isEmpty ? L("ADB 命令执行失败", "ADB command failed") : L10n.translateDynamic(detail)
         }
     }
 }

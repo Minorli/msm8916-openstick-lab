@@ -7,6 +7,16 @@ enum NetworkTab: String, CaseIterable, Identifiable {
     case home = "回家"
     case usb = "USB"
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .access: return L("上网方式", "Access")
+        case .cellular: return L("蜂窝", "Cellular")
+        case .wifi: return "Wi-Fi"
+        case .home: return L("回家", "Home")
+        case .usb: return "USB"
+        }
+    }
 }
 
 struct ModesNetworkView: View {
@@ -37,13 +47,13 @@ struct ModesNetworkView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SectionTabBar(tabs: NetworkTab.allCases, selection: $tab) { $0.rawValue }
+            SectionTabBar(tabs: NetworkTab.allCases, selection: $tab) { $0.title }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     switch tab {
                     case .access:
                         workModeSection
-                        Text("出行场景的一键组合见「出行 → 场景预设」。")
+                        Text(L("出行场景的一键组合见「出行 → 场景预设」。", "For one-click travel combos, see Travel → Presets."))
                             .font(.caption).foregroundStyle(.secondary)
                     case .cellular:
                         cellularSection

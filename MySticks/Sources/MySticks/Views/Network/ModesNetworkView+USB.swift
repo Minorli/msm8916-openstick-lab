@@ -41,7 +41,7 @@ extension ModesNetworkView {
             .padding(.top, 10)
         } label: {
             HStack {
-                Text("USB 网卡协议")
+                Text(L("USB 网卡协议", "USB Ethernet Protocol"))
                     .font(.headline)
                 Spacer()
                 Text(stick.usbProtocol.displayName)

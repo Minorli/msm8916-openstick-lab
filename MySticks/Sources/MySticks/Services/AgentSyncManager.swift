@@ -38,21 +38,21 @@ enum AgentSyncState: Hashable, Sendable {
 
     var badgeText: String {
         switch self {
-        case .unknown: return "检测中"
-        case .notInstalled(let v): return "未安装服务 (v\(v))"
-        case .updateAvailable(let old, let cur): return old == cur ? "v\(cur) 需要修复" : "可更新 v\(old) → v\(cur)"
-        case .upToDate(let v, _): return "v\(v) 已最新"
+        case .unknown: return L("检测中", "Checking")
+        case .notInstalled(let v): return L("未安装服务 (v\(v))", "Not Installed (v\(v))")
+        case .updateAvailable(let old, let cur): return old == cur ? L("v\(cur) 需要修复", "v\(cur) Repair Needed") : L("可更新 v\(old) → v\(cur)", "Update v\(old) → v\(cur)")
+        case .upToDate(let v, _): return L("v\(v) 已最新", "v\(v) Up to Date")
         case .deploying(let stage): return stage
-        case .failed: return "更新未完成"
-        case .newerOnDevice(let v): return "设备版本 v\(v) 更高"
-        case .blocked: return "请检查应用包"
+        case .failed: return L("更新未完成", "Update Failed")
+        case .newerOnDevice(let v): return L("设备版本 v\(v) 更高", "Device Newer (v\(v))")
+        case .blocked: return L("请检查应用包", "Check App Bundle")
         }
     }
 
     var detail: String? {
         switch self {
-        case .failed(let reason), .blocked(let reason): return reason
-        case .newerOnDevice: return "为避免降级，已保留设备上的服务。请更新 Mac 应用。"
+        case .failed(let reason), .blocked(let reason): return L10n.translateDynamic(reason)
+        case .newerOnDevice: return L("为避免降级，已保留设备上的服务。请更新 Mac 应用。", "Kept newer agent on device to prevent downgrade. Please update MySticks.")
         default: return nil
         }
     }

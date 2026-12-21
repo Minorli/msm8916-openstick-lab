@@ -5,7 +5,7 @@ import SwiftUI
 
 extension StickStore {
     func saveWebhook(url: String, kind: String, filter: String, autoClean: Bool, for id: String) {
-        runHardwareAction(stickID: id, label: "保存短信远程转发与 SIM 自动清理设置") {
+        runHardwareAction(stickID: id, label: L("保存短信远程转发与 SIM 自动清理设置", "Save SMS Forwarding & SIM Auto-Clean")) {
             await self.ensureHTTPChannel(for: id)
             try await self.httpClient.saveWebhookConfig(url: url, kind: kind, filter: filter, autoClean: autoClean, for: id)
         }
@@ -39,10 +39,10 @@ extension StickStore {
 
         if stick.isLiveHardware, stick.adbSerial != nil, !demoModeEnabled {
             if stick.isSIMMissing {
-                showToast("当前棒子未检测到 SIM 卡（sim-missing），无法发短信")
+                showToast(L("当前棒子未检测到 SIM 卡（sim-missing），无法发短信", "No SIM card detected; cannot send SMS"))
                 return
             }
-            runHardwareAction(stickID: stickID, label: "发送短信至 \(contact)") {
+            runHardwareAction(stickID: stickID, label: L("发送短信至 \(contact)", "Send SMS to \(contact)")) {
                 await self.ensureHTTPChannel(for: stickID)
                 try await self.httpClient.sendSMS(number: contact, text: trimmed, for: stickID)
             }
@@ -62,7 +62,7 @@ extension StickStore {
     func deleteSMS(_ message: SMSMessage, for stickID: String, archiveOnly: Bool = false) {
         guard let stick = sticks.first(where: { $0.id == stickID }) else { return }
         if stick.isLiveHardware, !demoModeEnabled, (!message.modemSMSID.isEmpty || !message.storageKey.isEmpty) {
-            runHardwareAction(stickID: stickID, label: "删除短信") {
+            runHardwareAction(stickID: stickID, label: L("删除短信", "Delete SMS")) {
                 await self.ensureHTTPChannel(for: stickID)
                 try await self.httpClient.deleteSMS(id: archiveOnly ? "" : message.modemSMSID, key: message.storageKey, for: stickID)
             }
@@ -90,7 +90,7 @@ extension StickStore {
             stick.logs.insert(DiagnosticLogEntry(date: Date(), level: .info, message: "模拟短信到达（提取验证码 \(code)）"), at: 0)
         }
         SMSNotifier.shared.postIncomingSMS(sender: "10690999", body: body, otp: code)
-        showToast("收到模拟验证码：\(code)")
+        showToast(L("收到模拟验证码：\(code)", "Simulated OTP received: \(code)"))
     }
 
     // MARK: - Voice Call
@@ -119,10 +119,10 @@ extension StickStore {
 
         if stick.isLiveHardware, stick.adbSerial != nil, !demoModeEnabled {
             if stick.isSIMMissing {
-                showToast("未插 SIM 卡（仅紧急呼叫模式），请插卡后或切演示模式测试")
+                showToast(L("未插 SIM 卡（仅紧急呼叫模式），请插卡后或切演示模式测试", "No SIM inserted (emergency calls only)"))
                 return
             }
-            runHardwareAction(stickID: stick.id, label: "发起呼叫 \(clean)") {
+            runHardwareAction(stickID: stick.id, label: L("发起呼叫 \(clean)", "Dial \(clean)")) {
                 await self.ensureHTTPChannel(for: stick.id)
                 _ = try await self.httpClient.dialCall(number: clean, for: stick.id)
             }
@@ -135,7 +135,7 @@ extension StickStore {
     }
 
     func acceptCall(_ call: LiveCallRecord, for stickID: String) {
-        runHardwareAction(stickID: stickID, label: "接听来电 \(call.number)") {
+        runHardwareAction(stickID: stickID, label: L("接听来电 \(call.number)", "Answer \(call.number)")) {
             await self.ensureHTTPChannel(for: stickID)
             try await self.httpClient.acceptCall(id: call.id, for: stickID)
         }
@@ -145,7 +145,7 @@ extension StickStore {
         let targetID = stickID ?? selectedStickID
         guard let stick = sticks.first(where: { $0.id == targetID }) else { return }
         if stick.isLiveHardware, stick.adbSerial != nil, !demoModeEnabled, !stick.isSIMMissing {
-            let label = call.map { "挂断 \($0.number)" } ?? "挂断所有通话"
+            let label = call.map { L("挂断 \($0.number)", "Hang up \($0.number)") } ?? L("挂断所有通话", "Hang up all calls")
             runHardwareAction(stickID: targetID, label: label) {
                 await self.ensureHTTPChannel(for: targetID)
                 try await self.httpClient.hangupCall(id: call?.id, for: targetID)
@@ -168,15 +168,15 @@ extension StickStore {
             await self.ensureHTTPChannel(for: stickID)
             do {
                 try await self.httpClient.sendDTMF(id: active.id, dtmf: digit, for: stickID)
-                self.showToast("已发送 DTMF 按键：\(digit)")
+                self.showToast(L("已发送 DTMF 按键：\(digit)", "Sent DTMF tone: \(digit)"))
             } catch {
-                self.showToast("发送按键失败：\(error.localizedDescription)")
+                self.showToast(L("发送按键失败：\(error.localizedDescription)", "DTMF failed: \(L10n.translateDynamic(error.localizedDescription))"))
             }
         }
     }
 
     func clearTerminatedCalls(for stickID: String) {
-        runHardwareAction(stickID: stickID, label: "清理已结束通话记录") {
+        runHardwareAction(stickID: stickID, label: L("清理已结束通话记录", "Clear Ended Calls")) {
             await self.ensureHTTPChannel(for: stickID)
             try await self.httpClient.clearTerminatedCalls(for: stickID)
         }

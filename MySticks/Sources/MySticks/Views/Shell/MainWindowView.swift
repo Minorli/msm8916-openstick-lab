@@ -21,12 +21,12 @@ struct MainWindowView: View {
                 }
         }
         .sheet(isPresented: $pairing) { DevicePairingView(store: store) }
-        .navigationTitle(store.selectedSection.rawValue)
+        .navigationTitle(store.selectedSection.title)
         .navigationSubtitle("\(store.selectedStick.label) · \(store.selectedStick.nickname)")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if store.demoModeEnabled {
-                    Button("退出演示") {
+                    Button(L("退出演示", "Exit Demo")) {
                         store.toggleDemoMode()
                     }
                     .controlSize(.small)
@@ -40,16 +40,16 @@ struct MainWindowView: View {
                 Button {
                     store.refreshNow()
                 } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
+                    Label(L("刷新", "Refresh"), systemImage: "arrow.clockwise")
                 }
-                .help("刷新设备状态")
+                .help(L("刷新设备状态", "Refresh device telemetry"))
             }
         }
     }
 
     private var sidebarContent: some View {
         List(selection: $store.selectedSection) {
-            Section("设备") {
+            Section(L("设备", "Devices")) {
                 ForEach(store.sticks) { stick in
                     Button {
                         store.selectStick(stick.id)
@@ -63,15 +63,15 @@ struct MainWindowView: View {
                     .listRowInsets(EdgeInsets(top: 3, leading: 6, bottom: 3, trailing: 6))
                 }
                 Button { pairing = true } label: {
-                    Label("配对 USB 设备", systemImage: "plus.circle")
+                    Label(L("配对 USB 设备", "Pair USB Stick"), systemImage: "plus.circle")
                 }.buttonStyle(.plain).disabled(store.demoModeEnabled || store.isBusyAction)
             }
 
-            Section("功能") {
+            Section(L("功能", "Workspace")) {
                 ForEach(SidebarSection.allCases) { section in
                     NavigationLink(value: section) {
                         HStack {
-                            Label(section.rawValue, systemImage: section.symbol)
+                            Label(section.title, systemImage: section.symbol)
                             Spacer()
                             if section == .comms && store.selectedStick.totalUnreadSMS > 0 {
                                 Text("\(store.selectedStick.totalUnreadSMS)")
@@ -100,7 +100,7 @@ struct MainWindowView: View {
                     .fill(store.selectedStick.transport.color)
                     .frame(width: 7, height: 7)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(store.selectedStick.transport.rawValue)
+                    Text(store.selectedStick.transport.label)
                         .font(.caption.weight(.medium))
                     Text(store.selectedStick.usbProtocol.displayName)
                         .font(.caption2)
@@ -221,12 +221,12 @@ private struct StickSidebarRow: View {
     }
 
     private var statusSubtitle: String {
-        if !stick.isConnected { return "离线" }
-        if stick.airplaneMode { return "飞行模式" }
-        if stick.isBasebandBooting { return "基带初始化中…" }
-        if stick.isSIMMissing { return "无 SIM 卡" }
-        if !stick.dataAllowed { return "\(stick.carrier) · 数据关" }
-        if stick.isRoaming { return "\(stick.carrier) · 漫游" }
+        if !stick.isConnected { return L("离线", "Offline") }
+        if stick.airplaneMode { return L("飞行模式", "Airplane Mode") }
+        if stick.isBasebandBooting { return L("基带初始化中…", "Initializing modem…") }
+        if stick.isSIMMissing { return L("无 SIM 卡", "No SIM") }
+        if !stick.dataAllowed { return L("\(stick.carrier) · 数据关", "\(stick.carrier) · Data Off") }
+        if stick.isRoaming { return L("\(stick.carrier) · 漫游", "\(stick.carrier) · Roaming") }
         return "\(stick.carrier) · \(stick.rf.rsrp) dBm"
     }
 }

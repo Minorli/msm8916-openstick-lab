@@ -43,7 +43,7 @@ struct PhoneView: View {
             Image(systemName: ready ? "phone.badge.checkmark" : "info.circle.fill")
                 .font(.title3)
                 .foregroundStyle(accent)
-            Text(stick.voiceCapability.rawValue)
+            Text(stick.voiceCapability.localizedText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -57,7 +57,7 @@ struct PhoneView: View {
         let inActiveCall = activeLiveCall?.state.lowercased() == "active"
         return VStack(spacing: 15) {
             HStack {
-                TextField(inActiveCall ? "发送 DTMF 按键" : "输入号码", text: $dialNumber)
+                TextField(inActiveCall ? L("发送 DTMF 按键", "Send DTMF") : L("输入号码", "Phone Number"), text: $dialNumber)
                     .font(.system(size: 22, weight: .medium, design: .rounded).monospacedDigit())
                     .multilineTextAlignment(.center)
                     .textFieldStyle(.plain)
@@ -116,7 +116,7 @@ struct PhoneView: View {
                 }
             } label: {
                 Label(
-                    !hasOngoing ? "呼叫" : "挂断",
+                    !hasOngoing ? L("呼叫", "Call") : L("挂断", "Hang Up"),
                     systemImage: !hasOngoing ? "phone.fill" : "phone.down.fill"
                 )
                 .font(.headline)
@@ -134,7 +134,7 @@ struct PhoneView: View {
     private var callStatusCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("通话状态")
+                Text(L("通话状态", "Call Status"))
                     .font(.headline)
                 Spacer()
                 Button {
@@ -143,7 +143,7 @@ struct PhoneView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .help("刷新")
+                .help(L("刷新", "Refresh"))
             }
 
             if let call = activeLiveCall {
@@ -152,7 +152,7 @@ struct PhoneView: View {
                         Circle()
                             .fill(call.isRingingIn ? .blue : .green)
                             .frame(width: 8, height: 8)
-                        Text(call.isIncoming ? "来电 · \(call.stateDisplayName)" : "去电 · \(call.stateDisplayName)")
+                        Text(call.isIncoming ? L("来电 · \(call.stateDisplayName)", "Incoming · \(call.stateDisplayName)") : L("去电 · \(call.stateDisplayName)", "Outgoing · \(call.stateDisplayName)"))
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Text(formatDuration(store.activeCallDuration))
@@ -167,7 +167,7 @@ struct PhoneView: View {
                             Button {
                                 store.acceptCall(call, for: stick.id)
                             } label: {
-                                Label("接听", systemImage: "phone.fill")
+                                Label(L("接听", "Answer"), systemImage: "phone.fill")
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(.green)
@@ -176,7 +176,7 @@ struct PhoneView: View {
                         Button(role: .destructive) {
                             store.hangupCall(call, for: stick.id)
                         } label: {
-                            Label(call.isRingingIn ? "拒接" : "挂断", systemImage: "phone.down.fill")
+                            Label(call.isRingingIn ? L("拒接", "Decline") : L("挂断", "Hang Up"), systemImage: "phone.down.fill")
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.red)
@@ -189,7 +189,7 @@ struct PhoneView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Circle().fill(.green).frame(width: 8, height: 8)
-                        Text("正在呼叫…")
+                        Text(L("正在呼叫…", "Calling…"))
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Text(formatDuration(store.activeCallDuration))
@@ -202,7 +202,7 @@ struct PhoneView: View {
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.green.opacity(0.09)))
             } else {
-                Text("当前无通话。收到来电时将弹出系统通知并可在此接听或拒接。")
+                Text(L("当前无通话。收到来电时将弹出系统通知并可在此接听或拒接。", "No active call. Incoming calls trigger a macOS notification and can be answered or declined here."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -210,10 +210,10 @@ struct PhoneView: View {
             if !terminatedCalls.isEmpty {
                 Divider()
                 HStack {
-                    Text("最近通话")
+                    Text(L("最近通话", "Recent Calls"))
                         .font(.subheadline.weight(.semibold))
                     Spacer()
-                    Button("清空") {
+                    Button(L("清空", "Clear")) {
                         store.clearTerminatedCalls(for: stick.id)
                     }
                     .controlSize(.mini)
@@ -230,7 +230,7 @@ struct PhoneView: View {
                             Text(call.stateDisplayName)
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
-                            Button("回拨") {
+                            Button(L("回拨", "Redial")) {
                                 dialNumber = call.number
                                 store.startCall(number: call.number)
                             }
@@ -247,11 +247,11 @@ struct PhoneView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 7) {
-                Text("硬件通道")
+                Text(L("硬件通道", "Hardware Path"))
                     .font(.subheadline.weight(.semibold))
-                checklistRow("SIM 语音注册", passed: !stick.isSIMMissing && !stick.voiceEmergencyOnly)
-                checklistRow("基带语音信令（拨号 / 接听 / DTMF）", passed: !stick.isSIMMissing)
-                checklistRow("内核音频声卡（ALSA）", passed: stick.hasSoundCard)
+                checklistRow(L("SIM 语音注册", "SIM Voice Registration"), passed: !stick.isSIMMissing && !stick.voiceEmergencyOnly)
+                checklistRow(L("基带语音信令（拨号 / 接听 / DTMF）", "Modem Voice Signaling (Dial / Answer / DTMF)"), passed: !stick.isSIMMissing)
+                checklistRow(L("内核音频声卡（ALSA）", "Kernel Audio Card (ALSA)"), passed: stick.hasSoundCard)
             }
         }
         .padding(18)

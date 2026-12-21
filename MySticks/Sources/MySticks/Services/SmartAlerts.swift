@@ -12,9 +12,9 @@ struct CellNeighbor: Identifiable, Codable, Hashable, Sendable {
 
     var scopeLabel: String {
         switch scope {
-        case "serving": return "服务小区"
-        case "inter": return "异频邻区"
-        default: return "同频邻区"
+        case "serving": return L("服务小区", "Serving")
+        case "inter": return L("异频邻区", "Inter-Freq")
+        default: return L("同频邻区", "Intra-Freq")
         }
     }
 }
@@ -100,10 +100,13 @@ final class SmartAlertEngine {
                     let cooled = lastHighTempAlertAt[s.stickID].map { now.timeIntervalSince($0) >= 15 * 60 } ?? true
                     if now.timeIntervalSince(since) >= 30 && cooled {
                         lastHighTempAlertAt[s.stickID] = now
-                        let msg = String(format: "机身温度持续偏高（%.1f°C），请移至通风处，避免置于密闭包内或暴晒。", tempC)
+                        let msg = L(
+                            String(format: "机身温度持续偏高（%.1f°C），请移至通风处，避免置于密闭包内或暴晒。", tempC),
+                            String(format: "Sustained high temperature (%.1f°C). Move the stick to a ventilated spot.", tempC)
+                        )
                         alerts.append(SmartAlertItem(
                             id: "mysticks.thermal.\(s.stickID)",
-                            title: "设备温度偏高 · \(s.label)",
+                            title: L("设备温度偏高 · \(s.label)", "High Temperature · \(s.label)"),
                             body: msg,
                             logMessage: msg
                         ))
@@ -126,10 +129,15 @@ final class SmartAlertEngine {
                     for lower in [75, 90, 100] where lower < milestone {
                         firedQuotaMilestones.insert("\(simTag)|\(ym)|\(lower)")
                     }
-                    let msg = String(format: "本月 4G 流量已用 %.2f / %.0f GB（已达 %d%%）。", s.monthlyUsedGB, s.monthlyLimitGB, milestone)
+                    let msg = L(
+                        String(format: "本月 4G 流量已用 %.2f / %.0f GB（已达 %d%%）。", s.monthlyUsedGB, s.monthlyLimitGB, milestone),
+                        String(format: "Monthly 4G usage reached %.2f / %.0f GB (%d%%).", s.monthlyUsedGB, s.monthlyLimitGB, milestone)
+                    )
                     alerts.append(SmartAlertItem(
                         id: "mysticks.quota.\(s.stickID).\(milestone)",
-                        title: milestone >= 100 ? "月度流量已用尽 · \(s.label)" : "流量阶段提醒 · \(s.label)",
+                        title: milestone >= 100
+                            ? L("月度流量已用尽 · \(s.label)", "Monthly Quota Reached · \(s.label)")
+                            : L("流量阶段提醒 · \(s.label)", "Data Usage Alert · \(s.label)"),
                         body: msg,
                         logMessage: msg
                     ))
@@ -154,10 +162,13 @@ final class SmartAlertEngine {
                 let cooled = lastBurstAlertAt[s.stickID].map { now.timeIntervalSince($0) >= 30 * 60 } ?? true
                 if deltaMB >= 150.0 && cooled {
                     lastBurstAlertAt[s.stickID] = now
-                    let msg = String(format: "最近 3 分钟内蜂窝流量快速消耗 %.0f MB，请确认是否误走 4G 下载大文件或系统更新。", deltaMB)
+                    let msg = L(
+                        String(format: "最近 3 分钟内蜂窝流量快速消耗 %.0f MB，请确认是否误走 4G 下载大文件或系统更新。", deltaMB),
+                        String(format: "Rapid cellular drain: %.0f MB used in 3 minutes. Check for large downloads or updates.", deltaMB)
+                    )
                     alerts.append(SmartAlertItem(
                         id: "mysticks.burst.\(s.stickID)",
-                        title: "流量快速消耗提醒 · \(s.label)",
+                        title: L("流量快速消耗提醒 · \(s.label)", "Rapid Cellular Drain · \(s.label)"),
                         body: msg,
                         logMessage: msg
                     ))
@@ -173,10 +184,13 @@ final class SmartAlertEngine {
                 let cooled = lastFull4GReminderAt[s.stickID].map { now.timeIntervalSince($0) >= 2 * 3600 } ?? true
                 if now.timeIntervalSince(since) >= 15 * 60 && cooled {
                     lastFull4GReminderAt[s.stickID] = now
-                    let msg = "Mac Wi-Fi 已在线，但设备仍处于「全量走 4G」模式已超过 15 分钟；如无需继续耗费蜂窝流量，可切回仅回家分流。"
+                    let msg = L(
+                        "Mac Wi-Fi 已在线，但设备仍处于「全量走 4G」模式已超过 15 分钟；如无需继续耗费蜂窝流量，可切回仅回家分流。",
+                        "Mac Wi-Fi is online, but the stick has remained in Full 4G routing for over 15 minutes. Switch back to Split Home to save data."
+                    )
                     alerts.append(SmartAlertItem(
                         id: "mysticks.full4g.\(s.stickID)",
-                        title: "当前仍为全量走 4G · \(s.label)",
+                        title: L("当前仍为全量走 4G · \(s.label)", "Still on Full 4G Routing · \(s.label)"),
                         body: msg,
                         logMessage: msg
                     ))
@@ -192,10 +206,13 @@ final class SmartAlertEngine {
         let roamKey = s.simKey.isEmpty ? s.stickID : s.simKey
         if s.dataEnabled && s.isRoaming {
             if seenRoamingSIMs.insert(roamKey).inserted {
-                let msg = "当前已接入漫游蜂窝网络并开启数据，请注意确认套餐漫游资费。"
+                let msg = L(
+                    "当前已接入漫游蜂窝网络并开启数据，请注意确认套餐漫游资费。",
+                    "Connected to a roaming cellular network with mobile data enabled. Verify your roaming plan."
+                )
                 alerts.append(SmartAlertItem(
                     id: "mysticks.roaming.\(s.stickID)",
-                    title: "已进入数据漫游 · \(s.label)",
+                    title: L("已进入数据漫游 · \(s.label)", "Data Roaming Active · \(s.label)"),
                     body: msg,
                     logMessage: msg
                 ))
@@ -213,10 +230,13 @@ final class SmartAlertEngine {
                     let cooled = lastWeakSignalAlertAt[s.stickID].map { now.timeIntervalSince($0) >= 60 * 60 } ?? true
                     if now.timeIntervalSince(since) >= 120 && cooled {
                         lastWeakSignalAlertAt[s.stickID] = now
-                        let msg = "蜂窝信号持续极弱（RSRP \(s.rsrp) dBm），接近断流边缘，建议将棒子移近窗边或开阔处。"
+                        let msg = L(
+                            "蜂窝信号持续极弱（RSRP \(s.rsrp) dBm），接近断流边缘，建议将棒子移近窗边或开阔处。",
+                            "Sustained very weak signal (RSRP \(s.rsrp) dBm). Move the stick closer to a window for better reception."
+                        )
                         alerts.append(SmartAlertItem(
                             id: "mysticks.signal.\(s.stickID)",
-                            title: "蜂窝信号极弱 · \(s.label)",
+                            title: L("蜂窝信号极弱 · \(s.label)", "Very Weak Cellular Signal · \(s.label)"),
                             body: msg,
                             logMessage: msg
                         ))
@@ -235,10 +255,13 @@ final class SmartAlertEngine {
                 let cooled = lastHomeDownAlertAt[s.stickID].map { now.timeIntervalSince($0) >= 30 * 60 } ?? true
                 if now.timeIntervalSince(since) >= 120 && cooled {
                     lastHomeDownAlertAt[s.stickID] = now
-                    let msg = "4G 链路正常，但回家 WireGuard 隧道已连续 2 分钟未响应，设备正在自动尝试重连。"
+                    let msg = L(
+                        "4G 链路正常，但回家 WireGuard 隧道已连续 2 分钟未响应，设备正在自动尝试重连。",
+                        "4G link is healthy, but the home WireGuard tunnel has been unreachable for 2 minutes. Reconnecting automatically."
+                    )
                     alerts.append(SmartAlertItem(
                         id: "mysticks.homewg.\(s.stickID)",
-                        title: "回家隧道失联 · \(s.label)",
+                        title: L("回家隧道失联 · \(s.label)", "Home Tunnel Unreachable · \(s.label)"),
                         body: msg,
                         logMessage: msg
                     ))

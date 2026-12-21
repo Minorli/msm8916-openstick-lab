@@ -42,6 +42,10 @@ func ClassifyPowerSource(udcState string) string {
 // keepBamDmuxAwake disables Linux runtime PM autosuspend on Qualcomm bam-dmux,
 // preventing mainline 6.12 "bam-dmux: Failed to resume: -22" EAGAIN wedges on wwan0.
 func keepBamDmuxAwake() bool {
+	// Disable Magic SysRq: the floating UART RX pad (ttyMSM0) on UFI001C PCBs picks up
+	// LTE RF TX EMI as UART BREAK + random bytes, which can trigger SysRq+b (instant reboot)
+	// under Debian's default kernel.sysrq=438.
+	_ = os.WriteFile("/proc/sys/kernel/sysrq", []byte("0\n"), 0o644)
 	matches, err := filepath.Glob("/sys/bus/platform/devices/*bam-dmux*/power/control")
 	if err != nil || len(matches) == 0 {
 		return false

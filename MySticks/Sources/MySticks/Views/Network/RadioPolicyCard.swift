@@ -33,7 +33,7 @@ struct RadioPolicyCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("频段与制式")
+                Text(L("频段与制式", "LTE Bands & Radio Mode"))
                     .font(.headline)
                 Spacer()
                 if !stick.allowedMode.isEmpty {
@@ -44,12 +44,12 @@ struct RadioPolicyCard: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("仅使用 4G（不回落 3G / 2G）", isOn: $lock4GOnly)
+                Toggle(L("仅使用 4G（不回落 3G / 2G）", "4G LTE Only (No 3G/2G Fallback)"), isOn: $lock4GOnly)
                     .toggleStyle(.switch)
                     .font(.subheadline)
 
                 HStack(spacing: 8) {
-                    Text("LTE 频段")
+                    Text(L("LTE 频段", "LTE Bands"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     ForEach(availableBandTokens, id: \.self) { band in
@@ -72,7 +72,7 @@ struct RadioPolicyCard: View {
                         .buttonStyle(.plain)
                     }
                     Spacer()
-                    Button("自动（全频段）") {
+                    Button(L("自动（全频段）", "Auto (All Bands)")) {
                         selectedBands = Set(availableBandTokens)
                         lock4GOnly = false
                         store.applyRadioPolicy(allowedMode: "2g|3g|4g", bands: ["any"], for: stick.id)
@@ -80,7 +80,7 @@ struct RadioPolicyCard: View {
                     .controlSize(.small)
                     .disabled(!stick.isLiveHardware || store.isBusyAction)
 
-                    Button("应用") {
+                    Button(L("应用", "Apply")) {
                         let mode = lock4GOnly ? "4g" : "2g|3g|4g"
                         store.applyRadioPolicy(allowedMode: mode, bands: Array(selectedBands).sorted(), for: stick.id)
                     }
@@ -90,7 +90,7 @@ struct RadioPolicyCard: View {
                 }
 
                 if isBandRestricted || lock4GOnly {
-                    Label("锁纯 4G 会禁用 3G/2G 语音回落（可能影响来电接通），跨省或境外出行建议恢复「自动（全频段）」。", systemImage: "exclamationmark.triangle")
+                    Label(L("锁纯 4G 会禁用 3G/2G 语音回落（可能影响来电接通），跨省或境外出行建议恢复「自动（全频段）」。", "4G-only disables 3G/2G CSFB voice fallback (calls may fail). Restore Auto before traveling."), systemImage: "exclamationmark.triangle")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }

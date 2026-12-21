@@ -12,7 +12,7 @@ struct EUICCCard: View {
                 HStack(spacing: 8) {
                     Text("eUICC / eSIM")
                         .font(.headline)
-                    Text(stick.lpacInstalled ? "lpac 就绪" : "未安装 lpac")
+                    Text(stick.lpacInstalled ? L("lpac 就绪", "lpac Ready") : L("未安装 lpac", "lpac Missing"))
                         .font(.caption2.weight(.medium))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
@@ -20,14 +20,14 @@ struct EUICCCard: View {
                         .foregroundStyle(stick.lpacInstalled ? .green : .secondary)
                 }
                 Spacer()
-                Button("检查") {
+                Button(L("检查", "Check")) {
                     store.refreshEUICCInfo(for: stick.id)
                 }
                 .controlSize(.small)
                 .disabled(!stick.isLiveHardware)
             }
 
-            Text(stick.euiccMessage)
+            Text(L10n.translateDynamic(stick.euiccMessage))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -35,10 +35,10 @@ struct EUICCCard: View {
                 HStack(spacing: 8) {
                     TextField("LPA:1$SM-DP+$MatchingID", text: $lpaCodeDraft)
                         .textFieldStyle(.roundedBorder)
-                    SecureField(EUICCActivation.needsConfirmation(lpaCodeDraft) ? "确认码（必填）" : "确认码（如有）", text: $lpaConfirmDraft)
+                    SecureField(EUICCActivation.needsConfirmation(lpaCodeDraft) ? L("确认码（必填）", "Confirmation Code (Required)") : L("确认码（如有）", "Confirmation Code (Optional)"), text: $lpaConfirmDraft)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 130)
-                    Button("下载配置") {
+                    Button(L("下载配置", "Download Profile")) {
                         store.downloadEUICCProfile(activationCode: lpaCodeDraft, confirmationCode: lpaConfirmDraft, for: stick.id)
                         lpaConfirmDraft = ""
                     }

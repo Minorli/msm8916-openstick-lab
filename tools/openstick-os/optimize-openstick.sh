@@ -151,6 +151,15 @@ for p in /sys/bus/platform/devices/*bam-dmux*/power/control; do
   [[ -w "$p" ]] && echo on > "$p" 2>/dev/null || true
 done
 
+# Disable Magic SysRq so LTE RF TX EMI on the floating ttyMSM0 UART RX pad
+# can never generate a spurious UART BREAK + 'b'/'o' instant reboot.
+mkdir -p /etc/sysctl.d
+cat <<'EOF' > /etc/sysctl.d/99-openstick-nosysrq.conf
+kernel.sysrq = 0
+EOF
+chmod 0644 /etc/sysctl.d/99-openstick-nosysrq.conf
+sysctl -w kernel.sysrq=0 2>/dev/null || true
+
 # Suppress unused headless video-codec firmware errors (qcom-venus lacks venus.mbn on OpenStick)
 cat <<'EOF' > /etc/modprobe.d/99-openstick-no-venus.conf
 blacklist venus_core

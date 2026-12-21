@@ -48,7 +48,7 @@ struct MenuBarPopoverView: View {
             // Live throughput strip
             HStack(spacing: 8) {
                 metricPill(
-                    title: "下行",
+                    title: L("下行", "Down"),
                     value: stick.isConnected && !stick.airplaneMode && stick.dataEnabled
                         ? String(format: "%.1f Mbps", stick.currentDownloadMbps)
                         : "—",
@@ -56,7 +56,7 @@ struct MenuBarPopoverView: View {
                     tint: .blue
                 )
                 metricPill(
-                    title: "上行",
+                    title: L("上行", "Up"),
                     value: stick.isConnected && !stick.airplaneMode && stick.dataEnabled
                         ? String(format: "%.1f Mbps", stick.currentUploadMbps)
                         : "—",
@@ -69,7 +69,7 @@ struct MenuBarPopoverView: View {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     controlTile(
-                        title: "隧道出口",
+                        title: L("隧道出口", "Tunnel"),
                         subtitle: stick.wgEgressMode.shortLabel,
                         symbol: stick.wgEgressMode == .globalHome ? "globe" : "lock.shield.fill",
                         isActive: stick.isConnected && stick.wgActive,
@@ -85,8 +85,8 @@ struct MenuBarPopoverView: View {
                     }
 
                     controlTile(
-                        title: "Wi-Fi 热点",
-                        subtitle: stick.hotspot.enabled ? stick.hotspot.ssid : "已关闭",
+                        title: L("Wi-Fi 热点", "Hotspot"),
+                        subtitle: stick.hotspot.enabled ? stick.hotspot.ssid : L("已关闭", "Off"),
                         symbol: "personalhotspot",
                         isActive: stick.isConnected && stick.hotspot.enabled,
                         activeColor: .green
@@ -97,8 +97,8 @@ struct MenuBarPopoverView: View {
 
                 HStack(spacing: 8) {
                     controlTile(
-                        title: "蜂窝数据",
-                        subtitle: stick.dataAllowed ? (stick.dataEnabled ? (stick.isRoaming ? "漫游中" : stick.rf.networkType) : "等待连接") : "已关闭",
+                        title: L("蜂窝数据", "Cellular"),
+                        subtitle: stick.dataAllowed ? (stick.dataEnabled ? (stick.isRoaming ? L("漫游中", "Roaming") : stick.rf.networkType) : L("等待连接", "Connecting")) : L("已关闭", "Off"),
                         symbol: "antenna.radiowaves.left.and.right",
                         isActive: stick.isConnected && stick.dataEnabled && !stick.airplaneMode,
                         activeColor: .blue
@@ -107,8 +107,8 @@ struct MenuBarPopoverView: View {
                     }
 
                     controlTile(
-                        title: "飞行模式",
-                        subtitle: stick.airplaneMode ? "已开启" : "已关闭",
+                        title: L("飞行模式", "Airplane"),
+                        subtitle: stick.airplaneMode ? L("已开启", "On") : L("已关闭", "Off"),
                         symbol: "airplane",
                         isActive: stick.airplaneMode,
                         activeColor: .orange
@@ -130,11 +130,11 @@ struct MenuBarPopoverView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("设置")
+                .help(L("设置", "Settings"))
 
                 Spacer()
 
-                Button("打开主窗口") {
+                Button(L("打开主窗口", "Open Window")) {
                     openMainWindow()
                 }
                 .buttonStyle(.borderedProminent)
@@ -148,7 +148,7 @@ struct MenuBarPopoverView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("退出 MySticks")
+                .help(L("退出 MySticks", "Quit MySticks"))
             }
         }
         .padding(14)
@@ -198,10 +198,10 @@ struct MenuBarPopoverView: View {
     }
 
     private func headerSubtitle(_ stick: StickDevice) -> String {
-        if !stick.isConnected { return "未连接设备" }
-        if stick.isBasebandBooting { return "基带初始化中…" }
-        if stick.isSIMMissing { return "未插 SIM 卡 · \(stick.workMode.rawValue)" }
-        let roam = stick.isRoaming ? " · 漫游" : ""
+        if !stick.isConnected { return L("未连接设备", "No stick connected") }
+        if stick.isBasebandBooting { return L("基带初始化中…", "Initializing modem…") }
+        if stick.isSIMMissing { return L("未插 SIM 卡 · \(stick.workMode.title)", "No SIM · \(stick.workMode.title)") }
+        let roam = stick.isRoaming ? L(" · 漫游", " · Roaming") : ""
         return "\(stick.carrier)\(roam) · \(stick.rf.rsrp) dBm"
     }
 

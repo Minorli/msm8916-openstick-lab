@@ -7,9 +7,9 @@ extension ModesNetworkView {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 HStack(spacing: 8) {
-                    Text("WireGuard 隧道")
+                    Text(L("WireGuard 隧道", "WireGuard Tunnel"))
                         .font(.headline)
-                    Text(stick.wgEgressMode.rawValue)
+                    Text(stick.wgEgressMode.shortLabel)
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
@@ -17,7 +17,7 @@ extension ModesNetworkView {
                         .foregroundStyle(wgBadgeColor)
                 }
                 Spacer()
-                Button(showWGEditor ? "收起配置" : "配置") {
+                Button(showWGEditor ? L("收起配置", "Hide Config") : L("配置", "Configure")) {
                     if !showWGEditor && !stick.wgConfigPreview.isEmpty {
                         draftWGConfig = stick.wgConfigPreview
                     }
@@ -32,7 +32,7 @@ extension ModesNetworkView {
                 }
             }
 
-            Text(stick.wgInstalled ? stick.wgEgressMode.detail : "设备尚未安装 wireguard-tools。")
+            Text(stick.wgInstalled ? stick.wgEgressMode.detail : L("设备尚未安装 wireguard-tools。", "wireguard-tools is not installed on the stick."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -45,11 +45,11 @@ extension ModesNetworkView {
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.12), lineWidth: 0.75))
 
                 HStack {
-                    Text("保留 <KEEP_EXISTING_PRIVATE_KEY> 可仅更新对端参数，不覆盖原私钥。")
+                    Text(L("保留 <KEEP_EXISTING_PRIVATE_KEY> 可仅更新对端参数，不覆盖原私钥。", "Keep <KEEP_EXISTING_PRIVATE_KEY> to update peer settings without overwriting the private key."))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                     Spacer()
-                    Button("保存配置") {
+                    Button(L("保存配置", "Save Config")) {
                         store.saveWireGuard(config: draftWGConfig, enabled: nil, for: stick.id)
                         showWGEditor = false
                     }
@@ -76,9 +76,9 @@ extension ModesNetworkView {
         let iconName = (mode == .off) ? "cellularbars" : ((mode == .homeOnly) ? "house.fill" : "globe")
         let subtitle: String
         switch mode {
-        case .off: subtitle = "公网直出 4G"
-        case .homeOnly: subtitle = "内网回家，公网走 4G"
-        case .globalHome: subtitle = "全部流量经家中出口"
+        case .off: subtitle = L("公网直出 4G", "Direct 4G egress")
+        case .homeOnly: subtitle = L("内网回家，公网走 4G", "Home LAN via WG, internet via 4G")
+        case .globalHome: subtitle = L("全部流量经家中出口", "All traffic exits at home")
         }
         let fillColor: Color = selected ? accent.opacity(0.11) : Color.primary.opacity(0.03)
         let strokeColor: Color = selected ? accent.opacity(0.5) : Color.primary.opacity(0.07)
@@ -94,7 +94,7 @@ extension ModesNetworkView {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(selected ? accent : .secondary.opacity(0.35))
                 }
-                Text(mode.rawValue)
+                Text(mode.shortLabel)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                 Text(subtitle)
@@ -117,10 +117,10 @@ extension ModesNetworkView {
         VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .center) {
                 HStack(spacing: 8) {
-                    Text("Mac 分流路由")
+                    Text(L("Mac 分流路由", "Mac Split Routing"))
                         .font(.headline)
                     if stick.mssClampingActive {
-                        Text("MSS 已优化")
+                        Text(L("MSS 已优化", "MSS Clamped"))
                             .font(.caption2.weight(.medium))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
@@ -129,7 +129,7 @@ extension ModesNetworkView {
                     }
                 }
                 Spacer()
-                Button("应用设置") {
+                Button(L("应用设置", "Apply")) {
                     let suffixes = draftHomeSuffixes
                         .split(separator: ",")
                         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -154,7 +154,7 @@ extension ModesNetworkView {
             }
 
             if splitDisabled {
-                Label("Mac 未连接 Wi-Fi，已锁定为全部流量以保持联网。", systemImage: "exclamationmark.triangle.fill")
+                Label(L("Mac 未连接 Wi-Fi，已锁定为全部流量以保持联网。", "Mac Wi-Fi is offline; locked to Full 4G to preserve connectivity."), systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else {
@@ -164,13 +164,13 @@ extension ModesNetworkView {
             }
 
             HStack {
-                Text("Mac 断开 Wi-Fi 时自动切为全部流量：\(store.autoFailoverEnabled(for: stick.id) ? "开" : "关")")
+                Text(L("Mac 断开 Wi-Fi 时自动切为全部流量：\(store.autoFailoverEnabled(for: stick.id) ? "开" : "关")", "Auto-failover to Full 4G when Mac loses Wi-Fi: \(store.autoFailoverEnabled(for: stick.id) ? "On" : "Off")"))
                     .font(.subheadline)
-                Button("在出行中设置") { store.selectedSection = .travel }
+                Button(L("在出行中设置", "Configure in Travel")) { store.selectedSection = .travel }
                     .buttonStyle(.link)
                     .font(.caption)
                 Spacer()
-                Label(store.macWiFiOnline ? "Wi-Fi 在线" : "Wi-Fi 已断开", systemImage: store.macWiFiOnline ? "wifi" : "wifi.slash")
+                Label(store.macWiFiOnline ? L("Wi-Fi 在线", "Wi-Fi Online") : L("Wi-Fi 已断开", "Wi-Fi Offline"), systemImage: store.macWiFiOnline ? "wifi" : "wifi.slash")
                     .font(.caption)
                     .foregroundStyle(store.macWiFiOnline ? .green : .orange)
             }
@@ -178,12 +178,12 @@ extension ModesNetworkView {
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.03)))
 
             HStack(spacing: 8) {
-                TextField("内网网段，如 172.16.0.0/24", text: $subnetInput)
+                TextField(L("内网网段，如 172.16.0.0/24", "Home subnet, e.g. 172.16.0.0/24"), text: $subnetInput)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 250)
                     .onSubmit { addSubnet() }
 
-                Button("添加") { addSubnet() }
+                Button(L("添加", "Add")) { addSubnet() }
                     .controlSize(.small)
 
                 Divider().frame(height: 15)
@@ -222,16 +222,16 @@ extension ModesNetworkView {
             Divider()
 
             HStack(spacing: 12) {
-                Text("内网 DNS")
+                Text(L("内网 DNS", "Home DNS"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextField("如 172.16.0.1", text: $draftHomeDNS)
+                TextField(L("如 172.16.0.1", "e.g. 172.16.0.1"), text: $draftHomeDNS)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 160)
-                Text("域名后缀")
+                Text(L("域名后缀", "Search Domains"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextField("如 lan, home.arpa", text: $draftHomeSuffixes)
+                TextField(L("如 lan, home.arpa", "e.g. lan, home.arpa"), text: $draftHomeSuffixes)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 200)
                 Spacer()
@@ -240,7 +240,7 @@ extension ModesNetworkView {
             if !store.macServiceOrder.isEmpty {
                 Divider()
                 HStack(spacing: 12) {
-                    Text("macOS 服务顺序")
+                    Text(L("macOS 服务顺序", "macOS Service Order"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     ForEach(store.macServiceOrder.prefix(3)) { item in
@@ -270,7 +270,9 @@ extension ModesNetworkView {
         let selected = (draftRoutingMode == mode) && !disabled
         let iconName = isSplit ? "house.fill" : "antenna.radiowaves.left.and.right"
         let iconColor: Color = disabled ? .secondary : (selected ? .blue : .secondary)
-        let subtitle = disabled ? "无 Wi-Fi 时不可用" : (isSplit ? "内网走设备，公网走 Wi-Fi" : "全部流量经由设备")
+        let subtitle = disabled
+            ? L("无 Wi-Fi 时不可用", "Unavailable without Wi-Fi")
+            : (isSplit ? L("内网走设备，公网走 Wi-Fi", "Home via stick, internet via Wi-Fi") : L("全部流量经由设备", "All traffic via stick"))
         let subColor: Color = disabled ? .orange : .secondary
         let fillColor: Color = selected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(disabled ? 0.02 : 0.03)
         let strokeColor: Color = selected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.07)
@@ -282,7 +284,7 @@ extension ModesNetworkView {
                 Image(systemName: iconName)
                     .foregroundStyle(iconColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(mode.rawValue)
+                    Text(mode.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(disabled ? Color.secondary : Color.primary)
                     Text(subtitle)
@@ -308,7 +310,7 @@ extension ModesNetworkView {
     func addSubnet() {
         let val = subnetInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !val.isEmpty, val.contains("/") else {
-            store.showToast("请输入标准 CIDR 网段，如 172.16.0.0/24")
+            store.showToast(L("请输入标准 CIDR 网段，如 172.16.0.0/24", "Enter a valid CIDR subnet, e.g. 172.16.0.0/24"))
             return
         }
         if !draftSubnets.contains(val) {

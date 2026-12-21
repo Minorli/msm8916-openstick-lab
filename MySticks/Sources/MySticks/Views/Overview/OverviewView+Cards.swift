@@ -10,13 +10,13 @@ extension OverviewView {
             VStack(alignment: .leading, spacing: 2) {
                 Text(stick.agentSyncState.badgeText)
                     .font(.subheadline.weight(.semibold))
-                Text(stick.agentSyncState.detail ?? "更新前校验应用包，完成后核对设备上的文件与运行版本。")
+                Text(stick.agentSyncState.detail ?? L("更新前校验应用包，完成后核对设备上的文件与运行版本。", "Verifies bundle integrity before upload and confirms disk and live hashes afterward."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
             if stick.agentSyncState.needsAction {
-                Button("立即更新") { store.deployOrUpgradeAgent(for: stick.id) }
+                Button(L("立即更新", "Update Now")) { store.deployOrUpgradeAgent(for: stick.id) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .disabled(store.isBusyAction || stick.trialUntil != 0)
@@ -56,7 +56,7 @@ extension OverviewView {
                     statusBadge(text: primaryStatusText, color: primaryStatusColor)
 
                     if stick.isConnected && stick.isRoaming {
-                        statusBadge(text: "漫游中", color: .orange)
+                        statusBadge(text: L("漫游中", "Roaming"), color: .orange)
                     }
 
                     if stick.isConnected && stick.wgActive {
@@ -72,7 +72,8 @@ extension OverviewView {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 
-                Text("USB \(stick.managementIP) · Wi-Fi \(stick.wifiIP) · 蜂窝 \(stick.ipAddress)")
+                Text(L("USB \(stick.managementIP) · Wi-Fi \(stick.wifiIP) · 蜂窝 \(stick.ipAddress)",
+                       "USB \(stick.managementIP) · Wi-Fi \(stick.wifiIP) · Cell \(stick.ipAddress)"))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
@@ -83,16 +84,16 @@ extension OverviewView {
                     } label: {
                         if let report = store.preflight[stick.id] {
                             let verdict = MacChecks.verdict(report.items + MacChecks.items(for: stick))
-                            Label("自检：\(verdict.text)", systemImage: verdict.ready ? "checkmark.seal" : "exclamationmark.triangle")
+                            Label(L("自检：\(verdict.text)", "Preflight: \(verdict.text)"), systemImage: verdict.ready ? "checkmark.seal" : "exclamationmark.triangle")
                                 .foregroundStyle(verdict.ready ? Color.green : Color.orange)
                         } else {
-                            Label("尚未运行出发前自检", systemImage: "checklist")
+                            Label(L("尚未运行出发前自检", "Run pre-departure check"), systemImage: "checklist")
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .buttonStyle(.plain)
                     .font(.caption.weight(.medium))
-                    .help("在「出行」中查看自检清单")
+                    .help(L("在「出行」中查看自检清单", "Open checklist in Travel"))
                 }
             }
 
@@ -100,7 +101,7 @@ extension OverviewView {
 
             VStack(alignment: .trailing, spacing: 6) {
                 SignalBarsView(bars: stick.isConnected && !stick.airplaneMode && !stick.isSIMMissing ? stick.rf.signalBars : 0)
-                Text("\(stick.workMode.rawValue) · \(stick.usbProtocol.displayName)")
+                Text("\(stick.workMode.title) · \(stick.usbProtocol.displayName)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -109,13 +110,13 @@ extension OverviewView {
     }
 
     var primaryStatusText: String {
-        if !stick.isConnected { return "离线" }
-        if stick.airplaneMode { return "飞行模式" }
-        if stick.isBasebandBooting { return "基带初始化" }
-        if stick.isSIMMissing { return "未插卡" }
-        if !stick.dataAllowed { return "数据已关" }
-        if !stick.dataEnabled { return "等待连接" }
-        return stick.rf.networkType.isEmpty ? "已连接" : stick.rf.networkType
+        if !stick.isConnected { return L("离线", "Offline") }
+        if stick.airplaneMode { return L("飞行模式", "Airplane Mode") }
+        if stick.isBasebandBooting { return L("基带初始化", "Booting Modem") }
+        if stick.isSIMMissing { return L("未插卡", "No SIM") }
+        if !stick.dataAllowed { return L("数据已关", "Data Off") }
+        if !stick.dataEnabled { return L("等待连接", "Connecting") }
+        return stick.rf.networkType.isEmpty ? L("已连接", "Connected") : stick.rf.networkType
     }
 
     var primaryStatusColor: Color {
@@ -126,8 +127,8 @@ extension OverviewView {
     }
 
     var networkSummaryLine: String {
-        if !stick.isConnected { return "未检测到已连接的设备" }
-        if stick.isBasebandBooting { return "正在冷启动初始化基带并自动搜网，通常需 15–30 秒…" }
+        if !stick.isConnected { return L("未检测到已连接的设备", "No connected stick detected") }
+        if stick.isBasebandBooting { return L("正在冷启动初始化基带并自动搜网，通常需 15–30 秒…", "Cold-booting baseband and searching for network (~15–30s)…") }
         var parts = [stick.carrier]
         if !stick.isSIMMissing && !stick.rf.band.isEmpty && stick.rf.band != "—" {
             parts.append(stick.rf.band)
@@ -141,25 +142,25 @@ extension OverviewView {
     var throughputChartCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("实时速率")
+                Text(L("实时速率", "Live Throughput"))
                     .font(.headline)
                 Spacer()
                 HStack(spacing: 8) {
-                    speedTestButton(title: "国内测速", region: "cn")
-                    speedTestButton(title: "国际测速", region: "global")
+                    speedTestButton(title: L("国内测速", "CN Speed"), region: "cn")
+                    speedTestButton(title: L("国际测速", "Global Speed"), region: "global")
                     Divider().frame(height: 14)
-                    legendDot(color: .blue, label: "下行")
-                    legendDot(color: .teal, label: "上行")
+                    legendDot(color: .blue, label: L("下行", "Down"))
+                    legendDot(color: .teal, label: L("上行", "Up"))
                 }
             }
 
             if store.speedTestCN != nil || store.speedTestGlobal != nil {
                 HStack(spacing: 10) {
                     if let cn = store.speedTestCN {
-                        speedResultChip(title: "国内", result: cn, tint: .blue)
+                        speedResultChip(title: L("国内", "CN"), result: cn, tint: .blue)
                     }
                     if let gl = store.speedTestGlobal {
-                        speedResultChip(title: "国际", result: gl, tint: .purple)
+                        speedResultChip(title: L("国际", "Global"), result: gl, tint: .purple)
                     }
                     Spacer()
                 }
@@ -168,8 +169,8 @@ extension OverviewView {
             Chart {
                 ForEach(stick.trafficHistory) { sample in
                     AreaMark(
-                        x: .value("时间", sample.timestamp),
-                        y: .value("下行", sample.downloadMbps)
+                        x: .value(L("时间", "Time"), sample.timestamp),
+                        y: .value(L("下行", "Download"), sample.downloadMbps)
                     )
                     .foregroundStyle(
                         LinearGradient(
@@ -181,18 +182,18 @@ extension OverviewView {
                     .interpolationMethod(.catmullRom)
 
                     LineMark(
-                        x: .value("时间", sample.timestamp),
-                        y: .value("下行", sample.downloadMbps),
-                        series: .value("方向", "下行")
+                        x: .value(L("时间", "Time"), sample.timestamp),
+                        y: .value(L("下行", "Download"), sample.downloadMbps),
+                        series: .value(L("方向", "Direction"), L("下行", "Download"))
                     )
                     .foregroundStyle(.blue)
                     .lineStyle(StrokeStyle(lineWidth: 2))
                     .interpolationMethod(.catmullRom)
 
                     LineMark(
-                        x: .value("时间", sample.timestamp),
-                        y: .value("上行", sample.uploadMbps),
-                        series: .value("方向", "上行")
+                        x: .value(L("时间", "Time"), sample.timestamp),
+                        y: .value(L("上行", "Upload"), sample.uploadMbps),
+                        series: .value(L("方向", "Direction"), L("上行", "Upload"))
                     )
                     .foregroundStyle(.teal)
                     .lineStyle(StrokeStyle(lineWidth: 1.6, dash: [4, 3]))
@@ -211,17 +212,17 @@ extension OverviewView {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("流量")
+                Text(L("流量", "Data Usage"))
                     .font(.headline)
                 Spacer()
                 Menu {
                     ForEach([20.0, 40.0, 60.0, 100.0, 200.0], id: \.self) { gb in
-                        Button("月配额 \(Int(gb)) GB") {
+                        Button(L("月配额 \(Int(gb)) GB", "Monthly Quota \(Int(gb)) GB")) {
                             store.setMonthlyQuota(gb, for: stick.id)
                         }
                     }
                     Divider()
-                    Button("清零本月统计", role: .destructive) {
+                    Button(L("清零本月统计", "Reset Monthly Counter"), role: .destructive) {
                         store.resetMonthlyTraffic(for: stick.id)
                     }
                 } label: {
@@ -241,23 +242,23 @@ extension OverviewView {
                 .tint(ratio > 0.85 ? .orange : .blue)
 
             HStack {
-                Text("本月 \(StickDevice.formatDataAmount(gb: stick.monthlyUsedGB))")
+                Text(L("本月 \(StickDevice.formatDataAmount(gb: stick.monthlyUsedGB))", "This Month \(StickDevice.formatDataAmount(gb: stick.monthlyUsedGB))"))
                     .font(.subheadline.weight(.medium).monospacedDigit())
                 Spacer()
-                Text("配额 \(Int(stick.monthlyLimitGB)) GB")
+                Text(L("配额 \(Int(stick.monthlyLimitGB)) GB", "Quota \(Int(stick.monthlyLimitGB)) GB"))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
 
             if stick.dailyTraffic.isEmpty {
-                Text("产生蜂窝流量后将自动保留近 30 天的按日用量。")
+                Text(L("产生蜂窝流量后将自动保留近 30 天的按日用量。", "Daily cellular usage for the past 30 days will appear here."))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             } else {
                 Chart(stick.dailyTraffic.suffix(14)) { pt in
                     BarMark(
-                        x: .value("日期", pt.shortDate),
-                        y: .value("流量 (MB)", pt.totalMB)
+                        x: .value("Date", pt.shortDate),
+                        y: .value("MB", pt.totalMB)
                     )
                     .foregroundStyle(Color.blue.gradient)
                     .cornerRadius(4)
@@ -269,13 +270,13 @@ extension OverviewView {
             Divider()
 
             HStack(spacing: 12) {
-                Label("本次开机 \(StickDevice.formatDataAmount(mb: stick.sessionUsedMB))", systemImage: "arrow.up.arrow.down")
+                Label(L("本次开机 \(StickDevice.formatDataAmount(mb: stick.sessionUsedMB))", "Session \(StickDevice.formatDataAmount(mb: stick.sessionUsedMB))"), systemImage: "arrow.up.arrow.down")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer()
                 Label(
                     stick.ownNumber.isEmpty
-                        ? (stick.activeSIMSlot == 1 ? "外置卡槽" : "板载贴片卡")
+                        ? (stick.activeSIMSlot == 1 ? L("外置卡槽", "External SIM") : L("板载贴片卡", "Onboard eSIM"))
                         : StickDevice.maskSensitive(stick.ownNumber, keepPrefix: 5, keepSuffix: 3),
                     systemImage: "simcard"
                 )
@@ -291,12 +292,12 @@ extension OverviewView {
 
     var quickActionsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("快捷控制")
+            Text(L("快捷控制", "Quick Controls"))
                 .font(.headline)
 
             VStack(spacing: 11) {
                 HStack(spacing: 8) {
-                    Label("隧道出口", systemImage: stick.wgEgressMode == .globalHome ? "globe" : "lock.shield")
+                    Label(L("隧道出口", "Tunnel"), systemImage: stick.wgEgressMode == .globalHome ? "globe" : "lock.shield")
                         .font(.subheadline)
                         .lineLimit(1)
                     Spacer(minLength: 8)
@@ -310,12 +311,12 @@ extension OverviewView {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 210)
+                    .frame(width: 224)
                     .disabled(store.isBusyAction)
                 }
 
                 HStack(spacing: 8) {
-                    Label("蜂窝数据", systemImage: "antenna.radiowaves.left.and.right")
+                    Label(L("蜂窝数据", "Cellular Data"), systemImage: "antenna.radiowaves.left.and.right")
                         .font(.subheadline)
                     Spacer(minLength: 8)
                     Toggle("", isOn: Binding(
@@ -328,7 +329,7 @@ extension OverviewView {
                 }
 
                 HStack(spacing: 8) {
-                    Label("Wi-Fi 热点（\(stick.hotspot.ssid)）", systemImage: "personalhotspot")
+                    Label(L("Wi-Fi 热点（\(stick.hotspot.ssid)）", "Hotspot (\(stick.hotspot.ssid))"), systemImage: "personalhotspot")
                         .font(.subheadline)
                         .lineLimit(1)
                     Spacer(minLength: 8)
@@ -342,7 +343,7 @@ extension OverviewView {
                 }
 
                 HStack(spacing: 8) {
-                    Label("飞行模式", systemImage: "airplane")
+                    Label(L("飞行模式", "Airplane Mode"), systemImage: "airplane")
                         .font(.subheadline)
                     Spacer(minLength: 8)
                     Toggle("", isOn: Binding(

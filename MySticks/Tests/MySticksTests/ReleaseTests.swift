@@ -37,7 +37,12 @@ import Testing
     let json = #"{"checked_at":1765756800,"ready":false,"items":[{"id":"hotspot","title":"热点加密","status":"fail","detail":"open","offline":true},{"id":"clock","title":"时钟","status":"warn","detail":"x","offline":true}]}"#
     let report = try JSONDecoder().decode(PreflightReport.self, from: Data(json.utf8))
     #expect(!report.ready)
-    #expect(report.verdict == "1 项需处理")
+    L10n.$overrideLanguage.withValue(.zhHans) {
+        #expect(report.verdict == "1 项需处理")
+    }
+    L10n.$overrideLanguage.withValue(.en) {
+        #expect(report.verdict == "1 issue(s) to fix")
+    }
     #expect(report.items.map(\.id) == ["hotspot", "clock"])
 }
 
@@ -57,7 +62,12 @@ import Testing
     #expect(items.first { $0.id == "mac.usb" }?.status == "fail")
     #expect(MacChecks.verdict(items).ready == false)
     stick.paths.usb = "en7"
-    #expect(MacChecks.verdict(MacChecks.items(for: stick)) == (true, "可出发"))
+    L10n.$overrideLanguage.withValue(.zhHans) {
+        #expect(MacChecks.verdict(MacChecks.items(for: stick)) == (true, "可出发"))
+    }
+    L10n.$overrideLanguage.withValue(.en) {
+        #expect(MacChecks.verdict(MacChecks.items(for: stick)) == (true, "Ready to Travel"))
+    }
     stick.paths.usb = ""
     stick.usbProtocol = .adbOnly
     #expect(MacChecks.items(for: stick).first { $0.id == "mac.usb" }?.status == "ok")
@@ -263,8 +273,14 @@ import Testing
     #expect(report.plmn == "46001")
     #expect(report.servingPCI == 128)
     #expect(report.neighbors.count == 2)
-    #expect(report.neighbors[0].scopeLabel == "服务小区")
-    #expect(report.neighbors[1].scopeLabel == "同频邻区")
+    L10n.$overrideLanguage.withValue(.zhHans) {
+        #expect(report.neighbors[0].scopeLabel == "服务小区")
+        #expect(report.neighbors[1].scopeLabel == "同频邻区")
+    }
+    L10n.$overrideLanguage.withValue(.en) {
+        #expect(report.neighbors[0].scopeLabel == "Serving")
+        #expect(report.neighbors[1].scopeLabel == "Intra-Freq")
+    }
 }
 
 @Test func dropzoneAndSMSCommandModelsDecode() throws {
@@ -315,4 +331,51 @@ import Testing
     #expect(s2.autoFailoverEnabled(for: idB) == false)
     #expect(s2.autoBudgetMB(for: idB) == 300)
     #expect(s2.positionsForStick(idB).isEmpty)
+}
+
+@MainActor @Test func englishLocalizationHasNoChineseInCoreModelsAndAlerts() {
+    func hasCJK(_ s: String) -> Bool {
+        s.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+    }
+
+    L10n.$overrideLanguage.withValue(.en) {
+        for sec in SidebarSection.allCases {
+            #expect(!hasCJK(sec.title), "SidebarSection \(sec) leaked CJK: \(sec.title)")
+        }
+        for proto in USBProtocolMode.allCases {
+            #expect(!hasCJK(proto.displayName))
+            #expect(!hasCJK(proto.subtitle))
+            #expect(!hasCJK(proto.badge))
+        }
+        for wm in StickWorkMode.allCases {
+            #expect(!hasCJK(wm.title))
+            #expect(!hasCJK(wm.detail))
+        }
+        for wg in WireGuardEgressMode.allCases {
+            #expect(!hasCJK(wg.shortLabel))
+            #expect(!hasCJK(wg.detail))
+        }
+        for hr in HomeRoutingMode.allCases {
+            #expect(!hasCJK(hr.title))
+            #expect(!hasCJK(hr.detail))
+        }
+        for preset in TravelPreset.allCases {
+            #expect(!hasCJK(preset.title))
+            #expect(!hasCJK(preset.detail))
+        }
+        for diag in DiagnosticPreset.allCases {
+            #expect(!hasCJK(diag.title))
+        }
+        for role in [WiFiRadioRole.hotspotAP, .clientSTA, .off] {
+            #expect(!hasCJK(role.title))
+        }
+        let stick = StickStore.makePlaceholderStick(id: "t-en", nickname: "t-en")
+        for item in MacChecks.items(for: stick) {
+            #expect(!hasCJK(item.title), "MacChecks title leaked CJK: \(item.title)")
+            #expect(!hasCJK(item.detail), "MacChecks detail leaked CJK: \(item.detail)")
+        }
+        let translated = L10n.translateDynamic("蜂窝直连恢复")
+        #expect(!hasCJK(translated))
+        #expect(translated == "Cellular connectivity restored")
+    }
 }

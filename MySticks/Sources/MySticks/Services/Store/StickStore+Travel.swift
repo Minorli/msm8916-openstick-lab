@@ -7,28 +7,28 @@ extension StickStore {
     // MARK: - Travel and recovery
 
     func startPlan(_ plan: NetworkPlan, id: String) {
-        guard !demoModeEnabled else { showToast("演示模式不会修改设备"); return }
+        guard !demoModeEnabled else { showToast(L("演示模式不会修改设备", "Demo Mode does not modify hardware")); return }
         if plan.route == "full", let device = sticks.first(where: {$0.id==id}),
            device.isRoaming || device.monthlyUsedGB >= device.monthlyLimitGB {
-            showToast("漫游中或已达月预算，未应用全量预设")
+            showToast(L("漫游中或已达月预算，未应用全量预设", "Roaming or monthly quota reached; full-4G preset skipped"))
             return
         }
         if let ap = plan.hotspot_gateway {
             let proposed = ap.split(separator: "/").first.map(String.init) ?? ""
             if sticks.contains(where: { $0.isConnected && $0.managementIP == proposed }) {
-                showToast("热点网段与 USB 网段冲突")
+                showToast(L("热点网段与 USB 网段冲突", "Hotspot subnet conflicts with USB subnet"))
                 return
             }
         }
         if !plan.gateway.isEmpty {
             let proposed = plan.gateway.split(separator:"/").first.map(String.init) ?? ""
             if sticks.contains(where: { $0.id != id && $0.isConnected && $0.managementIP == proposed }) {
-                showToast("网段与另一只棒冲突")
+                showToast(L("网段与另一只棒冲突", "Subnet conflicts with another connected stick"))
                 return
             }
         }
-        if plan.route == "split" && !macWiFiOnline { showToast("请先连接 Wi-Fi"); return }
-        runHardwareAction(stickID: id, label: plan.action == "start" ? "网络试用" : (plan.action == "confirm" ? "保留配置" : "恢复原设置")) {
+        if plan.route == "split" && !macWiFiOnline { showToast(L("请先连接 Wi-Fi", "Connect Mac Wi-Fi first")); return }
+        runHardwareAction(stickID: id, label: plan.action == "start" ? L("网络试用", "Network Trial") : (plan.action == "confirm" ? L("保留配置", "Confirm Config") : L("恢复原设置", "Revert Config"))) {
             try await self.httpClient.trial(plan, for:id)
             await MainActor.run { self.updateStick(id) { $0.paths.checked = .distantPast } }
         }
@@ -36,7 +36,7 @@ extension StickStore {
 
     func checkDomain(_ domain: String) {
         let device = selectedStick
-        dnsResult = "正在检查…"
+        dnsResult = L("正在检查…", "Checking…")
         Task {
             let result = await inspector.lookup(domain, networks:device.homeSubnets)
             if selectedStickID == device.id { dnsResult = result }
@@ -66,7 +66,7 @@ extension StickStore {
             }
             guard epoch == gen else { return }
             appendPositions(Array(samples.values), for: id)
-            if samples.isEmpty { showToast("未获得有效射频样本") }
+            if samples.isEmpty { showToast(L("未获得有效射频样本", "No valid RF samples collected")) }
         }
     }
 
@@ -169,7 +169,7 @@ extension StickStore {
                 await self.ensureHTTPChannel(for: id)
                 self.preflight[id] = try await self.httpClient.fetchPreflight(for: id)
             } catch {
-                self.showToast("自检失败：\(error.localizedDescription)")
+                self.showToast(L("自检失败：\(error.localizedDescription)", "Preflight failed: \(L10n.translateDynamic(error.localizedDescription))"))
             }
         }
     }

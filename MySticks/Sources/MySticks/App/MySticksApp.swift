@@ -9,6 +9,8 @@ struct MySticksApp: App {
     var body: some Scene {
         WindowGroup("MySticks", id: "main") {
             MainWindowView(store: store)
+                .id(store.languageRevision)
+                .environment(\.locale, store.appLanguage.locale)
                 .frame(minWidth: 900, minHeight: 620)
                 .background(MainWindowLifecycleBridge(store: store))
         }
@@ -18,12 +20,12 @@ struct MySticksApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .appInfo) {
-                Button(store.demoModeEnabled ? "退出演示模式" : "进入演示模式") {
+                Button(store.demoModeEnabled ? L("退出演示模式", "Exit Demo Mode") : L("进入演示模式", "Enter Demo Mode")) {
                     store.toggleDemoMode()
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
 
-                Button("模拟收到验证码短信") {
+                Button(L("模拟收到验证码短信", "Simulate Incoming OTP SMS")) {
                     store.simulateIncomingOTP(for: store.selectedStickID)
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
@@ -32,10 +34,14 @@ struct MySticksApp: App {
 
         Settings {
             SettingsView(store: store)
+                .id(store.languageRevision)
+                .environment(\.locale, store.appLanguage.locale)
         }
 
         MenuBarExtra {
             MenuBarPopoverView(store: store)
+                .id(store.languageRevision)
+                .environment(\.locale, store.appLanguage.locale)
         } label: {
             MenuBarIconLabel(store: store)
         }

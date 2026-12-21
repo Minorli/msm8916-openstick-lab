@@ -13,23 +13,24 @@ struct DevicePairingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("配对 USB 设备").font(.title2.bold())
+                Text(L("配对 USB 设备", "Pair USB Stick")).font(.title2.bold())
                 Spacer()
                 if working { ProgressView().controlSize(.small) }
-                Button("刷新") { Task { await reload() } }
+                Button(L("刷新", "Refresh")) { Task { await reload() } }
             }
-            Text("1917 和 1679 自动识别。其他棒子需先核验再配对。同一出厂序列号的设备请一次只插一台。")
+            Text(L("1917 和 1679 自动识别。其他棒子需先核验再配对。同一出厂序列号的设备请一次只插一台。",
+                   "Known sticks are recognized automatically. Other MSM8916 OpenSticks require read-only verification before pairing. Connect one duplicate-serial stick at a time."))
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("待配对").font(.headline)
-                    if devices.isEmpty { Text("未发现其他可配对的 USB 设备").foregroundStyle(.secondary) }
+                    Text(L("待配对", "Available")).font(.headline)
+                    if devices.isEmpty { Text(L("未发现其他可配对的 USB 设备", "No unpaired USB sticks found")).foregroundStyle(.secondary) }
                     ForEach(devices, id: \.serial) { device in
                         HStack {
                             Text(device.serial).monospaced()
                             Text(device.model).foregroundStyle(.secondary)
                             Spacer()
-                            Button("只读核验") {
+                            Button(L("只读核验", "Verify")) {
                                 run { candidate = try await store.bridge.pairingCandidate(device.serial) }
                             }
                         }
@@ -37,9 +38,11 @@ struct DevicePairingView: View {
                     if let item = candidate {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("\(item.serial)  ·  UFI arm64  ·  \(item.remoteLabel)").bold()
-                            Text("板号摘要  \(item.boardDigest.prefix(16))").monospaced()
-                            Text(store.autoSyncAgentOnPlug ? "配对后将按当前设置自动安装或更新棒端服务。" : "配对后可手动安装或更新棒端服务。")
-                            Button("确认配对") {
+                            Text(L("板号摘要  \(item.boardDigest.prefix(16))", "Board ID  \(item.boardDigest.prefix(16))")).monospaced()
+                            Text(store.autoSyncAgentOnPlug
+                                 ? L("配对后将按当前设置自动安装或更新棒端服务。", "stickd will be installed or updated automatically after pairing.")
+                                 : L("配对后可手动安装或更新棒端服务。", "You can install or update stickd manually after pairing."))
+                            Button(L("确认配对", "Confirm Pairing")) {
                                 run {
                                     try await store.bridge.pair(item)
                                     await reload()
@@ -50,28 +53,28 @@ struct DevicePairingView: View {
                             .background(.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                     }
                     Divider()
-                    Text("已手动配对").font(.headline)
-                    if records.isEmpty { Text("暂无记录").foregroundStyle(.secondary) }
+                    Text(L("已手动配对", "Paired Sticks")).font(.headline)
+                    if records.isEmpty { Text(L("暂无记录", "None")).foregroundStyle(.secondary) }
                     ForEach(records) { item in
                         HStack {
                             Text(item.serial).monospaced()
                             Text(item.id).foregroundStyle(.secondary)
                             Spacer()
-                            Button("取消配对") { removing = item }
+                            Button(L("取消配对", "Unpair")) { removing = item }
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             if !message.isEmpty { Text(message).foregroundStyle(.orange) }
-            HStack { Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.cancelAction) }
+            HStack { Spacer(); Button(L("完成", "Done")) { dismiss() }.keyboardShortcut(.cancelAction) }
         }
         .padding(22).frame(width: 530, height: 430)
         .disabled(working || store.isBusyAction).interactiveDismissDisabled(working)
         .task { await reload() }
-        .confirmationDialog("移除本机配对记录？棒端服务和数据将保留。", isPresented: Binding(
+        .confirmationDialog(L("移除本机配对记录？棒端服务和数据将保留。", "Remove this stick from Mac pairing list? On-stick agent and data remain intact."), isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), titleVisibility: .visible, presenting: removing) { item in
-            Button("取消配对", role: .destructive) {
+            Button(L("取消配对", "Unpair"), role: .destructive) {
                 run { try await store.removePairing(item); await reload() }
             }
         }

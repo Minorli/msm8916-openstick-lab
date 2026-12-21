@@ -47,7 +47,7 @@ struct DangerButton: View {
             .disabled(disabled)
             .confirmationDialog(question, isPresented: $asking) {
                 Button(confirm, role: .destructive, action: action)
-                Button("取消", role: .cancel) {}
+                Button(L("取消", "Cancel"), role: .cancel) {}
             } message: {
                 Text(message)
             }

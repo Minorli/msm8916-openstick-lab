@@ -25,8 +25,8 @@ final class RouteCoordinator {
            (device.paths.defaultInterface.hasPrefix("utun") || device.paths.homeHijackedByTUN),
            autoRouteOwner == nil && store.autoFailoverEnabled(for: device.id) {
             store.assistantNote = device.paths.homeHijackedByTUN
-                ? "Mac 虚拟隧道劫持了家庭网段，暂停自动接管"
-                : "检测到全局虚拟隧道接管默认路由，暂停自动接管"
+                ? L("Mac 虚拟隧道劫持了家庭网段，暂停自动接管", "Mac TUN captures home subnet; auto-failover paused")
+                : L("检测到全局虚拟隧道接管默认路由，暂停自动接管", "Global Mac TUN owns default route; auto-failover paused")
             return
         }
         evaluateSingle(in: store)
@@ -57,12 +57,12 @@ final class RouteCoordinator {
         lastRouteChange = Date()
         let id = device.id
         let target = PathReport.homeTarget(device.homeDNSServer, device.homeSubnets)
-        let label = full ? "自动接管" : "恢复分流"
+        let label = full ? L("自动接管", "Auto Failover") : L("恢复分流", "Restore Split Routing")
         store.runHardwareAction(stickID: id, label: label) {
             let before = await store.inspector.measure(usb: device.managementIP, target: target)
-            guard !before.usb.isEmpty else { throw ADBError.commandFailed("USB 路由未就绪") }
+            guard !before.usb.isEmpty else { throw ADBError.commandFailed(L("USB 路由未就绪", "USB route not ready")) }
             if full && (before.hasOtherPhysicalDefault || before.defaultInterface.hasPrefix("utun") || before.homeHijackedByTUN) {
-                throw ADBError.commandFailed("检测到其他公网路由，保留现状")
+                throw ADBError.commandFailed(L("检测到其他公网路由，保留现状", "Another internet route detected; keeping current state"))
             }
             try await store.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
             do {
@@ -73,13 +73,13 @@ final class RouteCoordinator {
                     ? (after.physicalDefaultIsUSB == full)
                     : ((after.internet == after.usb) == full && (after.domestic == after.usb) == full)
                 guard stillWanted, after.viaUSB, routeApplied else {
-                    throw ADBError.commandFailed("实际路由未通过检查，正在回退")
+                    throw ADBError.commandFailed(L("实际路由未通过检查，正在回退", "Route verification failed; rolling back"))
                 }
                 try await store.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
                 await MainActor.run {
                     self.autoRouteOwner = full ? id : nil
                     self.autoStartMB = device.monthlyUsedGB * 1024
-                    store.assistantNote = "\(device.label) 已\(label)"
+                    store.assistantNote = L("\(device.label) 已\(label)", "\(device.label): \(label) active")
                     self.lastRouteChange = Date()
                 }
             } catch {

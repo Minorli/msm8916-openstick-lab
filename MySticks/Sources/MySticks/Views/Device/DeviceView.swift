@@ -28,7 +28,7 @@ struct DeviceView: View {
                 maintenanceCard
                 serviceManagementCard
                 dangerZoneCard
-                Text("开发者工具")
+                Text(L("开发者工具", "Developer & Hardware Lab"))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .padding(.top, 6)
