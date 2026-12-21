@@ -77,8 +77,11 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
     func postHighTemperatureWarning(stickLabel: String, tempC: Double) {
         postSmartAlert(
             id: "mysticks.thermal.\(stickLabel)",
-            title: "设备温度偏高 · \(stickLabel)",
-            body: String(format: "当前机身温度 %.1f°C，请移至通风处，避免置于密闭包内或暴晒。", tempC)
+            title: L("设备温度偏高 · \(stickLabel)", "High Temperature · \(stickLabel)"),
+            body: L(
+                String(format: "当前机身温度 %.1f°C，请移至通风处，避免置于密闭包内或暴晒。", tempC),
+                String(format: "Stick temperature reached %.1f°C. Move to a cooler, ventilated spot.", tempC)
+            )
         )
     }
 
@@ -91,6 +94,51 @@ final class SMSNotifier: NSObject, UNUserNotificationCenterDelegate {
         content.sound = .default
         let req = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
+    }
+
+    enum TestNotificationResult: Sendable {
+        case sent
+        case denied
+        case unavailable
+        case failed(String)
+    }
+
+    func sendTestNotification(title: String, body: String) async -> TestNotificationResult {
+        guard isAppBundle else { return .unavailable }
+        setupIfPossible()
+        let center = UNUserNotificationCenter.current()
+        var settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined {
+            do {
+                let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+                if !granted { return .denied }
+            } catch {
+                return .failed(error.localizedDescription)
+            }
+            settings = await center.notificationSettings()
+        }
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+            return .denied
+        }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: "mysticks.test.\(UUID().uuidString)", content: content, trigger: nil)
+        do {
+            try await center.add(req)
+            return .sent
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .list])
     }
 
     nonisolated func userNotificationCenter(

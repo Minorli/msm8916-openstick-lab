@@ -6,6 +6,9 @@ struct SettingsView: View {
     @Bindable var store: StickStore
     @AppStorage("mysticks.menuOnly") private var menuOnly = false
     @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var notifyFeedback: String?
+    @State private var notifyDenied = false
+    @State private var sendingTestNotify = false
 
     var body: some View {
         Form {
@@ -36,15 +39,52 @@ struct SettingsView: View {
                     Text(L("验证通知权限", "Verify notifications"))
                     Spacer()
                     Button(L("发送测试通知", "Send Test Notification")) {
-                        SMSNotifier.shared.postSmartAlert(
-                            id: "mysticks.test.\(Int(Date().timeIntervalSince1970))",
-                            title: L("MySticks 通知测试", "MySticks Notification Test"),
-                            body: L("智能告警通道工作正常（可在 macOS「系统设置 → 通知 → MySticks」调整横幅样式）。",
-                                    "Smart alerts are working. Customize banner style in System Settings → Notifications → MySticks.")
-                        )
-                        store.showToast(L("已发送测试通知", "Test notification sent"))
+                        sendingTestNotify = true
+                        notifyFeedback = nil
+                        notifyDenied = false
+                        Task { @MainActor in
+                            let res = await SMSNotifier.shared.sendTestNotification(
+                                title: L("MySticks 通知测试", "MySticks Notification Test"),
+                                body: L("智能告警通道工作正常（可在 macOS「系统设置 → 通知 → MySticks」调整横幅样式）。",
+                                        "Smart alerts are working. Customize banner style in System Settings → Notifications → MySticks.")
+                            )
+                            sendingTestNotify = false
+                            switch res {
+                            case .sent:
+                                notifyFeedback = L("已发送测试通知（如未弹出，请检查「勿扰模式」或系统通知样式）。",
+                                                   "Test notification sent. If no banner appeared, check Focus / Do Not Disturb or notification style.")
+                                store.showToast(L("已发送测试通知", "Test notification sent"))
+                            case .denied:
+                                notifyDenied = true
+                                notifyFeedback = L("macOS 已关闭 MySticks 通知权限，请在系统设置中开启。",
+                                                   "Notifications are disabled for MySticks in macOS System Settings.")
+                            case .unavailable:
+                                notifyFeedback = L("请从 /Applications/MySticks.app 启动以启用系统通知。",
+                                                   "Launch from /Applications/MySticks.app to enable notifications.")
+                            case .failed(let msg):
+                                notifyFeedback = L("发送失败：\(msg)", "Failed: \(msg)")
+                            }
+                        }
                     }
                     .controlSize(.small)
+                    .disabled(sendingTestNotify)
+                }
+                if let notifyFeedback {
+                    HStack(spacing: 8) {
+                        Text(notifyFeedback)
+                            .font(.caption)
+                            .foregroundStyle(notifyDenied ? .orange : .secondary)
+                        Spacer()
+                        if notifyDenied || notifyFeedback.contains("勿扰") || notifyFeedback.contains("Focus") {
+                            Button(L("打开系统通知设置", "Open Notification Settings")) {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                        }
+                    }
                 }
             } header: {
                 Text(L("告警与提醒", "Alerts & Notifications"))
