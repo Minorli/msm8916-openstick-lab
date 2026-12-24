@@ -63,6 +63,77 @@ import Testing
     #expect(!stick.paths.hasOtherPhysicalDefault)
 }
 
+@Test @MainActor func routeMatchingAndDHCPPacketDetectionAndSleepGuard() {
+    let splitPacket = """
+    op = BOOTREPLY
+    yiaddr = 10.191.17.233
+    classless_static_route (classless_route): {172.16.0.0/24, 10.191.17.1; 10.8.0.0/24, 10.191.17.1}
+    """
+    let fullOpt3Packet = """
+    op = BOOTREPLY
+    yiaddr = 10.191.17.233
+    router (ip_mult): {10.191.17.1}
+    """
+    let fullOpt121Packet = """
+    op = BOOTREPLY
+    yiaddr = 10.191.17.233
+    classless_static_route (classless_route): {172.16.0.0/24, 10.191.17.1; 0.0.0.0/0, 10.191.17.1}
+    """
+    #expect(!PathInspector.packetContainsDefaultGateway(splitPacket))
+    #expect(PathInspector.packetContainsDefaultGateway(fullOpt3Packet))
+    #expect(PathInspector.packetContainsDefaultGateway(fullOpt121Packet))
+
+    // Clash TUN active + Wi-Fi off + USB NCM got default route
+    let fullWithTUN = PathReport(
+        checked: Date(),
+        defaultInterface: "en8",
+        internet: "utun7",
+        domestic: "utun7",
+        home: "en8",
+        usb: "en8",
+        target: "172.16.0.1",
+        usbHasDefaultLease: true
+    )
+    #expect(RouteCoordinator.routeMatches(fullWithTUN, full: true, requirePhysicalDefault: true))
+    #expect(!RouteCoordinator.routeMatches(fullWithTUN, full: false, requirePhysicalDefault: false))
+
+    // Hotel Wi-Fi still connected at L2 (en0 default) + user manually switched stick to Full 4G (lease has GW)
+    let fullWithWiFiAbove = PathReport(
+        checked: Date(),
+        defaultInterface: "en0",
+        internet: "utun7",
+        domestic: "utun7",
+        home: "en8",
+        usb: "en8",
+        target: "172.16.0.1",
+        usbHasDefaultLease: true
+    )
+    #expect(!RouteCoordinator.routeMatches(fullWithWiFiAbove, full: true, requirePhysicalDefault: true))
+    #expect(RouteCoordinator.routeMatches(fullWithWiFiAbove, full: true, requirePhysicalDefault: false))
+
+    // Clean Split mode
+    let splitClean = PathReport(
+        checked: Date(),
+        defaultInterface: "en0",
+        internet: "utun7",
+        domestic: "utun7",
+        home: "en8",
+        usb: "en8",
+        target: "172.16.0.1",
+        usbHasDefaultLease: false
+    )
+    #expect(RouteCoordinator.routeMatches(splitClean, full: false, requirePhysicalDefault: true))
+    #expect(!RouteCoordinator.routeMatches(splitClean, full: true, requirePhysicalDefault: false))
+
+    // Sleep guard pauses failover while sleeping
+    let coord = RouteCoordinator()
+    #expect(!coord.isSleeping)
+    coord.willSleep()
+    #expect(coord.isSleeping)
+    coord.didWake()
+    #expect(!coord.isSleeping)
+}
+
 @Test func hardwareIdentityAndPorts() {
     let bridge = ADBStickBridge()
     #expect(DeviceIdentity.board("0x10") != DeviceIdentity.board("0x11"))

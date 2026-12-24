@@ -8,19 +8,48 @@ final class RouteCoordinator {
     private var lastRouteChange = Date.distantPast
     private var autoRouteOwner: String?
     private var autoStartMB: Double = 0
+    private(set) var isSleeping = false
 
     func linkChanged() { linkChange = Date() }
+
+    func willSleep() {
+        isSleeping = true
+    }
+
+    func didWake() {
+        isSleeping = false
+        // Give Wi-Fi ~15s to re-associate after wake before considering auto-failover.
+        linkChange = Date().addingTimeInterval(8)
+    }
 
     func reset() {
         autoRouteOwner = nil
         lastRouteChange = .distantPast
         autoStartMB = 0
+        isSleeping = false
         linkChanged()
     }
 
+    /// Evaluates whether a route transition succeeded based on live macOS path & DHCP lease measurements.
+    nonisolated static func routeMatches(_ report: PathReport, full: Bool, requirePhysicalDefault: Bool) -> Bool {
+        guard report.viaUSB else { return false }
+        if full {
+            if requirePhysicalDefault {
+                return report.virtualRoute
+                    ? report.physicalDefaultIsUSB
+                    : (report.physicalDefaultIsUSB && report.internet == report.usb)
+            }
+            return report.physicalDefaultIsUSB || report.usbHasDefaultLease
+        } else {
+            return !report.physicalDefaultIsUSB && !report.usbHasDefaultLease
+        }
+    }
+
     func evaluate(in store: StickStore) {
-        guard !store.demoModeEnabled, !store.isBusyAction, Date().timeIntervalSince(linkChange) > 7,
-              Date().timeIntervalSince(lastRouteChange) > 25, store.sticks.allSatisfy({ !$0.isConnected || $0.trialUntil == 0 }) else { return }
+        guard !isSleeping, !store.demoModeEnabled, !store.isBusyAction,
+              Date().timeIntervalSince(linkChange) > 7,
+              Date().timeIntervalSince(lastRouteChange) > 25,
+              store.sticks.allSatisfy({ !$0.isConnected || $0.trialUntil == 0 }) else { return }
         if let device = store.activeConnectedStick,
            (device.paths.defaultInterface.hasPrefix("utun") || device.paths.homeHijackedByTUN),
            autoRouteOwner == nil && store.autoFailoverEnabled(for: device.id) {
@@ -41,6 +70,17 @@ final class RouteCoordinator {
             if store.macWiFiOnline || !enabled || over || current.isRoaming || !current.trafficWarning.isEmpty {
                 if over || current.isRoaming || !current.trafficWarning.isEmpty {
                     store.setAutoFailover(false, for: current.id)
+                    let reason = over
+                        ? L("已达自动接管流量预算上限", "Auto-failover traffic budget reached")
+                        : (current.isRoaming ? L("已进入数据漫游保护", "Data roaming protection triggered") : current.trafficWarning)
+                    store.assistantNote = L("已自动暂停断网接管：\(reason)", "Auto-failover paused: \(reason)")
+                    if store.smartAlertsEnabled {
+                        SMSNotifier.shared.postSmartAlert(
+                            id: "mysticks.autofailover.paused.\(current.id)",
+                            title: L("断网自动接管已暂停 · \(current.label)", "Auto-Failover Paused · \(current.label)"),
+                            body: reason
+                        )
+                    }
                 }
                 verifyAutomaticRoute(current, full: false, in: store)
             }
@@ -66,25 +106,45 @@ final class RouteCoordinator {
             }
             try await store.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
             do {
-                try await Task.sleep(for: .seconds(7))
-                let after = await store.inspector.measure(usb: device.managementIP, target: target)
-                let stillWanted = await MainActor.run { !full || (!store.macWiFiOnline && store.autoFailoverEnabled(for: id)) }
-                let routeApplied = after.virtualRoute
-                    ? (after.physicalDefaultIsUSB == full)
-                    : ((after.internet == after.usb) == full && (after.domestic == after.usb) == full)
-                guard stillWanted, after.viaUSB, routeApplied else {
+                // Poll macOS DHCP/routing table up to 16s (usually settles in 3–5s) instead of a fragile single 7s check.
+                var matched = false
+                var latest = before
+                for _ in 0..<8 {
+                    try await Task.sleep(for: .seconds(2))
+                    let stillWanted = await MainActor.run {
+                        !self.isSleeping && (!full || (!store.macWiFiOnline && store.autoFailoverEnabled(for: id)))
+                    }
+                    guard stillWanted else {
+                        throw ADBError.commandFailed(L("网络或休眠状态已变化，取消本次自动切换", "Link or sleep state changed; canceling failover"))
+                    }
+                    latest = await store.inspector.measure(usb: device.managementIP, target: target)
+                    if Self.routeMatches(latest, full: full, requirePhysicalDefault: true) {
+                        matched = true
+                        break
+                    }
+                }
+                guard matched else {
                     throw ADBError.commandFailed(L("实际路由未通过检查，正在回退", "Route verification failed; rolling back"))
                 }
                 try await store.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
                 await MainActor.run {
                     self.autoRouteOwner = full ? id : nil
                     self.autoStartMB = device.monthlyUsedGB * 1024
+                    store.updateStick(id) {
+                        $0.paths = latest
+                        $0.homeRoutingMode = full ? .full4GAndHome : .splitHomeOnly
+                        $0.trialUntil = 0
+                    }
                     store.assistantNote = L("\(device.label) 已\(label)", "\(device.label): \(label) active")
                     self.lastRouteChange = Date()
                 }
             } catch {
                 try? await store.httpClient.trial(NetworkPlan(action: "rollback"), for: id)
-                if full { await MainActor.run { store.setAutoFailover(false, for: id) } }
+                // NEVER silently disable the user's persisted autoFailover preference on a transient sleep/DHCP error!
+                await MainActor.run {
+                    self.lastRouteChange = Date()
+                    store.assistantNote = L("\(label)未完成，已保持原设置并稍后重试", "\(label) rolled back; preference preserved for retry")
+                }
                 throw error
             }
         }

@@ -14,6 +14,7 @@ struct PathReport: Hashable, Sendable {
     var home = ""
     var usb = ""
     var target = ""
+    var usbHasDefaultLease = false
     var viaUSB: Bool { !usb.isEmpty && home == usb }
     var caption: String {
         guard !internet.isEmpty else { return L("等待路由", "Waiting for routes") }
@@ -51,11 +52,35 @@ actor PathInspector {
         return ""
     }
 
+    func dhcpHasDefaultGateway(_ iface: String) -> Bool {
+        guard !iface.isEmpty else { return false }
+        let pkt = read("/usr/sbin/ipconfig", ["getpacket", iface])
+        return Self.packetContainsDefaultGateway(pkt)
+    }
+
+    static func packetContainsDefaultGateway(_ pkt: String) -> Bool {
+        guard !pkt.isEmpty else { return false }
+        if pkt.contains("router (ip_mult):") { return true }
+        if pkt.contains("0.0.0.0/0,") { return true }
+        return false
+    }
+
     func measure(usb: String, target: String) -> PathReport {
         let iface = route(usb)
         let local = iface.isEmpty ? "" : read("/usr/sbin/ipconfig", ["getifaddr", iface]).trimmingCharacters(in: .whitespacesAndNewlines)
         let direct = !local.isEmpty && Self.contains(usb + "/24", local)
-        return PathReport(checked: Date(), defaultInterface: route("default"), internet: route("1.1.1.1"), domestic: route("223.5.5.5"), home: route(target), usb: direct ? iface : "", target: target)
+        let validIface = direct ? iface : ""
+        let hasLeaseGW = validIface.isEmpty ? false : dhcpHasDefaultGateway(validIface)
+        return PathReport(
+            checked: Date(),
+            defaultInterface: route("default"),
+            internet: route("1.1.1.1"),
+            domestic: route("223.5.5.5"),
+            home: route(target),
+            usb: validIface,
+            target: target,
+            usbHasDefaultLease: hasLeaseGW
+        )
     }
 
     func lookup(_ host: String, networks: [String]) -> String {

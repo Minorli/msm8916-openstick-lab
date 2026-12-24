@@ -119,6 +119,13 @@ extension ModesNetworkView {
                 HStack(spacing: 8) {
                     Text(L("Mac 分流路由", "Mac Split Routing"))
                         .font(.headline)
+                    let isLiveFull = (stick.homeRoutingMode == .full4GAndHome)
+                    Text(isLiveFull ? L("棒端生效：全部流量", "Live: Full 4G") : L("棒端生效：仅内网分流", "Live: Split"))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill((isLiveFull ? Color.blue : Color.green).opacity(0.14)))
+                        .foregroundStyle(isLiveFull ? .blue : .green)
                     if stick.mssClampingActive {
                         Text(L("MSS 已优化", "MSS Clamped"))
                             .font(.caption2.weight(.medium))
@@ -129,6 +136,11 @@ extension ModesNetworkView {
                     }
                 }
                 Spacer()
+                if draftRoutingMode != stick.homeRoutingMode {
+                    Text(L("未应用", "Unsaved"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                }
                 Button(L("应用设置", "Apply")) {
                     let suffixes = draftHomeSuffixes
                         .split(separator: ",")
@@ -147,17 +159,43 @@ extension ModesNetworkView {
             }
 
             let splitDisabled = (!store.macWiFiOnline && !store.demoModeEnabled)
+            if splitDisabled && stick.homeRoutingMode == .splitHomeOnly {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Mac 已断开 Wi-Fi，但棒端当前仍为「仅内网分流」", "Mac Wi-Fi is off, but stick is still in Split mode"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Text(L("棒端尚未下发默认网关，电脑此时无法访问公网。请点击右侧立即切换。", "No default gateway is advertised over USB yet. Click to switch to Full 4G now."))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(L("立即切为全部流量", "Switch to Full 4G")) {
+                        draftRoutingMode = .full4GAndHome
+                        store.switchMacRoutingMode(.full4GAndHome, for: stick.id)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(store.isBusyAction)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.orange.opacity(0.1)))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.orange.opacity(0.35), lineWidth: 0.75))
+            }
+
             HStack(spacing: 10) {
                 ForEach(HomeRoutingMode.allCases) { mode in
                     routingModeButton(mode, splitDisabled: splitDisabled)
                 }
             }
 
-            if splitDisabled {
-                Label(L("Mac 未连接 Wi-Fi，已锁定为全部流量以保持联网。", "Mac Wi-Fi is offline; locked to Full 4G to preserve connectivity."), systemImage: "exclamationmark.triangle.fill")
+            if splitDisabled && stick.homeRoutingMode == .full4GAndHome {
+                Label(L("Mac 未连接 Wi-Fi，棒端已处于全部流量模式。", "Mac Wi-Fi is offline; stick is actively in Full 4G mode."), systemImage: "checkmark.circle.fill")
                     .font(.caption)
-                    .foregroundStyle(.orange)
-            } else {
+                    .foregroundStyle(.blue)
+            } else if !splitDisabled {
                 Text(draftRoutingMode.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)

@@ -93,10 +93,8 @@ struct ModesNetworkView: View {
                 wifiTab = 1
             }
         }
-        .onChange(of: store.macWiFiOnline) { _, wifiOnline in
-            if !wifiOnline && !store.demoModeEnabled {
-                draftRoutingMode = .full4GAndHome
-            }
+        .onChange(of: stick.homeRoutingMode) { _, newMode in
+            draftRoutingMode = newMode
         }
         .onChange(of: stick.homeSubnets) { _, newVal in
             if draftSubnets.isEmpty && !newVal.isEmpty {
@@ -116,7 +114,7 @@ struct ModesNetworkView: View {
         passwordDraft = stick.hotspot.password
         channelDraft = min(11, max(1, stick.hotspot.channel))
         draftSubnets = stick.homeSubnets
-        draftRoutingMode = (!store.macWiFiOnline && !store.demoModeEnabled) ? .full4GAndHome : stick.homeRoutingMode
+        draftRoutingMode = stick.homeRoutingMode
         draftHomeDNS = stick.homeDNSServer
         draftHomeSuffixes = stick.homeDNSSuffixes.joined(separator: ", ")
         draftWGConfig = stick.wgConfigPreview

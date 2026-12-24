@@ -254,6 +254,54 @@ extension StickStore {
 
     // MARK: - Home Split-Routing (RFC 3442 Option 121)
 
+    /// One-click verified switch between Full 4G and Split (Home Only), automatically verifying macOS DHCP/routing
+    /// and confirming the trial so it never silently rolls back after 90 seconds.
+    func switchMacRoutingMode(_ mode: HomeRoutingMode, for id: String) {
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        if !demoModeEnabled && !macWiFiOnline && mode == .splitHomeOnly {
+            showToast(L("Mac 未连接 Wi-Fi，当前仅可使用全部流量模式", "Mac Wi-Fi is offline; only Full 4G mode is available"))
+            return
+        }
+        let full = (mode == .full4GAndHome)
+        guard stick.isLiveHardware, stick.adbSerial != nil, !demoModeEnabled else {
+            updateStick(id) { $0.homeRoutingMode = mode }
+            showToast(L("已切换为\(mode.rawValue)（演示）", "Switched to \(mode.title) (Demo)"))
+            return
+        }
+        let target = PathReport.homeTarget(stick.homeDNSServer, stick.homeSubnets)
+        let managementIP = stick.managementIP
+        let label = full ? L("切换为 4G 全部流量", "Switch to Full 4G") : L("切回仅内网分流", "Switch to Split (Home Only)")
+        runHardwareAction(stickID: id, label: label) {
+            try await self.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
+            do {
+                var verified = false
+                var latest = await self.inspector.measure(usb: managementIP, target: target)
+                for _ in 0..<8 {
+                    try await Task.sleep(for: .seconds(2))
+                    latest = await self.inspector.measure(usb: managementIP, target: target)
+                    if RouteCoordinator.routeMatches(latest, full: full, requirePhysicalDefault: false) {
+                        verified = true
+                        break
+                    }
+                }
+                guard verified else {
+                    throw ADBError.commandFailed(L("Mac USB 网卡未获取到新路由，已自动回退", "Mac USB NIC did not receive the new DHCP route; rolled back"))
+                }
+                try await self.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
+                await MainActor.run {
+                    self.updateStick(id) {
+                        $0.homeRoutingMode = mode
+                        $0.paths = latest
+                        $0.trialUntil = 0
+                    }
+                }
+            } catch {
+                try? await self.httpClient.trial(NetworkPlan(action: "rollback"), for: id)
+                throw error
+            }
+        }
+    }
+
     func applyHomeSubnets(
         _ subnets: [String],
         mode: HomeRoutingMode,
@@ -273,6 +321,9 @@ extension StickStore {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         let modeKey = (mode == .splitHomeOnly) ? "split" : "full"
+        let full = (mode == .full4GAndHome)
+        let target = PathReport.homeTarget(dnsServer, cleaned)
+        let managementIP = stick.managementIP
 
         if stick.isLiveHardware, stick.adbSerial != nil, !demoModeEnabled {
             runHardwareAction(
@@ -280,6 +331,37 @@ extension StickStore {
                 label: L("应用棒内分流模式（\(mode.rawValue)，\(cleaned.count) 条回家网段）", "Apply Routing (\(mode.title), \(cleaned.count) subnets)")
             ) {
                 try await self.httpClient.applyHomeRoutes(subnets: cleaned, mode: modeKey, dnsServer: dnsServer, suffixes: cleanedSuffixes, for: id)
+                do {
+                    var verified = false
+                    var latest = await self.inspector.measure(usb: managementIP, target: target)
+                    for _ in 0..<8 {
+                        try await Task.sleep(for: .seconds(2))
+                        latest = await self.inspector.measure(usb: managementIP, target: target)
+                        let dhcpOK = full ? (latest.physicalDefaultIsUSB || latest.usbHasDefaultLease) : !latest.usbHasDefaultLease
+                        let homeOK = target.isEmpty || latest.viaUSB
+                        if dhcpOK && homeOK {
+                            verified = true
+                            break
+                        }
+                    }
+                    guard verified else {
+                        throw ADBError.commandFailed(L("Mac USB 网卡未通过路由验证，已自动回退", "Mac USB route verification failed; rolled back"))
+                    }
+                    try await self.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
+                    await MainActor.run {
+                        self.updateStick(id) {
+                            $0.homeSubnets = cleaned
+                            $0.homeRoutingMode = mode
+                            $0.homeDNSServer = dnsServer
+                            $0.homeDNSSuffixes = cleanedSuffixes
+                            $0.paths = latest
+                            $0.trialUntil = 0
+                        }
+                    }
+                } catch {
+                    try? await self.httpClient.trial(NetworkPlan(action: "rollback"), for: id)
+                    throw error
+                }
             }
         } else {
             updateStick(id) { s in

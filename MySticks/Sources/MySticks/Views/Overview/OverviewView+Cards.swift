@@ -297,6 +297,24 @@ extension OverviewView {
 
             VStack(spacing: 11) {
                 HStack(spacing: 8) {
+                    Label(L("Mac 流量", "Mac Route"), systemImage: stick.homeRoutingMode == .full4GAndHome ? "globe.americas" : "arrow.triangle.branch")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Picker("", selection: Binding(
+                        get: { stick.homeRoutingMode },
+                        set: { store.switchMacRoutingMode($0, for: stick.id) }
+                    )) {
+                        Text(L("仅内网分流", "Split")).tag(HomeRoutingMode.splitHomeOnly)
+                        Text(L("全部流量", "Full 4G")).tag(HomeRoutingMode.full4GAndHome)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 224)
+                    .disabled(!stick.isConnected || store.isBusyAction)
+                }
+
+                HStack(spacing: 8) {
                     Label(L("隧道出口", "Tunnel"), systemImage: stick.wgEgressMode == .globalHome ? "globe" : "lock.shield")
                         .font(.subheadline)
                         .lineLimit(1)

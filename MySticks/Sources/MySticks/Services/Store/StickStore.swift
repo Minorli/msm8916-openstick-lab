@@ -105,6 +105,7 @@ final class StickStore {
     @ObservationIgnored var readSMSKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "mysticks.readSMSKeys") ?? [])
     @ObservationIgnored var seenIncomingCallKeys: Set<String> = []
     @ObservationIgnored var simulatedSMSAdded: Set<String> = []
+    @ObservationIgnored var sleepObserver: NSObjectProtocol?
     @ObservationIgnored var wakeObserver: NSObjectProtocol?
     @ObservationIgnored var pollTask: Task<Void, Never>?
     @ObservationIgnored var callTimerTask: Task<Void, Never>?
@@ -149,6 +150,15 @@ final class StickStore {
     }
 
     func setupSleepWakeObserver() {
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.routes.willSleep()
+            }
+        }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
@@ -156,6 +166,7 @@ final class StickStore {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.routes.didWake()
                 self.appendLog(to: self.selectedStickID, level: .info, message: L("Mac 已唤醒，正在重连设备…", "Mac woke from sleep; reconnecting sticks…"))
                 try? await Task.sleep(for: .milliseconds(1500))
                 for stick in self.sticks where stick.isConnected {
