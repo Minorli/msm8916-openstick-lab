@@ -8,6 +8,10 @@
 
 # MSM8916 OpenStick Lab
 
+> **2026-12-25 · [v1.3.9 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.9)（根治 Clash/mihomo TUN 在「全部流量 → 仅内网分流」切换后黑洞）**：
+> - **棒端 1.5 秒软件级 USB UDC 重插（`SoftReplugUSB`）**：实机定位确认在 macOS 开启 Clash Verge（`verge-mihomo` `auto-detect-interface`）时，仅用 `ip link set usb0 down/up` 切回分流无法让 `mihomo` 释放已绑定的 `en8`，导致全网黑洞直到物理拔插。`stickd v1.3.9` 在 `full → split` 切换时自动执行 1.5 秒 USB Gadget UDC 软解绑/重绑（完整重建 `functionfs`、`adbd` 与 `nmcli con up usb`），无需物理拔插即可强制 macOS 与 Clash TUN 瞬间重绑回 Wi-Fi。
+> - **Mac 端自动重连确认**：`MySticks v1.3.9` 在软重插后自动等待 ADB 回归、重建端口转发并确认分流配置，全程全自动无感切换。
+>
 > **2026-12-25 · [v1.3.8 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.8)（Wi-Fi 假死/Portal 穿透监测 + 无缝自动接管告警 + 菜单栏一键切流量）**：
 > - **Wi-Fi 假死与酒店 Portal 过期自动监测**：开启「断网自动接管」后每 15 秒通过 macOS `IFSCOPE`（绑定 `en0`）穿透检测真实外网（绕过 4G 与 Clash TUN，零蜂窝流量），结合 Apple Captive 校验与 TLS 证书校验（`223.5.5.5` / `1.1.1.1`）及 2 次防抖状态机；酒店 Wi-Fi 假死或 Portal 过期时无需关 Wi-Fi 自动无缝切 4G，真外网恢复后自动回切「仅内网分流」。
 > - **明确的「原因 + 动作」切换通知 & 前台通知修复**：自动接管与自动恢复均弹出清晰写明原因与动作的双语 macOS 通知；补齐前台横幅展示回调（`willPresent`）及设置页通知权限内联诊断。
@@ -85,8 +89,8 @@ msm8916-openstick-lab/
 ```
 
 ```text
-Mac (MySticks.app v1.3.8 · 零系统配置 · Clash TUN 友好共存 · 7 项智能告警 · EN/中文双语)
-  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.8 (:17917)
+Mac (MySticks.app v1.3.9 · 零系统配置 · Clash TUN 友好共存 · 7 项智能告警 · EN/中文双语)
+  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.9 (:17917)
   │     ├── Debian 13.8 (Trixie) + Linux 6.12.1 LTS (6 路温度 / PM8916 看门狗 / bam-dmux 保活 / kernel.sysrq=0 / 物理按键)
   │     ├── ModemManager 1.24 / QMI (LTE · 邻区探测 · 白名单短信指令 · SMS归档 · Webhook · Voice · lpac)
   │     ├── NetworkManager 1.52 / nftables (Option 121 分流 · TTL 伪装 · 热点限速/MAC 拉黑 · AP/STA)
@@ -99,11 +103,11 @@ Mac (MySticks.app v1.3.8 · 零系统配置 · Clash TUN 友好共存 · 7 项�
 
 ### 快速开始
 
-1. **全新老旧 Android 棒子从零开始**：按 [从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) 一步步完成 9008 备份刷机与升级（底层 9008 镜像、6.12.1 内核与补丁 DTB 托管于 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)，最新版客户端与优化脚本托管于 [v1.3.8 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.8)）。
+1. **全新老旧 Android 棒子从零开始**：按 [从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) 一步步完成 9008 备份刷机与升级（底层 9008 镜像、6.12.1 内核与补丁 DTB 托管于 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)，最新版客户端与优化脚本托管于 [v1.3.9 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.9)）。
 2. **安装或构建原生 macOS 客户端（自动编译、测试并嵌入 `linux/arm64` 版 `stickd`）**：
 
 ```sh
-# 方式 A：直接从 GitHub Releases 下载 MySticks-1.3.8-macos-arm64.dmg 拖入 /Applications
+# 方式 A：直接从 GitHub Releases 下载 MySticks-1.3.9-macos-arm64.dmg 拖入 /Applications
 # 方式 B：源码编译并自动原子安装到 /Applications/MySticks.app
 cd MySticks
 sh Scripts/build-app.sh release
@@ -130,7 +134,7 @@ open /Applications/MySticks.app
 | 无线 / 蓝牙 | 2.4 GHz AP / STA 双模（`wcn36xx` PMF 已关），蓝牙已精简关闭 | 同左 |
 | 蜂窝与隧道 | 中国联通外置 LTE 实卡 + WireGuard 回家（Mac `ping 172.16.0.1` ~53 ms） | 外置卡槽 + 板载 MFF2 贴片卡（支持软切） |
 | 短信 / 语音 | QMI WMS 加密归档 + 收发已实机验收；VoLTE/CSFB 边界见 `macos.md` | QMI WMS 1.10、VOICE 2.1 |
-| `stickd` 状态 | **`v1.3.8`** 实机在线，全双语 Web 控制台 / `nosysrq` / 全套实验箱已实测 | 接入自动升 `v1.3.8` |
+| `stickd` 状态 | **`v1.3.9`** 实机在线，全双语 Web 控制台 / `nosysrq` / 全套实验箱已实测 | 接入自动升 `v1.3.9` |
 
 ---
 

@@ -4,7 +4,7 @@
 
 # MySticks
 
-> **v1.3.8**（[v1.3.8 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.8) · [全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 新增 macOS `IFSCOPE` Wi-Fi 假死与酒店 Captive Portal 穿透监测、自动接管与自动回切「原因+动作」系统通知、前台通知展示修复、休眠保护与 DHCP 租约自动确认、菜单栏与概览一键切换「Mac 流量出口」；延续全栈专业双语（EN/中文）、`kernel.sysrq = 0` 防重启、按棒持久化、硬件实验箱与 7 项智能告警。
+> **v1.3.9**（[v1.3.9 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.9) · [全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 新增「全部流量 → 仅内网分流」1.5 秒软件级 USB UDC 软重插与 ADB 自动重连确认，彻底根治 Clash Verge / `mihomo` TUN 切回分流后死绑 `en8` 的断网黑洞；延续 Wi-Fi 假死/Portal 穿透监测、明确原因+动作切换通知、菜单栏一键切流量、全栈专业双语（EN/中文）、`kernel.sysrq = 0` 与硬件实验箱。
 >
 > 历史发布：[v1.3.0/1.3.1](../docs/RELEASE_1.3.md) · [v1.0.2–1.2.0](../docs/RELEASE_1.2.md) · [v1.0.1](../docs/RELEASE_1.0.1.md) · [v1.0.0](../docs/RELEASE_1.0.md) · [出行助手使用说明](../docs/ITERATION_0.8.md)。
 

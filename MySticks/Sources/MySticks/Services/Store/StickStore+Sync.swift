@@ -7,8 +7,21 @@ extension StickStore {
     // MARK: - P0/P1/P2 Hardening, Backup Vault, WireGuard, Webhook & eUICC
 
     func ensureHTTPChannel(for id: String) async {
-        guard let stick = sticks.first(where: { $0.id == id }),
-              let serial = stick.adbSerial else { return }
+        guard let stick = sticks.first(where: { $0.id == id }) else { return }
+        var serial = stick.adbSerial
+        let currentDevices = (try? await bridge.listDevices()) ?? []
+        let serialOnline = serial.map { s in currentDevices.contains(where: { $0.serial == s }) } ?? false
+        if !serialOnline {
+            for _ in 0..<6 {
+                if let devices = try? await bridge.listDevices(),
+                   let match = devices.first(where: { DeviceRegistry().id(for: $0.serial) == id }) {
+                    serial = match.serial
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(700))
+            }
+        }
+        guard let serial else { return }
         let port = bridge.localAgentPort(for: id, serial: serial)
         await bridge.ensureAgentForward(serial: serial, localPort: port)
         await httpClient.setBaseURL("http://127.0.0.1:\(port)", for: id)

@@ -2,10 +2,11 @@
 
 面向 MSM8916 OpenStick 的常驻控制服务，使用 Go 标准库，交叉编译为 Linux arm64 可执行文件，systemd 内存上限为 64 MB。
 
-## 核心能力（v1.3.8）
+## 核心能力（v1.3.9）
 
 - 完整历史演进：[全流程刷机与 Debian 13 + 6.12.1 升级指南](../docs/FLASH_AND_UPGRADE_GUIDE.md) · [1.3 发布说明](../docs/RELEASE_1.3.md) · [1.0.2–1.2.0 发布说明](../docs/RELEASE_1.2.md) · [1.0.1 审查修复](../docs/RELEASE_1.0.1.md)。
-- **v1.3.7–v1.3.8 新增与加固**：内嵌手机 Web 控制台升级为完整双语（`EN / 中文`，自动识别浏览器语言并支持顶栏一键切换持久化）；看门狗运行时自动强制 `kernel.sysrq = 0`，根治 LTE 射频干扰耦合 `ttyMSM0` 串口引发的随机硬重启；配套 `MySticks v1.3.8` Wi-Fi 假死自动接管与快速确认闭环。
+- **v1.3.9 新增与加固**：从 `full → split` 切换时自动执行 1.5 秒软件级 USB Gadget UDC 软重插（`SoftReplugUSB`，完整重建 `functionfs` + `adbd` + `usb` 连接），无需物理拔插即可强制 macOS 与 Clash Verge / `mihomo` TUN 彻底释放 `en8` 并重绑回 Wi-Fi。
+- **v1.3.7–v1.3.8 新增与加固**：内嵌手机 Web 控制台升级为完整双语（`EN / 中文`，自动识别浏览器语言并支持顶栏一键切换持久化）；看门狗运行时自动强制 `kernel.sysrq = 0`，根治 LTE 射频干扰耦合 `ttyMSM0` 串口引发的随机硬重启；配套 `MySticks v1.3.8+` Wi-Fi 假死自动接管与快速确认闭环。
 - **v1.3.3–v1.3.6 新增与加固**：PM8916 30s 硬件看门狗、6 路温区遥测、独占 `evdev` 物理按键、`bam-dmux` 防休眠保活与智能阶梯基带自愈、`KillMode=process` 防升级阻塞；新增完整 `/api/v1/lab/*` 硬件实验箱（单端点复合 HID 键鼠、纯 Go 128M–2G 稀疏 FAT32 应急 U 盘、ACM 虚拟串口救砖、`nf_tables` TTL 伪装与热点访客限速/MAC 拉黑、白名单短信远程指令、QMI 邻区探测）与 `/api/v1/files/*` 零流量局域网流式快传（同步内置于手机 Web 控制台）。
 
 [升级、测试及兼容性说明](../docs/ITERATION_0.8.md)。先读状态，再将返回的 `device_id` 放在写入请求头 `X-MySticks-Device` 中。POST 必须使用 JSON，发短信、拨号还需 `Idempotency-Key`。Wi-Fi 扫描已改 POST。网络试用调用 `POST /api/v1/network/trial`，90 秒内通过 `action=confirm` 确认，或用 `action=rollback` 提前恢复。

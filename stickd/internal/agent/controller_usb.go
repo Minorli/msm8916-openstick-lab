@@ -145,8 +145,52 @@ fi
 
 const (
 	usbSwitchScript     = "/run/mysticks/usb-switch.sh"
+	usbReplugScript     = "/run/mysticks/usb-replug.sh"
 	bootUSBGadgetScript = "/usr/sbin/linux-usb-gadget"
 )
+
+func buildSoftReplugUSBScript() string {
+	return `#!/bin/sh
+set -u
+exec >/run/mysticks/usb-replug.log 2>&1
+G=/sys/kernel/config/usb_gadget/g1
+UDC=$(ls /sys/class/udc | head -n 1)
+sleep 0.5
+nmcli -c no con down usb || true
+echo "" > "$G/UDC" || true
+pkill -x adbd || true
+sleep 1.5
+umount /dev/usb-ffs/adb || true
+mkdir -p /dev/usb-ffs/adb
+mount -t functionfs adb /dev/usb-ffs/adb
+adbd -D &
+i=0
+while [ ! -e /dev/usb-ffs/adb/ep1 ] && [ "$i" -lt 30 ]; do
+    sleep 0.2
+    i=$((i + 1))
+done
+if ! echo "$UDC" > "$G/UDC"; then
+    pkill -x adbd || true
+    umount /dev/usb-ffs/adb || true
+    /usr/sbin/linux-usb-gadget setup || true
+fi
+sleep 1.5
+nmcli -c no con up usb || true
+`
+}
+
+// SoftReplugUSB performs a 1.5s software USB Gadget UDC detach/rebind (preserving all active
+// composite USB functions and cleanly restarting functionfs + adbd + NetworkManager usb profile).
+// Used when leaving Full 4G -> Split so macOS & Clash/VPN TUN proxies cleanly evict the USB NIC
+// from default-interface bindings and rebind to Wi-Fi without physically unplugging the stick.
+func (c *Controller) SoftReplugUSB(ctx context.Context) error {
+	if err := writeAtomic(usbReplugScript, []byte(buildSoftReplugUSBScript()), 0o700); err != nil {
+		return err
+	}
+	unit := fmt.Sprintf("mysticks-usb-replug-%d", time.Now().UnixNano())
+	_, err := c.Runner.Run(ctx, "systemd-run", "-p", "KillMode=none", "--unit="+unit, "--collect", "/bin/sh", usbReplugScript)
+	return err
+}
 
 func readCurrentUSBSerial(hostName string) string {
 	if raw, err := os.ReadFile("/sys/kernel/config/usb_gadget/g1/strings/0x409/serialnumber"); err == nil {

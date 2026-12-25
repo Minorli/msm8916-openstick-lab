@@ -276,7 +276,7 @@ extension StickStore {
             do {
                 var verified = false
                 var latest = await self.inspector.measure(usb: managementIP, target: target)
-                for _ in 0..<8 {
+                for _ in 0..<12 {
                     try await Task.sleep(for: .seconds(2))
                     latest = await self.inspector.measure(usb: managementIP, target: target)
                     if RouteCoordinator.routeMatches(latest, full: full, requirePhysicalDefault: false) {
@@ -287,6 +287,8 @@ extension StickStore {
                 guard verified else {
                     throw ADBError.commandFailed(L("Mac USB 网卡未获取到新路由，已自动回退", "Mac USB NIC did not receive the new DHCP route; rolled back"))
                 }
+                // Re-establish ADB port forward (full -> split performs a 1.5s software UDC replug so Clash TUN releases en8).
+                await self.ensureHTTPChannel(for: id)
                 try await self.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
                 await MainActor.run {
                     self.updateStick(id) {
@@ -296,6 +298,7 @@ extension StickStore {
                     }
                 }
             } catch {
+                await self.ensureHTTPChannel(for: id)
                 try? await self.httpClient.trial(NetworkPlan(action: "rollback"), for: id)
                 throw error
             }
@@ -334,10 +337,10 @@ extension StickStore {
                 do {
                     var verified = false
                     var latest = await self.inspector.measure(usb: managementIP, target: target)
-                    for _ in 0..<8 {
+                    for _ in 0..<12 {
                         try await Task.sleep(for: .seconds(2))
                         latest = await self.inspector.measure(usb: managementIP, target: target)
-                        let dhcpOK = full ? (latest.physicalDefaultIsUSB || latest.usbHasDefaultLease) : !latest.usbHasDefaultLease
+                        let dhcpOK = full ? (latest.physicalDefaultIsUSB || latest.usbHasDefaultLease) : (!latest.physicalDefaultIsUSB && !latest.usbHasDefaultLease)
                         let homeOK = target.isEmpty || latest.viaUSB
                         if dhcpOK && homeOK {
                             verified = true
@@ -347,6 +350,7 @@ extension StickStore {
                     guard verified else {
                         throw ADBError.commandFailed(L("Mac USB 网卡未通过路由验证，已自动回退", "Mac USB route verification failed; rolled back"))
                     }
+                    await self.ensureHTTPChannel(for: id)
                     try await self.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
                     await MainActor.run {
                         self.updateStick(id) {
@@ -359,6 +363,7 @@ extension StickStore {
                         }
                     }
                 } catch {
+                    await self.ensureHTTPChannel(for: id)
                     try? await self.httpClient.trial(NetworkPlan(action: "rollback"), for: id)
                     throw error
                 }

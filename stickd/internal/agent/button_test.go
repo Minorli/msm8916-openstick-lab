@@ -122,6 +122,24 @@ func TestPersistUSBGadgetBootScript(t *testing.T) {
 	}
 }
 
+func TestSoftReplugUSBScript(t *testing.T) {
+	s := buildSoftReplugUSBScript()
+	for _, want := range []string{
+		`nmcli -c no con down usb`,
+		`echo "" > "$G/UDC"`,
+		`pkill -x adbd`,
+		`sleep 1.5`,
+		`mount -t functionfs adb /dev/usb-ffs/adb`,
+		`adbd -D &`,
+		`echo "$UDC" > "$G/UDC"`,
+		`nmcli -c no con up usb`,
+	} {
+		if !containsStr(s, want) {
+			t.Fatalf("soft replug script missing required step %q", want)
+		}
+	}
+}
+
 func TestConnectWiFiSTARescansAndRestoresAPOnFailure(t *testing.T) {
 	var calls []string
 	ctrl := &Controller{

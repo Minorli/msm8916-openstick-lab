@@ -148,10 +148,11 @@ final class RouteCoordinator {
             }
             try await store.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
             do {
-                // Poll macOS DHCP/routing table up to 16s (usually settles in 3–5s) instead of a fragile single 7s check.
+                // Poll macOS DHCP/routing table up to 24s (when leaving Full -> Split, stick performs a 1.5s
+                // software USB UDC replug so macOS & Clash TUN cleanly release en8 and rebind to Wi-Fi).
                 var matched = false
                 var latest = before
-                for _ in 0..<8 {
+                for _ in 0..<12 {
                     try await Task.sleep(for: .seconds(2))
                     let stillWanted = await MainActor.run {
                         !self.isSleeping && (!full || (!store.macWiFiOnline && store.autoFailoverEnabled(for: id)))
@@ -171,6 +172,7 @@ final class RouteCoordinator {
                     }
                     throw ADBError.commandFailed(L("实际路由未通过检查，正在回退", "Route verification failed; rolling back"))
                 }
+                await store.ensureHTTPChannel(for: id)
                 try await store.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
                 await MainActor.run {
                     self.autoRouteOwner = full ? id : nil
@@ -198,6 +200,7 @@ final class RouteCoordinator {
                     }
                 }
             } catch {
+                await store.ensureHTTPChannel(for: id)
                 try? await store.httpClient.trial(NetworkPlan(action: "rollback"), for: id)
                 // NEVER silently disable the user's persisted autoFailover preference on a transient sleep/DHCP error!
                 await MainActor.run {

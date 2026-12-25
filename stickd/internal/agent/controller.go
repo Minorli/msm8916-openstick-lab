@@ -82,6 +82,9 @@ func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode
 	if err := validateRoutes(subnets, mode, homeDNS, domains); err != nil {
 		return err
 	}
+	prevRaw, _ := os.ReadFile(Option121ConfPath)
+	_, prevMode := ParseOption121Config(string(prevRaw))
+
 	gw := c.DetectUSBGatewayIP(ctx)
 	// Clean up legacy v0.x/pre-rename Option 121 drop-in that suppressed DHCP gateway/DNS globally.
 	_ = os.Remove("/etc/NetworkManager/dnsmasq-shared.d/mysticks-option121.conf")
@@ -101,6 +104,16 @@ func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode
 	c.EnsureMSSClamping(ctx)
 	if !c.usbActive(ctx) {
 		return nil
+	}
+	// When leaving Full 4G back to Split on macOS with TUN proxies (e.g. Clash Verge / mihomo),
+	// merely bouncing `ip link set usb0 down/up` keeps the USB NIC attached so mihomo's
+	// auto-detect-interface stays stuck on the now-gatewayless USB interface.
+	// A brief 1.5s software UDC detach/rebind cleanly removes and re-enumerates the USB NIC
+	// (with functionfs + adbd properly restarted), forcing macOS & Clash TUN to rebind to Wi-Fi.
+	if prevMode == "full" && mode == "split" {
+		if _, err := os.Stat("/sys/kernel/config/usb_gadget/g1/UDC"); err == nil {
+			return c.SoftReplugUSB(ctx)
+		}
 	}
 	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "usb")
 	_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "down")
