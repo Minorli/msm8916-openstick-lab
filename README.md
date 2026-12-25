@@ -13,13 +13,13 @@ Turn a $8 Qualcomm Snapdragon 410 (MSM8916) 4G USB dongle running **Debian 13 (T
 **Core philosophy: *"Stick owns the network; zero macOS system configuration."***  
 Plug into any Mac for driverless CDC NCM tethering, zero-conflict Clash/VPN TUN coexistence, DHCP Option 121 split-routing back to your homelab, and native SMS/OTP notifications. Unplug and move to a power bank and it automatically spins up a 2.4 GHz hotspot with a PIN-protected HTTPS mobile console.
 
-> **2026-12-21 · [v1.3.7 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.7) (Full Bilingual EN/ZH + RF-EMI Random Reboot Root Fix)**:
-> - **Full Bilingual Support (English & Simplified Chinese)**:
->   - **MySticks.app** auto-detects macOS system language and supports instant in-app switching (*Settings → General → Language*: System Default / English / 简体中文) with zero relaunch across all views, notifications, alerts, diagnostics, and preflight reports.
->   - **stickd Embedded Mobile Web Console** auto-detects browser locale and includes a live `EN / 中文` toggle persisted in `localStorage`.
-> - **Permanent RF-EMI Random Reboot Fix (`kernel.sysrq = 0`)**: Diagnosed and permanently eliminated random hard reboots during LTE band switching / high-power PA transmission on UFI001C boards (where RF EMI coupled onto the floating `ttyMSM0` UART RX pad triggered Debian 13's default `kernel.sysrq = 438` → `SysRq+b` instant reboot). Enforced at runtime by `stickd` and persisted via `/etc/sysctl.d/99-openstick-nosysrq.conf`.
+> **2026-12-25 · [v1.3.8 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.8) (Wi-Fi L3/Portal Failover Monitor + Menu Bar Route Toggle + Foreground Alerts)**:
+> - **Scoped Wi-Fi L3 & Captive-Portal Health Monitor**: Probes real internet reachability every 15s directly over Mac's Wi-Fi interface (`IFSCOPE` / `--interface en0`, bypassing active 4G and Clash/VPN TUN with zero cellular data) using Apple captive check + cert-verified HTTPS fallback (`223.5.5.5` / `1.1.1.1`) and 2-probe debounce. Automatically fails over to 4G when hotel Wi-Fi stalls or Captive Portal expires, and auto-restores Split routing once real Wi-Fi internet returns.
+> - **Explicit Failover & Recovery macOS Notifications**: Emits bilingual notifications clearly stating both **Cause** and **Action** on every automatic failover and auto-recovery, plus fixes foreground `UNUserNotificationCenter` banner delivery (`willPresent`) and Settings permission feedback.
+> - **Bulletproof Route Automation & One-Click Menu Bar Switch**: Pauses route automation across Mac sleep/wake (`willSleep`/`didWake`), never silently disables the user's persisted `autoFailover` setting on transient errors, verifies macOS DHCP gateway leases (`ipconfig getpacket`) up to 16s with auto-confirm (no surprise 90s rollback), removes fake draft-mode UI highlights, and adds a one-click **Mac Traffic Route (`Split ⇄ Full 4G`)** control to both the Menu Bar Popover and Overview.
 >
 > **Previous Milestones**:
+> - **[v1.3.7](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.7)**: Full bilingual EN/ZH support across `MySticks.app`, `stickd` embedded mobile Web Console, and repo docs, plus permanent RF-EMI random reboot fix (`kernel.sysrq = 0`).
 > - **[v1.3.6](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.6)**: Full per-stick preference persistence, sparse FAT32 emergency USB drive (128 MB–2 GB), `nf_tables` outbound TTL spoofing (65/64) & hotspot speed cap / MAC blocklist, single-endpoint composite USB HID Mouse + Keyboard typer, USB ACM serial console, smart baseband self-heal, whitelist SMS remote commands, zero-cellular LAN Dropzone, and 7 debounced macOS Smart Alerts.
 > - **[v1.3.4](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.4)**: Root fix for Linux 6.12 `bam-dmux` autosuspend drops, PM8916 30s hardware watchdog, 6-zone thermal telemetry, exclusive physical button gestures, and fast `KillMode=process` agent upgrades.
 > - **[v1.3.2](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)**: Debian 13.8 (Trixie) + `linux-postmarketos-qcom-msm8916 6.12.1` + patched DTB images & EDL 9008 base firmware bundle (hosted permanently on `v1.3.2`).
@@ -60,8 +60,8 @@ Plug into any Mac for driverless CDC NCM tethering, zero-conflict Clash/VPN TUN 
 ## Architecture
 
 ```text
-Mac (MySticks.app v1.3.7 · Zero macOS config · Clash/VPN TUN-friendly · Bilingual EN/ZH)
-  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.7 (:17917, static Go arm64, ~5 MB RSS)
+Mac (MySticks.app v1.3.8 · Zero macOS config · Clash/VPN TUN-friendly · Bilingual EN/ZH)
+  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.8 (:17917, static Go arm64, ~5 MB RSS)
   │     ├── Debian 13.8 (Trixie) + Linux 6.12.1 LTS
   │     │     └── 6-zone thermals · PM8916 HW watchdog · bam-dmux keepalive · kernel.sysrq=0 · button gestures
   │     ├── ModemManager 1.24 / QMI
@@ -102,7 +102,7 @@ EDL 9008 base images, `linux-postmarketos-qcom-msm8916 6.12.1` `.deb`, and the p
 
 ### 2. Install or Build `MySticks.app` (macOS 15+, Apple Silicon)
 
-**Option A — Prebuilt DMG:** Download `MySticks-1.3.7-macos-arm64.dmg` from [GitHub Releases](https://github.com/Minorli/msm8916-openstick-lab/releases/latest) and drag `MySticks.app` into `/Applications`.
+**Option A — Prebuilt DMG:** Download `MySticks-1.3.8-macos-arm64.dmg` from [GitHub Releases](https://github.com/Minorli/msm8916-openstick-lab/releases/latest) and drag `MySticks.app` into `/Applications`.
 
 **Option B — Build from source** (automatically runs Go tests, cross-compiles `stickd` for `linux/arm64`, embeds it into the app bundle, and installs to `/Applications/MySticks.app`):
 ```sh

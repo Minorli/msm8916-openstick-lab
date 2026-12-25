@@ -4,7 +4,7 @@
 
 # MySticks
 
-> **v1.3.7**（[v1.3.7 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.7) · [全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 新增全栈专业双语支持（**English / 简体中文**，支持自动跟随系统语言与设置页零重启即时切换）与 RF-EMI 误触发 `SysRq` 随机重启永久修复（`kernel.sysrq = 0`）；延续全栈按棒独立持久化、可选容量稀疏 FAT32 应急 U 盘（128 MB–2 GB）、蜂窝出口 TTL 伪装、热点访客限速与 MAC 拉黑、USB 虚拟串口救砖口、HID 硬件键盘输入、白名单短信远程指令、零流量局域网快传、智能基带故障自愈、网络时间线分页与 7 项防抖 macOS 智能告警。
+> **v1.3.8**（[v1.3.8 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.8) · [全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 新增 macOS `IFSCOPE` Wi-Fi 假死与酒店 Captive Portal 穿透监测、自动接管与自动回切「原因+动作」系统通知、前台通知展示修复、休眠保护与 DHCP 租约自动确认、菜单栏与概览一键切换「Mac 流量出口」；延续全栈专业双语（EN/中文）、`kernel.sysrq = 0` 防重启、按棒持久化、硬件实验箱与 7 项智能告警。
 >
 > 历史发布：[v1.3.0/1.3.1](../docs/RELEASE_1.3.md) · [v1.0.2–1.2.0](../docs/RELEASE_1.2.md) · [v1.0.1](../docs/RELEASE_1.0.1.md) · [v1.0.0](../docs/RELEASE_1.0.md) · [出行助手使用说明](../docs/ITERATION_0.8.md)。
 
