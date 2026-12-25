@@ -236,10 +236,20 @@ EOF
 fi
 
 if [[ "$DISABLE_BT" -eq 1 ]]; then
-  echo "==> 7. Disabling bluetooth.service as requested"
+  echo "==> 7. Disabling bluetooth.service and soft-blocking Bluetooth rfkill as requested"
   systemctl disable --now bluetooth.service 2>/dev/null || true
+  cat <<'EOF' > /etc/udev/rules.d/92-openstick-bt-rfkill.rules
+SUBSYSTEM=="rfkill", ATTR{type}=="bluetooth", ATTR{soft}="1"
+EOF
+  chmod 0644 /etc/udev/rules.d/92-openstick-bt-rfkill.rules
+  for rf in /sys/class/rfkill/rfkill*; do
+    if [[ -f "$rf/type" && "$(cat "$rf/type" 2>/dev/null)" == "bluetooth" && -w "$rf/soft" ]]; then
+      echo 1 > "$rf/soft" 2>/dev/null || true
+    fi
+  done
 else
   echo "==> 7. Keeping bluetooth.service enabled"
+  rm -f /etc/udev/rules.d/92-openstick-bt-rfkill.rules
   systemctl enable bluetooth.service 2>/dev/null || true
 fi
 

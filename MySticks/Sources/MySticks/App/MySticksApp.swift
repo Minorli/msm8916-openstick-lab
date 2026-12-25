@@ -121,31 +121,53 @@ private struct MainWindowLifecycleBridge: NSViewRepresentable {
     final class Coordinator {
         private let store: StickStore
         private weak var trackedWindow: NSWindow?
-        private var closeObserver: NSObjectProtocol?
+        private var observers: [NSObjectProtocol] = []
 
         init(store: StickStore) {
             self.store = store
         }
 
+        private func clearObservers() {
+            for obs in observers {
+                NotificationCenter.default.removeObserver(obs)
+            }
+            observers.removeAll()
+        }
+
+        private func syncVisibility(for window: NSWindow?) {
+            guard let window else {
+                store.setMainWindowVisible(false)
+                return
+            }
+            let active = window.isVisible && !window.isMiniaturized && window.isKeyWindow
+            store.setMainWindowVisible(active)
+        }
+
         func attach(to window: NSWindow?) {
             guard window !== trackedWindow else { return }
-            if let obs = closeObserver {
-                NotificationCenter.default.removeObserver(obs)
-                closeObserver = nil
-            }
+            clearObservers()
             trackedWindow = window
             if let window {
                 window.identifier = MainWindowCoordinator.windowIdentifier
-                store.setMainWindowVisible(true)
-                closeObserver = NotificationCenter.default.addObserver(
-                    forName: NSWindow.willCloseNotification,
-                    object: window,
-                    queue: .main
-                ) { [weak self, weak window] _ in
+                syncVisibility(for: window)
+                let nc = NotificationCenter.default
+                observers.append(nc.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     Task { @MainActor [weak self, weak window] in
                         window?.identifier = nil
                         self?.store.setMainWindowVisible(false)
                     }
+                })
+                for name in [
+                    NSWindow.didBecomeKeyNotification,
+                    NSWindow.didResignKeyNotification,
+                    NSWindow.didMiniaturizeNotification,
+                    NSWindow.didDeminiaturizeNotification
+                ] {
+                    observers.append(nc.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
+                        Task { @MainActor [weak self, weak window] in
+                            self?.syncVisibility(for: window)
+                        }
+                    })
                 }
             } else {
                 store.setMainWindowVisible(false)
@@ -153,10 +175,7 @@ private struct MainWindowLifecycleBridge: NSViewRepresentable {
         }
 
         func detach() {
-            if let obs = closeObserver {
-                NotificationCenter.default.removeObserver(obs)
-                closeObserver = nil
-            }
+            clearObservers()
             trackedWindow = nil
             store.setMainWindowVisible(false)
         }

@@ -31,7 +31,13 @@ extension StickStore {
         guard !demoModeEnabled, let previous = sticks.first(where: { $0.id == stickID }) else { return false }
         let generation = epoch
         do {
-            let (st, baseURL) = try await httpClient.fetchStatus(for: stickID, localPort: localPort, boardID: previous.boardID, usbIP: usbIP)
+            let (st, baseURL) = try await httpClient.fetchStatus(
+                for: stickID,
+                localPort: localPort,
+                boardID: previous.boardID,
+                usbIP: usbIP,
+                background: !isInteractiveUIVisible
+            )
             guard generation == epoch else { return false }
             let nowUnix = Int64(Date().timeIntervalSince1970)
             let drift = Int(nowUnix - st.systemTimeUnix)

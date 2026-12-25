@@ -46,6 +46,14 @@ func keepBamDmuxAwake() bool {
 	// LTE RF TX EMI as UART BREAK + random bytes, which can trigger SysRq+b (instant reboot)
 	// under Debian's default kernel.sysrq=438.
 	_ = os.WriteFile("/proc/sys/kernel/sysrq", []byte("0\n"), 0o644)
+	// Soft-block unused Bluetooth radio (hci0) to save PM8916 / wcnss idle power.
+	if rfEntries, err := filepath.Glob("/sys/class/rfkill/rfkill*/type"); err == nil {
+		for _, tp := range rfEntries {
+			if raw, rerr := os.ReadFile(tp); rerr == nil && strings.TrimSpace(string(raw)) == "bluetooth" {
+				_ = os.WriteFile(filepath.Join(filepath.Dir(tp), "soft"), []byte("1\n"), 0o644)
+			}
+		}
+	}
 	matches, err := filepath.Glob("/sys/bus/platform/devices/*bam-dmux*/power/control")
 	if err != nil || len(matches) == 0 {
 		return false
@@ -84,6 +92,14 @@ func StartPowerBankWatchdog(ctx context.Context, ctrl *Controller) {
 		case <-ctx.Done():
 			return
 		case <-time.After(15 * time.Second):
+		}
+
+		// Reconcile Wi-Fi radio power once boot/autoconnect has settled:
+		// - If WIFI AP is already up (boot autoconnect), apply 14 dBm TX power cap.
+		// - If on USB host and wlan0 is idle/disconnected, power down Wi-Fi radio to save heat.
+		if ctrl.ops.TryLock() {
+			reconcileInitialWiFiPower(ctx, ctrl, ClassifyPowerSource(ReadUDCState()))
+			ctrl.ops.Unlock()
 		}
 
 		ticker := time.NewTicker(10 * time.Second)
@@ -140,6 +156,27 @@ func ensureHotspotUp(ctx context.Context, ctrl *Controller) {
 	log.Printf("[watchdog] power-bank mode detected (UDC=%s) and WIFI AP is not active; bringing up WIFI hotspot", ReadUDCState())
 	_ = ctrl.SetHotspotEnabled(ctx, true)
 
+}
+
+func reconcileInitialWiFiPower(ctx context.Context, ctrl *Controller, powerSource string) {
+	if ctrl == nil || ctrl.Runner == nil {
+		return
+	}
+	out, err := ctrl.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION", "dev", "status")
+	if err != nil {
+		return
+	}
+	for _, line := range nonEmptyLines(out) {
+		if line == "wlan0:connected:WIFI" {
+			ctrl.applyHotspotTxPower(ctx)
+			return
+		}
+		if powerSource == "usb_host" && strings.HasPrefix(line, "wlan0:disconnected:") {
+			log.Printf("[watchdog] USB-only mode with idle wlan0; powering down Wi-Fi radio to reduce heat")
+			_, _ = ctrl.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wifi", "off")
+			return
+		}
+	}
 }
 
 func dmsUIMUnavailable(out string, err error) bool {

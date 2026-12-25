@@ -10,11 +10,19 @@ import (
 	"time"
 )
 
+// applyHotspotTxPower lowers 2.4 GHz AP transmit power from 20 dBm (100 mW) to 14 dBm (25 mW),
+// cutting WCN3620 PA / PM8916 heat significantly while keeping full bars across a hotel room / desk.
+func (c *Controller) applyHotspotTxPower(ctx context.Context) {
+	_, _ = c.Runner.Run(ctx, "iw", "dev", "wlan0", "set", "txpower", "fixed", "1400")
+}
+
 func (c *Controller) SetHotspotEnabled(ctx context.Context, enabled bool) error {
 	if enabled {
+		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wifi", "on")
 		if st, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION", "dev", "status"); err == nil {
 			for _, line := range nonEmptyLines(st) {
 				if line == "wlan0:connected:WIFI" {
+					c.applyHotspotTxPower(ctx)
 					return nil
 				}
 			}
@@ -23,6 +31,7 @@ func (c *Controller) SetHotspotEnabled(ctx context.Context, enabled bool) error 
 		if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "WIFI"); err != nil {
 			return fmt.Errorf("启动热点失败: %s", strings.TrimSpace(out))
 		}
+		c.applyHotspotTxPower(ctx)
 		return nil
 	}
 	if _, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "dev", "disconnect", "wlan0"); err != nil {
@@ -31,6 +40,8 @@ func (c *Controller) SetHotspotEnabled(ctx context.Context, enabled bool) error 
 			return fmt.Errorf("无线连接未关闭")
 		}
 	}
+	// Power down the Wi-Fi radio completely in USB-only mode so wcn36xx / wpa_supplicant stop scanning & heating.
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wifi", "off")
 	return nil
 }
 
@@ -73,13 +84,16 @@ func (c *Controller) UpdateHotspot(ctx context.Context, ssid, password string, c
 	if out, err := c.Runner.Run(ctx, "nmcli", args...); err != nil {
 		return fmt.Errorf("修改热点失败: %s", strings.TrimSpace(out))
 	}
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wifi", "on")
 	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "WIFI"); err != nil {
 		return fmt.Errorf("重启热点失败: %s", strings.TrimSpace(out))
 	}
+	c.applyHotspotTxPower(ctx)
 	return nil
 }
 
 func (c *Controller) ScanWiFi(ctx context.Context) ([]ScannedWiFi, error) {
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wifi", "on")
 	wasAP := false
 	if st, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION", "dev", "status"); err == nil {
 		for _, line := range nonEmptyLines(st) {
@@ -93,6 +107,7 @@ func (c *Controller) ScanWiFi(ctx context.Context) ([]ScannedWiFi, error) {
 		time.Sleep(800 * time.Millisecond)
 		defer func() {
 			_, _ = c.Runner.Run(context.Background(), "nmcli", "-c", "no", "con", "up", "WIFI")
+			c.applyHotspotTxPower(context.Background())
 		}()
 	}
 
@@ -143,6 +158,7 @@ func (c *Controller) ConnectWiFiSTA(ctx context.Context, ssid, password string) 
 	if ssid == "" {
 		return fmt.Errorf("SSID 不能为空")
 	}
+	_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "radio", "wifi", "on")
 	wasAP := false
 	if st, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "-t", "-f", "DEVICE,STATE,CONNECTION", "dev", "status"); err == nil {
 		for _, line := range nonEmptyLines(st) {
@@ -198,6 +214,7 @@ func (c *Controller) ConnectWiFiSTA(ctx context.Context, ssid, password string) 
 	if out, err := c.Runner.Run(ctx, "nmcli", addArgs...); err != nil {
 		if wasAP {
 			_, _ = c.Runner.Run(context.Background(), "nmcli", "-c", "no", "con", "up", "WIFI")
+			c.applyHotspotTxPower(context.Background())
 		}
 		return fmt.Errorf("创建 Wi-Fi 配置失败: %s", strings.TrimSpace(out))
 	}
@@ -207,6 +224,7 @@ func (c *Controller) ConnectWiFiSTA(ctx context.Context, ssid, password string) 
 		if wasAP {
 			// Restore hotspot so the stick does not lose Wi-Fi access on failed STA attempts.
 			_, _ = c.Runner.Run(context.Background(), "nmcli", "-c", "no", "con", "up", "WIFI")
+			c.applyHotspotTxPower(context.Background())
 		}
 		msg := strings.TrimSpace(out)
 		if !found {

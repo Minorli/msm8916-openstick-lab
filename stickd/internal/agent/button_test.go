@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -137,6 +139,124 @@ func TestSoftReplugUSBScript(t *testing.T) {
 		if !containsStr(s, want) {
 			t.Fatalf("soft replug script missing required step %q", want)
 		}
+	}
+}
+
+func TestSetHotspotPowerDownAndTxPower(t *testing.T) {
+	var calls []string
+	ctrl := &Controller{
+		Runner: funcRunner(func(name string, args ...string) (string, error) {
+			calls = append(calls, name+" "+joinArgs(args))
+			return "", nil
+		}),
+	}
+	if err := ctrl.SetHotspotEnabled(context.Background(), false); err != nil {
+		t.Fatalf("disable hotspot failed: %v", err)
+	}
+	if err := ctrl.SetHotspotEnabled(context.Background(), true); err != nil {
+		t.Fatalf("enable hotspot failed: %v", err)
+	}
+	var sawRadioOff, sawRadioOn, sawTxPower bool
+	for _, c := range calls {
+		if containsStr(c, "radio wifi off") {
+			sawRadioOff = true
+		}
+		if containsStr(c, "radio wifi on") {
+			sawRadioOn = true
+		}
+		if containsStr(c, "set txpower fixed 1400") {
+			sawTxPower = true
+		}
+	}
+	if !sawRadioOff || !sawRadioOn || !sawTxPower {
+		t.Fatalf("expected radio off + radio on + 14dBm txpower, got calls=%v", calls)
+	}
+}
+
+func TestReconcileInitialWiFiPower(t *testing.T) {
+	var calls []string
+	ctrl := &Controller{
+		Runner: funcRunner(func(name string, args ...string) (string, error) {
+			cmd := name + " " + joinArgs(args)
+			calls = append(calls, cmd)
+			if containsStr(cmd, "dev status") {
+				return "wlan0:disconnected:--\n", nil
+			}
+			return "", nil
+		}),
+	}
+	reconcileInitialWiFiPower(context.Background(), ctrl, "usb_host")
+	var sawOff bool
+	for _, c := range calls {
+		if containsStr(c, "radio wifi off") {
+			sawOff = true
+		}
+	}
+	if !sawOff {
+		t.Fatalf("expected idle usb_host wlan0 to power down wifi radio, calls=%v", calls)
+	}
+
+	calls = nil
+	ctrl.Runner = funcRunner(func(name string, args ...string) (string, error) {
+		cmd := name + " " + joinArgs(args)
+		calls = append(calls, cmd)
+		if containsStr(cmd, "dev status") {
+			return "wlan0:connected:WIFI\n", nil
+		}
+		return "", nil
+	})
+	reconcileInitialWiFiPower(context.Background(), ctrl, "power_bank")
+	var sawTx bool
+	for _, c := range calls {
+		if containsStr(c, "set txpower fixed 1400") {
+			sawTx = true
+		}
+	}
+	if !sawTx {
+		t.Fatalf("expected active WIFI AP to cap txpower to 14 dBm, calls=%v", calls)
+	}
+}
+
+func TestHandleStatusBackgroundDoesNotResetViewed(t *testing.T) {
+	feed := &snapshotFeed{
+		ready:   make(chan struct{}),
+		refresh: make(chan struct{}, 1),
+		value:   StatusSnapshot{Sequence: 1},
+	}
+	close(feed.ready)
+	srv := &Server{
+		Controller: &Controller{},
+		SMS:        NewSMSStore(filepath.Join(t.TempDir(), "sms.json")),
+		feed:       feed,
+	}
+
+	// Background poll (?bg=1) must NOT advance lastViewed so stickd stays in 15s idle tier.
+	reqBG := httptest.NewRequest(http.MethodGet, "/api/v1/status?bg=1", nil)
+	reqBG.RemoteAddr = "127.0.0.1:54321"
+	recBG := httptest.NewRecorder()
+	srv.handleStatus(recBG, reqBG)
+	if recBG.Code != http.StatusOK {
+		t.Fatalf("expected 200 on bg poll, got %d", recBG.Code)
+	}
+	if !feed.lastViewed().Equal(time.Unix(0, 0)) {
+		t.Fatalf("expected bg=1 poll to leave lastViewed untouched, got %v", feed.lastViewed())
+	}
+
+	// Foreground poll MUST advance lastViewed and trigger an immediate refresh nudge from idle.
+	reqFG := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+	reqFG.RemoteAddr = "127.0.0.1:54322"
+	recFG := httptest.NewRecorder()
+	srv.handleStatus(recFG, reqFG)
+	if recFG.Code != http.StatusOK {
+		t.Fatalf("expected 200 on fg poll, got %d", recFG.Code)
+	}
+	if time.Since(feed.lastViewed()) > 5*time.Second {
+		t.Fatalf("expected fg poll to update lastViewed, got %v", feed.lastViewed())
+	}
+	select {
+	case <-feed.refresh:
+	default:
+		t.Fatal("expected fg wake from idle to nudge feed.refresh")
 	}
 }
 

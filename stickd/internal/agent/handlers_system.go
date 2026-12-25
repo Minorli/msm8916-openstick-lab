@@ -33,7 +33,17 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "采集中")
 		return
 	}
-	s.feed.viewed()
+	isBackground := r.URL.Query().Get("bg") == "1"
+	if !isBackground {
+		wasIdle := time.Since(s.feed.lastViewed()) > time.Minute
+		s.feed.viewed()
+		if wasIdle {
+			select {
+			case s.feed.refresh <- struct{}{}:
+			default:
+			}
+		}
+	}
 	snap := s.feed.get()
 	snap.SystemTimeUnix = time.Now().Unix()
 	snap.Events = s.Controller.timeline.list()

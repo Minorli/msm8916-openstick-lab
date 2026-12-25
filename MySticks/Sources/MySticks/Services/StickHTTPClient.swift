@@ -452,15 +452,16 @@ actor StickHTTPClient {
         return "http://127.0.0.1:\(port)"
     }
 
-    func fetchStatus(for stickID: String, localPort: Int, boardID: String, usbIP: String? = nil) async throws -> (StickHTTPStatus, String) {
+    func fetchStatus(for stickID: String, localPort: Int, boardID: String, usbIP: String? = nil, background: Bool = false) async throws -> (StickHTTPStatus, String) {
         var candidates = ["http://127.0.0.1:\(localPort)"]
         if let usbIP, !usbIP.isEmpty, usbIP != "—" {
             candidates.append("http://\(usbIP):17917")
         }
+        let path = background ? "/api/v1/status?bg=1" : "/api/v1/status"
         var lastError: Error = URLError(.cannotConnectToHost)
         for base in candidates {
             do {
-                let data = try await get(base + "/api/v1/status", timeout: 2.5, for: stickID)
+                let data = try await get(base + path, timeout: 2.5, for: stickID)
                 let decoded = try JSONDecoder().decode(StickHTTPStatus.self, from: data)
                 // Guard against cross-talk when multiple sticks are attached simultaneously.
                 let paired = DeviceRegistry().records.first { $0.id == stickID }
