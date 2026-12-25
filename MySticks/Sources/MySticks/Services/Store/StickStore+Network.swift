@@ -258,7 +258,7 @@ extension StickStore {
     /// and confirming the trial so it never silently rolls back after 90 seconds.
     func switchMacRoutingMode(_ mode: HomeRoutingMode, for id: String) {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
-        if !demoModeEnabled && !macWiFiOnline && mode == .splitHomeOnly {
+        if !demoModeEnabled && !macWiFiAssociated && mode == .splitHomeOnly {
             showToast(L("Mac 未连接 Wi-Fi，当前仅可使用全部流量模式", "Mac Wi-Fi is offline; only Full 4G mode is available"))
             return
         }
@@ -310,7 +310,7 @@ extension StickStore {
         for id: String
     ) {
         guard let stick = sticks.first(where: { $0.id == id }) else { return }
-        if !demoModeEnabled && !macWiFiOnline && mode == .splitHomeOnly {
+        if !demoModeEnabled && !macWiFiAssociated && mode == .splitHomeOnly {
             showToast(L("Mac 未连接 Wi-Fi，当前仅可使用全部流量模式", "Mac Wi-Fi is offline; only Full 4G mode is available"))
             return
         }

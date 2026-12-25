@@ -72,7 +72,9 @@ struct MenuBarPopoverView: View {
                 controlTile(
                     title: L("Mac 流量出口", "Mac Traffic Route"),
                     subtitle: needsTakeover
-                        ? L("Wi-Fi 已断 · 点此立即切 4G 全部流量", "Wi-Fi off · Tap to switch to Full 4G")
+                        ? (store.macWiFiAssociated
+                           ? L("\(store.macWiFiL3State.label) · 点此立即切 4G", "\(store.macWiFiL3State.label) · Tap for Full 4G")
+                           : L("Wi-Fi 已断 · 点此立即切 4G 全部流量", "Wi-Fi off · Tap to switch to Full 4G"))
                         : (isFull4G ? L("全部流量经 4G（点此恢复分流）", "Full 4G active (tap for Split)") : L("仅内网分流（点此接管全部流量）", "Split Home Only (tap for Full 4G)")),
                     symbol: isFull4G ? "globe.americas.fill" : (needsTakeover ? "exclamationmark.triangle.fill" : "arrow.triangle.branch"),
                     isActive: stick.isConnected && (isFull4G || needsTakeover),

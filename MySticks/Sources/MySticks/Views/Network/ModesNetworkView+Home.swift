@@ -158,13 +158,15 @@ extension ModesNetworkView {
                 .controlSize(.small)
             }
 
-            let splitDisabled = (!store.macWiFiOnline && !store.demoModeEnabled)
-            if splitDisabled && stick.homeRoutingMode == .splitHomeOnly {
+            let splitDisabled = (!store.macWiFiAssociated && !store.demoModeEnabled)
+            if !store.macWiFiOnline && stick.homeRoutingMode == .splitHomeOnly && !store.demoModeEnabled {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L("Mac 已断开 Wi-Fi，但棒端当前仍为「仅内网分流」", "Mac Wi-Fi is off, but stick is still in Split mode"))
+                        Text(store.macWiFiAssociated
+                             ? L("Mac Wi-Fi 已连接但无外网（\(store.macWiFiL3State.label)），棒端仍为「仅内网分流」", "Mac Wi-Fi has no internet (\(store.macWiFiL3State.label)), but stick is in Split mode")
+                             : L("Mac 已断开 Wi-Fi，但棒端当前仍为「仅内网分流」", "Mac Wi-Fi is off, but stick is still in Split mode"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.orange)
                         Text(L("棒端尚未下发默认网关，电脑此时无法访问公网。请点击右侧立即切换。", "No default gateway is advertised over USB yet. Click to switch to Full 4G now."))
@@ -208,7 +210,7 @@ extension ModesNetworkView {
                     .buttonStyle(.link)
                     .font(.caption)
                 Spacer()
-                Label(store.macWiFiOnline ? L("Wi-Fi 在线", "Wi-Fi Online") : L("Wi-Fi 已断开", "Wi-Fi Offline"), systemImage: store.macWiFiOnline ? "wifi" : "wifi.slash")
+                Label(store.macWiFiL3State.label, systemImage: store.macWiFiL3State.symbol)
                     .font(.caption)
                     .foregroundStyle(store.macWiFiOnline ? .green : .orange)
             }

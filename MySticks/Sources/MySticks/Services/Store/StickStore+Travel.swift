@@ -27,7 +27,7 @@ extension StickStore {
                 return
             }
         }
-        if plan.route == "split" && !macWiFiOnline { showToast(L("请先连接 Wi-Fi", "Connect Mac Wi-Fi first")); return }
+        if plan.route == "split" && !macWiFiAssociated { showToast(L("请先连接 Wi-Fi", "Connect Mac Wi-Fi first")); return }
         runHardwareAction(stickID: id, label: plan.action == "start" ? L("网络试用", "Network Trial") : (plan.action == "confirm" ? L("保留配置", "Confirm Config") : L("恢复原设置", "Revert Config"))) {
             try await self.httpClient.trial(plan, for:id)
             await MainActor.run { self.updateStick(id) { $0.paths.checked = .distantPast } }

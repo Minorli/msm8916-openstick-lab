@@ -10,7 +10,14 @@ final class RouteCoordinator {
     private var autoStartMB: Double = 0
     private(set) var isSleeping = false
 
+    var ownsAutoFailover: Bool { autoRouteOwner != nil }
+
     func linkChanged() { linkChange = Date() }
+
+    /// Called when debounced L3 Wi-Fi probing already confirmed an outage or recovery (no extra 7s link-flap wait needed).
+    func l3StateConfirmed() {
+        linkChange = Date().addingTimeInterval(-10)
+    }
 
     func willSleep() {
         isSleeping = true
@@ -61,6 +68,40 @@ final class RouteCoordinator {
         evaluateSingle(in: store)
     }
 
+    /// Formats a clear, reason+action macOS notification for automatic failover and auto-recovery events.
+    nonisolated static func transitionAlert(
+        stickLabel: String,
+        full: Bool,
+        wifiState: WiFiL3State,
+        wifiInterface: String,
+        restoreReason: String? = nil
+    ) -> (title: String, body: String) {
+        let iface = wifiInterface.isEmpty ? "Wi-Fi" : "Wi-Fi (\(wifiInterface))"
+        if full {
+            let cause: String
+            switch wifiState {
+            case .captivePortal:
+                cause = L("\(iface) 被网页认证拦截（Captive Portal）", "\(iface) is blocked by a Captive Portal")
+            case .noInternet:
+                cause = L("\(iface) 已连接但外网不可达（假死）", "\(iface) is associated but has no internet")
+            case .disconnected, .healthy:
+                cause = L("Mac Wi-Fi 已断开", "Mac Wi-Fi disconnected")
+            }
+            return (
+                title: L("已自动接管 4G · \(stickLabel)", "Auto-Failover to 4G · \(stickLabel)"),
+                body: L("原因：\(cause)。动作：已无缝切换为 4G 全部流量，待 Wi-Fi 恢复外网后将自动切回「仅内网分流」。",
+                        "Cause: \(cause). Action: switched to Full 4G; will auto-restore Split when Wi-Fi recovers.")
+            )
+        } else {
+            let cause = restoreReason ?? L("\(iface) 外网连通性已恢复", "\(iface) internet reachability restored")
+            return (
+                title: L("已自动恢复分流 · \(stickLabel)", "Split Routing Restored · \(stickLabel)"),
+                body: L("原因：\(cause)。动作：已自动切回「仅内网分流」，公网恢复走 Wi-Fi，家庭网段继续经棒子回家。",
+                        "Cause: \(cause). Action: restored Split (Home Only); internet is back on Wi-Fi.")
+            )
+        }
+    }
+
     private func evaluateSingle(in store: StickStore) {
         guard let device = store.activeConnectedStick, device.isLiveHardware else { return }
         if let owner = autoRouteOwner, let current = store.sticks.first(where: { $0.id == owner && $0.isConnected }) {
@@ -68,21 +109,18 @@ final class RouteCoordinator {
             let over = current.monthlyUsedGB * 1024 - autoStartMB >= Double(store.autoBudgetMB(for: current.id))
             let enabled = store.autoFailoverEnabled(for: current.id)
             if store.macWiFiOnline || !enabled || over || current.isRoaming || !current.trafficWarning.isEmpty {
+                var restoreReason: String?
                 if over || current.isRoaming || !current.trafficWarning.isEmpty {
                     store.setAutoFailover(false, for: current.id)
                     let reason = over
                         ? L("已达自动接管流量预算上限", "Auto-failover traffic budget reached")
                         : (current.isRoaming ? L("已进入数据漫游保护", "Data roaming protection triggered") : current.trafficWarning)
+                    restoreReason = reason
                     store.assistantNote = L("已自动暂停断网接管：\(reason)", "Auto-failover paused: \(reason)")
-                    if store.smartAlertsEnabled {
-                        SMSNotifier.shared.postSmartAlert(
-                            id: "mysticks.autofailover.paused.\(current.id)",
-                            title: L("断网自动接管已暂停 · \(current.label)", "Auto-Failover Paused · \(current.label)"),
-                            body: reason
-                        )
-                    }
+                } else if !enabled {
+                    restoreReason = L("已手动关闭断网自动接管", "Auto-failover was turned off")
                 }
-                verifyAutomaticRoute(current, full: false, in: store)
+                verifyAutomaticRoute(current, full: false, restoreReason: restoreReason, in: store)
             }
             return
         }
@@ -90,18 +128,22 @@ final class RouteCoordinator {
               device.dataAllowed && device.dataEnabled && device.registrationState.lowercased() == "home",
               !device.simKey.isEmpty && device.trafficWarning.isEmpty && !device.homeSubnets.isEmpty,
               device.cellularReachable == true && device.monthlyUsedGB < device.monthlyLimitGB else { return }
-        verifyAutomaticRoute(device, full: true, in: store)
+        verifyAutomaticRoute(device, full: true, restoreReason: nil, in: store)
     }
 
-    private func verifyAutomaticRoute(_ device: StickDevice, full: Bool, in store: StickStore) {
+    private func verifyAutomaticRoute(_ device: StickDevice, full: Bool, restoreReason: String?, in store: StickStore) {
         lastRouteChange = Date()
         let id = device.id
         let target = PathReport.homeTarget(device.homeDNSServer, device.homeSubnets)
+        let wifiIface = store.macWiFiInterface
+        let wifiState = store.macWiFiL3State
+        let wifiL3Degraded = store.macWiFiAssociated && !store.macWiFiOnline
         let label = full ? L("自动接管", "Auto Failover") : L("恢复分流", "Restore Split Routing")
         store.runHardwareAction(stickID: id, label: label) {
             let before = await store.inspector.measure(usb: device.managementIP, target: target)
             guard !before.usb.isEmpty else { throw ADBError.commandFailed(L("USB 路由未就绪", "USB route not ready")) }
-            if full && (before.hasOtherPhysicalDefault || before.defaultInterface.hasPrefix("utun") || before.homeHijackedByTUN) {
+            let defaultIsDegradedWiFi = wifiL3Degraded && !wifiIface.isEmpty && before.defaultInterface == wifiIface
+            if full && ((before.hasOtherPhysicalDefault && !defaultIsDegradedWiFi) || before.defaultInterface.hasPrefix("utun") || before.homeHijackedByTUN) {
                 throw ADBError.commandFailed(L("检测到其他公网路由，保留现状", "Another internet route detected; keeping current state"))
             }
             try await store.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
@@ -124,6 +166,9 @@ final class RouteCoordinator {
                     }
                 }
                 guard matched else {
+                    if full && wifiL3Degraded && latest.usbHasDefaultLease && !latest.physicalDefaultIsUSB {
+                        throw ADBError.commandFailed(L("Wi-Fi 无外网，但 USB 网卡在 macOS 服务顺序中低于 Wi-Fi，请在系统设置将其拖到 Wi-Fi 上方", "Wi-Fi has no internet, but USB Ethernet is below Wi-Fi in macOS Service Order"))
+                    }
                     throw ADBError.commandFailed(L("实际路由未通过检查，正在回退", "Route verification failed; rolling back"))
                 }
                 try await store.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
@@ -137,6 +182,20 @@ final class RouteCoordinator {
                     }
                     store.assistantNote = L("\(device.label) 已\(label)", "\(device.label): \(label) active")
                     self.lastRouteChange = Date()
+                    if store.smartAlertsEnabled {
+                        let alert = Self.transitionAlert(
+                            stickLabel: device.label,
+                            full: full,
+                            wifiState: wifiState,
+                            wifiInterface: wifiIface,
+                            restoreReason: restoreReason
+                        )
+                        SMSNotifier.shared.postSmartAlert(
+                            id: "mysticks.autofailover.\(full ? "takeover" : "restore").\(id)",
+                            title: alert.title,
+                            body: alert.body
+                        )
+                    }
                 }
             } catch {
                 try? await store.httpClient.trial(NetworkPlan(action: "rollback"), for: id)

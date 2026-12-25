@@ -8,13 +8,16 @@ final class MacWiFiPathWatcher: @unchecked Sendable {
     private let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
     private let queue = DispatchQueue(label: "com.opensticklab.mysticks.wifimonitor")
     private var lastSatisfied: Bool?
+    private var lastInterface: String = ""
 
-    func start(onChange: @escaping @Sendable (Bool) -> Void) {
+    func start(onChange: @escaping @Sendable (Bool, String) -> Void) {
         monitor.pathUpdateHandler = { [weak self] path in
             let satisfied = (path.status == .satisfied)
-            if self?.lastSatisfied != satisfied {
+            let iface = path.availableInterfaces.first(where: { $0.type == .wifi })?.name ?? ""
+            if self?.lastSatisfied != satisfied || (!iface.isEmpty && self?.lastInterface != iface) {
                 self?.lastSatisfied = satisfied
-                onChange(satisfied)
+                if !iface.isEmpty { self?.lastInterface = iface }
+                onChange(satisfied, iface.isEmpty ? (self?.lastInterface ?? "") : iface)
             }
         }
         monitor.start(queue: queue)

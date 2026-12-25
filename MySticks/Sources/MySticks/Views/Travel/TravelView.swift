@@ -164,16 +164,22 @@ struct TravelView: View {
     }
     private var failover: some View {
         PanelCard(L("断网自动接管", "Auto 4G Failover"),"arrow.triangle.swap") {
-            Toggle(L("Mac 断开 Wi-Fi 后自动使用 4G", "Auto-switch to 4G when Mac Wi-Fi disconnects"), isOn: Binding(
-                get: { store.autoFailoverEnabled(for: stick.id) },
-                set: { store.setAutoFailover($0, for: stick.id) }
-            ))
+            HStack {
+                Toggle(L("Mac Wi-Fi 断开或无外网时自动使用 4G", "Auto-switch to 4G when Mac Wi-Fi drops or loses internet"), isOn: Binding(
+                    get: { store.autoFailoverEnabled(for: stick.id) },
+                    set: { store.setAutoFailover($0, for: stick.id) }
+                ))
+                Spacer()
+                Label(store.macWiFiL3State.label, systemImage: store.macWiFiL3State.symbol)
+                    .font(.caption)
+                    .foregroundStyle(store.macWiFiOnline ? .green : .orange)
+            }
             Stepper(L("本次自动接管预算  \(store.autoBudgetMB(for: stick.id)) MB", "Failover session budget  \(store.autoBudgetMB(for: stick.id)) MB"), value: Binding(
                 get: { store.autoBudgetMB(for: stick.id) },
                 set: { store.setAutoBudgetMB($0, for: stick.id) }
             ), in: 100...10000, step: 100)
-            Text(L("按当前棒子独立持久化保存。漫游时不自动接管；预算由 Mac 运行期间检查，不能作为运营商硬限额。",
-                   "Saved independently per stick. Never triggers while roaming; budget is monitored by MySticks (not a carrier hard cap)."))
+            Text(L("开启后会每 15 秒经 \(store.macWiFiInterface) 定向穿透检测真实外网（可识别酒店 Portal 过期与 Wi-Fi 假死，不消耗 4G 流量）；连续 2 次失败自动切 4G，恢复后自动回切分流。按当前棒子独立保存，漫游时不触发。",
+                   "Probes real internet every 15s directly over \(store.macWiFiInterface) (detects dead Wi-Fi & expired hotel portals without using 4G). Auto-fails over after 2 failures and auto-restores Split on recovery. Saved per stick; disabled while roaming."))
                 .font(.caption).foregroundStyle(.secondary)
             if !store.assistantNote.isEmpty { Text(store.assistantNote).foregroundStyle(.blue) }
         }

@@ -37,10 +37,134 @@ struct PathReport: Hashable, Sendable {
     }
 }
 
+enum WiFiL3State: String, Equatable, Sendable {
+    case healthy
+    case captivePortal
+    case noInternet
+    case disconnected
+
+    var isHealthy: Bool { self == .healthy }
+
+    var label: String {
+        switch self {
+        case .healthy: return L("Wi-Fi 在线", "Wi-Fi Online")
+        case .captivePortal: return L("Wi-Fi 需网页认证", "Wi-Fi Captive Portal")
+        case .noInternet: return L("Wi-Fi 无外网", "Wi-Fi No Internet")
+        case .disconnected: return L("Wi-Fi 已断开", "Wi-Fi Offline")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .healthy: return "wifi"
+        case .captivePortal, .noInternet: return "wifi.exclamationmark"
+        case .disconnected: return "wifi.slash"
+        }
+    }
+}
+
+enum WiFiL3ProbeOutcome: Equatable, Sendable {
+    case ok
+    case captivePortal
+    case unreachable
+}
+
+/// Debounced L3 health tracker for Mac Wi-Fi (requires 2 consecutive failures to declare
+/// Wi-Fi dead/captive-portal, and 2 consecutive passes to declare recovery).
+struct WiFiL3HealthTracker: Sendable {
+    private(set) var state: WiFiL3State = .healthy
+    private var consecutiveFailures = 0
+    private var consecutivePasses = 0
+
+    mutating func reset(associated: Bool) {
+        consecutiveFailures = 0
+        consecutivePasses = 0
+        state = associated ? .healthy : .disconnected
+    }
+
+    @discardableResult
+    mutating func record(_ outcome: WiFiL3ProbeOutcome) -> WiFiL3State {
+        switch outcome {
+        case .ok:
+            consecutiveFailures = 0
+            if state == .healthy {
+                consecutivePasses = 0
+            } else {
+                consecutivePasses += 1
+                if consecutivePasses >= 2 {
+                    state = .healthy
+                    consecutivePasses = 0
+                }
+            }
+        case .captivePortal:
+            consecutivePasses = 0
+            consecutiveFailures += 1
+            if consecutiveFailures >= 2 {
+                state = .captivePortal
+            }
+        case .unreachable:
+            consecutivePasses = 0
+            consecutiveFailures += 1
+            if consecutiveFailures >= 2 {
+                state = .noInternet
+            }
+        }
+        return state
+    }
+}
+
 actor PathInspector {
-    private func read(_ file: String, _ args: [String]) -> String {
-        guard let result = try? ProcessRunner.run(file, args, timeout: 3) else { return "" }
+    private func read(_ file: String, _ args: [String], timeout: TimeInterval = 3) -> String {
+        guard let result = try? ProcessRunner.run(file, args, timeout: timeout) else { return "" }
         return String(decoding: result.stdout, as: UTF8.self)
+    }
+
+    /// Probes real L3 internet reachability directly through macOS's Wi-Fi interface (using
+    /// curl --interface / IP_BOUND_IF, bypassing USB 4G default routes and Clash/VPN TUN).
+    func probeWiFiInternet(interface iface: String) -> WiFiL3ProbeOutcome {
+        guard !iface.isEmpty else { return .unreachable }
+        // 1. Apple captive-portal check via literal IP (no DNS dependency; detects 302/HTML hotel portal hijacks).
+        if let res = try? ProcessRunner.run("/usr/bin/curl", [
+            "--interface", iface, "-sS", "--connect-timeout", "2.5", "--max-time", "3.5",
+            "--resolve", "captive.apple.com:80:17.253.144.10",
+            "-w", "\n__CODE__=%{http_code}",
+            "http://captive.apple.com/hotspot-detect.html"
+        ], timeout: 4.5), res.status == 0 {
+            let out = String(decoding: res.stdout, as: UTF8.self)
+            let outcome = Self.evaluateCaptiveResponse(out)
+            if outcome == .ok || outcome == .captivePortal {
+                return outcome
+            }
+        }
+        // 2. Fallback: cert-verified HTTPS to literal public IPs (AliDNS for CN + Cloudflare for overseas).
+        // Hotel captive portals cannot forge valid TLS certificates for these IPs.
+        for url in ["https://223.5.5.5/", "https://1.1.1.1/"] {
+            if let res = try? ProcessRunner.run("/usr/bin/curl", [
+                "--interface", iface, "-sS", "-o", "/dev/null",
+                "--connect-timeout", "2.5", "--max-time", "3.5",
+                "-w", "%{http_code}", url
+            ], timeout: 4.5), res.status == 0 {
+                let code = Int(String(decoding: res.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+                if (200...499).contains(code) {
+                    return .ok
+                }
+            }
+        }
+        return .unreachable
+    }
+
+    static func evaluateCaptiveResponse(_ raw: String) -> WiFiL3ProbeOutcome {
+        guard let marker = raw.range(of: "__CODE__=") else { return .unreachable }
+        let codeStr = raw[marker.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let code = Int(codeStr), code > 0 else { return .unreachable }
+        let body = String(raw[..<marker.lowerBound])
+        if code == 200 && body.contains("<TITLE>Success</TITLE>") {
+            return .ok
+        }
+        if (300...399).contains(code) || code == 200 {
+            return .captivePortal
+        }
+        return .unreachable
     }
 
     func route(_ ip: String) -> String {

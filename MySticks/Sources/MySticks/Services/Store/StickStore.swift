@@ -85,7 +85,13 @@ final class StickStore {
         get { autoBudgetMB(for: selectedStickID) }
         set { setAutoBudgetMB(newValue, for: selectedStickID) }
     }
+    var macWiFiAssociated: Bool = true
+    var macWiFiInterface: String = "en0"
+    var macWiFiL3State: WiFiL3State = .healthy
     var macWiFiOnline: Bool = true
+    @ObservationIgnored private var wifiL3Tracker = WiFiL3HealthTracker()
+    @ObservationIgnored private var lastWiFiL3ProbeAt: Date = .distantPast
+    @ObservationIgnored private var isWiFiL3Probing: Bool = false
     var bundledAgentManifest: AgentManifest?
     var speedTestCN: HTTPSpeedTestResult?
     var speedTestGlobal: HTTPSpeedTestResult?
@@ -181,11 +187,61 @@ final class StickStore {
     }
 
     func setupMacWiFiWatcher() {
-        wifiWatcher.start { [weak self] wifiOnline in
+        wifiWatcher.start { [weak self] associated, iface in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.macWiFiOnline = wifiOnline
-                self.routes.linkChanged()
+                let wasAssociated = self.macWiFiAssociated
+                self.macWiFiAssociated = associated
+                if !iface.isEmpty { self.macWiFiInterface = iface }
+                self.wifiL3Tracker.reset(associated: associated)
+                self.macWiFiL3State = self.wifiL3Tracker.state
+                self.macWiFiOnline = associated
+                self.lastWiFiL3ProbeAt = .distantPast
+                if wasAssociated != associated {
+                    self.routes.linkChanged()
+                }
+            }
+        }
+    }
+
+    /// Probes real L3 internet reachability directly through Mac's Wi-Fi interface (bypassing USB 4G & Clash TUN)
+    /// so hotel Wi-Fi blackholes / expired Captive Portals automatically trigger 4G failover and auto-recover.
+    func probeMacWiFiL3IfNeeded() {
+        guard !demoModeEnabled, !routes.isSleeping, !isWiFiL3Probing,
+              macWiFiAssociated, !macWiFiInterface.isEmpty else { return }
+        let needsProbe = routes.ownsAutoFailover || sticks.contains(where: {
+            $0.isConnected && $0.isLiveHardware && autoFailoverEnabled(for: $0.id)
+        })
+        guard needsProbe, Date().timeIntervalSince(lastWiFiL3ProbeAt) >= 15 else { return }
+        isWiFiL3Probing = true
+        lastWiFiL3ProbeAt = Date()
+        let iface = macWiFiInterface
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.inspector.probeWiFiInternet(interface: iface)
+            await MainActor.run {
+                defer { self.isWiFiL3Probing = false }
+                guard self.macWiFiAssociated && !self.routes.isSleeping else { return }
+                let prev = self.macWiFiL3State
+                let next = self.wifiL3Tracker.record(outcome)
+                self.macWiFiL3State = next
+                self.macWiFiOnline = self.macWiFiAssociated && next.isHealthy
+                if prev != next {
+                    let msg: String
+                    switch next {
+                    case .captivePortal:
+                        msg = L("检测到 \(iface) 被网页认证拦截（Captive Portal），准备触发 4G 自动接管", "\(iface) captured by Captive Portal; triggering 4G failover")
+                    case .noInternet:
+                        msg = L("检测到 \(iface) 已连接但无外网连通性，准备触发 4G 自动接管", "\(iface) associated with no internet; triggering 4G failover")
+                    case .healthy:
+                        msg = L("检测到 \(iface) 外网连通性已恢复，准备恢复仅内网分流", "\(iface) internet reachability restored; ready to restore Split")
+                    case .disconnected:
+                        msg = L("Mac Wi-Fi 已断开", "Mac Wi-Fi disconnected")
+                    }
+                    self.appendLog(to: self.selectedStickID, level: next.isHealthy ? .ok : .warn, message: msg)
+                    self.routes.l3StateConfirmed()
+                    self.routes.evaluate(in: self)
+                }
             }
         }
     }
@@ -357,6 +413,7 @@ final class StickStore {
             }
 
             routes.evaluate(in: self)
+            probeMacWiFiL3IfNeeded()
             if seenIDs.count == 1, let only = seenIDs.first, !selectedStick.isConnected {
                 selectedStickID = only
             }
