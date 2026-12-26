@@ -159,7 +159,7 @@ sleep 0.5
 nmcli -c no con down usb || true
 echo "" > "$G/UDC" || true
 pkill -x adbd || true
-sleep 1.5
+sleep 2.0
 umount /dev/usb-ffs/adb || true
 mkdir -p /dev/usb-ffs/adb
 mount -t functionfs adb /dev/usb-ffs/adb
@@ -374,6 +374,22 @@ func (c *Controller) activateUSB(ctx context.Context, reload bool) error {
 		}
 	} else if !reload {
 		return nil
+	} else {
+		// Bounce usb0 carrier so macOS/Windows immediately drops any stale DHCP lease
+		// (e.g. rolling back Split -> Full 4G) instead of waiting minutes for T1 renewal.
+		_, _ = c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "down", "usb")
+		_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "down")
+		select {
+		case <-time.After(800 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		_, _ = c.Runner.Run(ctx, "ip", "link", "set", "usb0", "up")
+		select {
+		case <-time.After(300 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	if out, err := c.Runner.Run(ctx, "nmcli", "-c", "no", "con", "up", "usb"); err != nil {
 		return fmt.Errorf("启用 USB 网卡失败: %s", strings.TrimSpace(out))

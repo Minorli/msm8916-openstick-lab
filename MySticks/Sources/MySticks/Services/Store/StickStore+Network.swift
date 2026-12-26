@@ -254,6 +254,47 @@ extension StickStore {
 
     // MARK: - Home Split-Routing (RFC 3442 Option 121)
 
+    /// Verifies real default-stack HTTPS reachability after Full 4G -> Split when a Clash/VPN TUN
+    /// is active (or Wi-Fi may have flapped), preventing any silent blackhole by rolling back cleanly.
+    func verifySplitInternetUnderTUN(
+        stickID id: String,
+        stickLabel: String,
+        wifiIface: String,
+        latest: PathReport
+    ) async throws {
+        try await Task.sleep(for: .milliseconds(1500))
+        var defaultOnline = await self.inspector.probeDefaultStackInternet()
+        if !defaultOnline {
+            try await Task.sleep(for: .seconds(2))
+            defaultOnline = await self.inspector.probeDefaultStackInternet()
+        }
+        guard !defaultOnline else { return }
+        let wifiDirect = wifiIface.isEmpty ? .unreachable : await self.inspector.probeWiFiInternet(interface: wifiIface)
+        if wifiDirect == .ok && latest.virtualRoute {
+            let alert = RouteCoordinator.tunBlackholeAlert(stickLabel: stickLabel)
+            await MainActor.run {
+                self.assistantNote = alert.body
+                if self.smartAlertsEnabled {
+                    SMSNotifier.shared.postSmartAlert(
+                        id: "mysticks.tun.blackhole.\(id)",
+                        title: alert.title,
+                        body: alert.body
+                    )
+                }
+            }
+            throw ADBError.commandFailed(L(
+                "Wi-Fi 已通，但本机 Clash/VPN TUN 仍绑定 USB 网卡，已自动回退 4G 保网；请先在 Clash Verge 关/开一次 TUN 模式后再切回「仅内网分流」",
+                "Wi-Fi is online, but Clash/VPN TUN stayed bound to USB NIC; rolled back to Full 4G. Toggle TUN off/on in Clash Verge, then retry Split."
+            ))
+        }
+        let msg = L(
+            "酒店/当前 Wi-Fi 刚刚掉线或外网不通，已自动回退至 4G 全部流量保持不断网",
+            "Wi-Fi lost internet during Split transition; rolled back to Full 4G to stay online"
+        )
+        await MainActor.run { self.assistantNote = msg }
+        throw ADBError.commandFailed(msg)
+    }
+
     /// One-click verified switch between Full 4G and Split (Home Only), automatically verifying macOS DHCP/routing
     /// and confirming the trial so it never silently rolls back after 90 seconds.
     func switchMacRoutingMode(_ mode: HomeRoutingMode, for id: String) {
@@ -263,6 +304,7 @@ extension StickStore {
             return
         }
         let full = (mode == .full4GAndHome)
+        routes.clearTUNRestoreBackoff()
         guard stick.isLiveHardware, stick.adbSerial != nil, !demoModeEnabled else {
             updateStick(id) { $0.homeRoutingMode = mode }
             showToast(L("已切换为\(mode.rawValue)（演示）", "Switched to \(mode.title) (Demo)"))
@@ -270,6 +312,8 @@ extension StickStore {
         }
         let target = PathReport.homeTarget(stick.homeDNSServer, stick.homeSubnets)
         let managementIP = stick.managementIP
+        let wifiIface = macWiFiInterface
+        let stickLabel = stick.label
         let label = full ? L("切换为 4G 全部流量", "Switch to Full 4G") : L("切回仅内网分流", "Switch to Split (Home Only)")
         runHardwareAction(stickID: id, label: label) {
             try await self.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
@@ -287,7 +331,10 @@ extension StickStore {
                 guard verified else {
                     throw ADBError.commandFailed(L("Mac USB 网卡未获取到新路由，已自动回退", "Mac USB NIC did not receive the new DHCP route; rolled back"))
                 }
-                // Re-establish ADB port forward (full -> split performs a 1.5s software UDC replug so Clash TUN releases en8).
+                if !full {
+                    try await self.verifySplitInternetUnderTUN(stickID: id, stickLabel: stickLabel, wifiIface: wifiIface, latest: latest)
+                }
+                // Re-establish ADB port forward (full -> split performs a 2s software UDC replug so Clash TUN releases en8).
                 await self.ensureHTTPChannel(for: id)
                 try await self.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
                 await MainActor.run {
@@ -327,6 +374,9 @@ extension StickStore {
         let full = (mode == .full4GAndHome)
         let target = PathReport.homeTarget(dnsServer, cleaned)
         let managementIP = stick.managementIP
+        let wifiIface = macWiFiInterface
+        let stickLabel = stick.label
+        routes.clearTUNRestoreBackoff()
 
         if stick.isLiveHardware, stick.adbSerial != nil, !demoModeEnabled {
             runHardwareAction(
@@ -349,6 +399,9 @@ extension StickStore {
                     }
                     guard verified else {
                         throw ADBError.commandFailed(L("Mac USB 网卡未通过路由验证，已自动回退", "Mac USB route verification failed; rolled back"))
+                    }
+                    if !full {
+                        try await self.verifySplitInternetUnderTUN(stickID: id, stickLabel: stickLabel, wifiIface: wifiIface, latest: latest)
                     }
                     await self.ensureHTTPChannel(for: id)
                     try await self.httpClient.trial(NetworkPlan(action: "confirm"), for: id)

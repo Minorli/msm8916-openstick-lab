@@ -153,6 +153,27 @@ actor PathInspector {
         return .unreachable
     }
 
+    /// Probes real HTTPS internet reachability through macOS's active default stack
+    /// (INCLUDING any active Clash/VPN TUN interface such as utun7).
+    /// Used after Full 4G -> Split transitions to catch upstream mihomo/sing-tun
+    /// Darwin monitor bugs (#3510) where default route moved back to Wi-Fi yet TUN
+    /// stayed bound to the gatewayless USB NIC and resets all outbound TLS traffic.
+    func probeDefaultStackInternet() -> Bool {
+        for url in ["https://www.baidu.com", "https://223.5.5.5/"] {
+            if let res = try? ProcessRunner.run("/usr/bin/curl", [
+                "-sS", "-o", "/dev/null",
+                "--connect-timeout", "3", "--max-time", "4.5",
+                "-w", "%{http_code}", url
+            ], timeout: 5.5), res.status == 0 {
+                let code = Int(String(decoding: res.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+                if (200...499).contains(code) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     static func evaluateCaptiveResponse(_ raw: String) -> WiFiL3ProbeOutcome {
         guard let marker = raw.range(of: "__CODE__=") else { return .unreachable }
         let codeStr = raw[marker.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)

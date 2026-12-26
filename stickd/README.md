@@ -2,9 +2,10 @@
 
 面向 MSM8916 OpenStick 的常驻控制服务，使用 Go 标准库，交叉编译为 Linux arm64 可执行文件，systemd 内存上限为 64 MB。
 
-## 核心能力（v1.3.10）
+## 核心能力（v1.3.11）
 
 - 完整历史演进：[全流程刷机与 Debian 13 + 6.12.1 升级指南](../docs/FLASH_AND_UPGRADE_GUIDE.md) · [1.3 发布说明](../docs/RELEASE_1.3.md) · [1.0.2–1.2.0 发布说明](../docs/RELEASE_1.2.md) · [1.0.1 审查修复](../docs/RELEASE_1.0.1.md)。
+- **v1.3.11 新增与加固**：将 2.0 秒软件级 USB UDC 软拔插（`SoftReplugUSB`）扩展为 **`full ⇄ split` 及 `trial rollback` 双向全覆盖**，同时加固 `activateUSB(reload=true)` 链路载波翻转，无论切回分流还是回滚至 4G 均强制 macOS 与 Clash Verge / `mihomo` TUN 秒级重绑出口；配套 `MySticks v1.3.11` 默认协议栈实测防黑洞护盾。
 - **v1.3.10 新增与加固**：支持 `/api/v1/status?bg=1` 后台轮询（不重置活跃计时器、无人查看时稳守 15 秒低功耗采样档位，点击界面立即唤醒）；`SetHotspotEnabled(false)` 与 USB 闲置启动同步彻底 `nmcli radio wifi off` 关闭射频；看门狗自动通过 sysfs 软屏蔽无用蓝牙射频（`hci0`）。
 - **v1.3.9 新增与加固**：从 `full → split` 切换时自动执行 1.5 秒软件级 USB Gadget UDC 软重插（`SoftReplugUSB`，完整重建 `functionfs` + `adbd` + `usb` 连接），无需物理拔插即可强制 macOS 与 Clash Verge / `mihomo` TUN 彻底释放 `en8` 并重绑回 Wi-Fi。
 - **v1.3.7–v1.3.8 新增与加固**：内嵌手机 Web 控制台升级为完整双语（`EN / 中文`，自动识别浏览器语言并支持顶栏一键切换持久化）；看门狗运行时自动强制 `kernel.sysrq = 0`，根治 LTE 射频干扰耦合 `ttyMSM0` 串口引发的随机硬重启；配套 `MySticks v1.3.8+` Wi-Fi 假死自动接管与快速确认闭环。

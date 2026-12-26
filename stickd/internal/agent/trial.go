@@ -187,10 +187,22 @@ func (t *TrialManager) finish(c *Controller, keep bool) error {
 		// Restore the cable before taking away the recovery hotspot.
 		reloadUSB := x.ChangedAddress || x.ChangedRoute || x.ChangedWG
 		if x.USB && (reloadUSB || x.ChangedWiFi) {
-			if err := c.activateUSB(ctx, reloadUSB); err != nil {
+			var usbErr error
+			if x.ChangedRoute {
+				if _, statErr := os.Stat("/sys/kernel/config/usb_gadget/g1/UDC"); statErr == nil && c.usbActive(ctx) {
+					// Symmetric with ApplyHomeRoutes: full UDC soft replug forces macOS & Clash/VPN TUN
+					// to immediately rebind back to the restored route (e.g. split -> full rollback).
+					usbErr = c.SoftReplugUSB(ctx)
+				} else {
+					usbErr = c.activateUSB(ctx, reloadUSB)
+				}
+			} else {
+				usbErr = c.activateUSB(ctx, reloadUSB)
+			}
+			if usbErr != nil {
 				t.deadline.Store(1)
 				c.timeline.add("USB 未恢复，保留当前无线连接，等待重试")
-				return errors.Join(append(errs, err)...)
+				return errors.Join(append(errs, usbErr)...)
 			}
 		}
 		if x.ChangedHotspot {

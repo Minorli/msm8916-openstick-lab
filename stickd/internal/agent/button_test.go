@@ -130,7 +130,7 @@ func TestSoftReplugUSBScript(t *testing.T) {
 		`nmcli -c no con down usb`,
 		`echo "" > "$G/UDC"`,
 		`pkill -x adbd`,
-		`sleep 1.5`,
+		`sleep 2.0`,
 		`mount -t functionfs adb /dev/usb-ffs/adb`,
 		`adbd -D &`,
 		`echo "$UDC" > "$G/UDC"`,
@@ -139,6 +139,39 @@ func TestSoftReplugUSBScript(t *testing.T) {
 		if !containsStr(s, want) {
 			t.Fatalf("soft replug script missing required step %q", want)
 		}
+	}
+}
+
+func TestActivateUSBBouncesCarrierOnReload(t *testing.T) {
+	var calls []string
+	ctrl := &Controller{
+		Runner: funcRunner(func(name string, args ...string) (string, error) {
+			cmd := name + " " + joinArgs(args)
+			calls = append(calls, cmd)
+			if containsStr(cmd, "dev status") {
+				return "usb0:connected:usb\n", nil
+			}
+			return "", nil
+		}),
+	}
+	if err := ctrl.activateUSB(context.Background(), true); err != nil {
+		t.Fatalf("activateUSB(reload=true) failed: %v", err)
+	}
+	var sawDownCon, sawLinkDown, sawLinkUp, sawUpCon bool
+	for _, c := range calls {
+		switch c {
+		case "nmcli -c no con down usb":
+			sawDownCon = true
+		case "ip link set usb0 down":
+			sawLinkDown = true
+		case "ip link set usb0 up":
+			sawLinkUp = true
+		case "nmcli -c no con up usb":
+			sawUpCon = true
+		}
+	}
+	if !sawDownCon || !sawLinkDown || !sawLinkUp || !sawUpCon {
+		t.Fatalf("expected full usb0 carrier bounce on reload, got calls=%v", calls)
 	}
 }
 

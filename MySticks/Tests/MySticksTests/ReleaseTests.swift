@@ -342,6 +342,10 @@ import Testing
         for sec in SidebarSection.allCases {
             #expect(!hasCJK(sec.title), "SidebarSection \(sec) leaked CJK: \(sec.title)")
         }
+        let tunAlert = RouteCoordinator.tunBlackholeAlert(stickLabel: "1917")
+        #expect(!hasCJK(tunAlert.title), "tunBlackholeAlert title leaked CJK: \(tunAlert.title)")
+        #expect(!hasCJK(tunAlert.body), "tunBlackholeAlert body leaked CJK: \(tunAlert.body)")
+        #expect(tunAlert.body.contains("TUN"))
         for proto in USBProtocolMode.allCases {
             #expect(!hasCJK(proto.displayName))
             #expect(!hasCJK(proto.subtitle))

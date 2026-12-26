@@ -6,11 +6,14 @@ import Foundation
 final class RouteCoordinator {
     private var linkChange = Date()
     private var lastRouteChange = Date.distantPast
+    private var tunRestoreBackoffUntil = Date.distantPast
     private var autoRouteOwner: String?
     private var autoStartMB: Double = 0
     private(set) var isSleeping = false
 
     var ownsAutoFailover: Bool { autoRouteOwner != nil }
+
+    func clearTUNRestoreBackoff() { tunRestoreBackoffUntil = .distantPast }
 
     func linkChanged() { linkChange = Date() }
 
@@ -32,6 +35,7 @@ final class RouteCoordinator {
     func reset() {
         autoRouteOwner = nil
         lastRouteChange = .distantPast
+        tunRestoreBackoffUntil = .distantPast
         autoStartMB = 0
         isSleeping = false
         linkChanged()
@@ -102,6 +106,16 @@ final class RouteCoordinator {
         }
     }
 
+    /// Formats a clear macOS notification when Clash/VPN TUN remains bound to the USB NIC
+    /// after Full 4G -> Split (upstream mihomo Darwin monitor bug #3510) and MySticks rolls back to keep Mac online.
+    nonisolated static func tunBlackholeAlert(stickLabel: String) -> (title: String, body: String) {
+        (
+            title: L("分流被 Clash/VPN TUN 拦截 · \(stickLabel)", "Split Blocked by Clash/VPN TUN · \(stickLabel)"),
+            body: L("原因：Wi-Fi 已通，但本机 Clash/VPN TUN 仍锁死在 USB 网卡（mihomo macOS 已知缺陷）。动作：已自动回滚到 4G 保网；请先在 Clash Verge 关/开一次 TUN 模式后再切回「仅内网分流」。",
+                    "Cause: Wi-Fi is online, but Clash/VPN TUN stayed bound to the USB NIC (known mihomo macOS issue). Action: rolled back to Full 4G to stay online; toggle TUN off/on in Clash Verge, then retry Split.")
+        )
+    }
+
     private func evaluateSingle(in store: StickStore) {
         guard let device = store.activeConnectedStick, device.isLiveHardware else { return }
         if let owner = autoRouteOwner, let current = store.sticks.first(where: { $0.id == owner && $0.isConnected }) {
@@ -109,6 +123,9 @@ final class RouteCoordinator {
             let over = current.monthlyUsedGB * 1024 - autoStartMB >= Double(store.autoBudgetMB(for: current.id))
             let enabled = store.autoFailoverEnabled(for: current.id)
             if store.macWiFiOnline || !enabled || over || current.isRoaming || !current.trafficWarning.isEmpty {
+                if store.macWiFiOnline && enabled && !over && !current.isRoaming && current.trafficWarning.isEmpty && Date() < tunRestoreBackoffUntil {
+                    return
+                }
                 var restoreReason: String?
                 if over || current.isRoaming || !current.trafficWarning.isEmpty {
                     store.setAutoFailover(false, for: current.id)
@@ -171,6 +188,36 @@ final class RouteCoordinator {
                         throw ADBError.commandFailed(L("Wi-Fi 无外网，但 USB 网卡在 macOS 服务顺序中低于 Wi-Fi，请在系统设置将其拖到 Wi-Fi 上方", "Wi-Fi has no internet, but USB Ethernet is below Wi-Fi in macOS Service Order"))
                     }
                     throw ADBError.commandFailed(L("实际路由未通过检查，正在回退", "Route verification failed; rolling back"))
+                }
+                // Anti-blackhole shield: when leaving Full 4G -> Split, verify real HTTPS reachability
+                // through macOS's default stack before confirming (catches both flapping hotel Wi-Fi
+                // and Clash/VPN TUN staying stuck on en8).
+                if !full {
+                    try await Task.sleep(for: .milliseconds(1500))
+                    var defaultOnline = await store.inspector.probeDefaultStackInternet()
+                    if !defaultOnline {
+                        try await Task.sleep(for: .seconds(2))
+                        defaultOnline = await store.inspector.probeDefaultStackInternet()
+                    }
+                    if !defaultOnline {
+                        let wifiDirect = wifiIface.isEmpty ? .unreachable : await store.inspector.probeWiFiInternet(interface: wifiIface)
+                        if wifiDirect == .ok && latest.virtualRoute {
+                            await MainActor.run {
+                                self.tunRestoreBackoffUntil = Date().addingTimeInterval(300)
+                                let alert = Self.tunBlackholeAlert(stickLabel: device.label)
+                                store.assistantNote = alert.body
+                                if store.smartAlertsEnabled {
+                                    SMSNotifier.shared.postSmartAlert(
+                                        id: "mysticks.tun.blackhole.\(id)",
+                                        title: alert.title,
+                                        body: alert.body
+                                    )
+                                }
+                            }
+                            throw ADBError.commandFailed(L("Wi-Fi 已通但本机 Clash/VPN TUN 仍绑定 USB 网卡，已自动回滚 4G 保网；请重开 Clash TUN 后再试", "Wi-Fi is online, but Clash/VPN TUN stayed bound to USB NIC; rolled back to Full 4G. Toggle TUN off/on, then retry."))
+                        }
+                        throw ADBError.commandFailed(L("Wi-Fi 刚刚波动断外网，已自动回滚 4G 保持不断网", "Wi-Fi lost internet during Split restore; rolled back to Full 4G"))
+                    }
                 }
                 await store.ensureHTTPChannel(for: id)
                 try await store.httpClient.trial(NetworkPlan(action: "confirm"), for: id)

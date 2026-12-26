@@ -8,6 +8,10 @@
 
 # MSM8916 OpenStick Lab
 
+> **2026-12-27 · [v1.3.11 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.11)（双向 `SoftReplugUSB` + 切分流防黑洞护盾）**：
+> - **双向软件级 USB 软拔插（`full ⇄ split` 与 `trial rollback` 全覆盖）**：将 `stickd` 的 2.0 秒 UDC 软解绑/重绑扩展至 `full → split`、`split → full` 及试用回滚全路径（同时加固 `activateUSB(reload=true)` 载波翻转），彻底消除 Clash Verge / `mihomo` TUN 切回分流时死绑 `en8`、或回切 4G 时死绑已断网酒店 `en0` 的双向黑洞。
+> - **默认协议栈真实 HTTPS 探活防黑洞护盾**：自动恢复、菜单栏一键切换与网络页保存切至「仅内网分流」后，`MySticks v1.3.11` 强制通过 macOS 当前默认协议栈（穿透 Clash TUN）实测公网 HTTPS；无论是酒店 Wi-Fi 瞬断波动还是 Clash TUN 未自动切回，均**绝不确认黑洞**，立即触发 `SoftReplugUSB` 秒级回滚回 4G 保网（TUN 卡死场景附带 5 分钟自动退避与清晰操作通知）。
+>
 > **2026-12-25 · [v1.3.10 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.10)（深度降温降功耗：后台 CPU/D-Bus 唤醒降 6 倍 + 真关 Wi-Fi 射频 + 蓝牙软屏蔽）**：
 > - **后台/失焦静默轮询降耗 6 倍（`?bg=1`）**：修复 `MySticks.app` 退到菜单栏或主窗口置于其它应用之后时仍持续重置 `stickd` 活跃计时器、导致棒子 24/7 按 2.5 秒高频执行 9 个子进程采集（~11% 常驻 CPU 消耗）的问题。`MySticks v1.3.10` 精准监听窗口焦点与最小化状态，非聚焦/退至菜单栏后自动携带 `?bg=1`，让 `stickd` 稳守 **15 秒低功耗采样档位**，点击窗口或菜单栏瞬间即时唤醒刷新。
 > - **仅 USB 模式真关 Wi-Fi 射频 + 蓝牙 `rfkill` 软屏蔽**：关闭热点及 USB 闲置启动时自动执行 `nmcli radio wifi off` 彻底关停 `wcn36xx` 扫描发热（实测较开启 2.4 GHz 热点 **PMIC 降 ~17°C / 基带降 ~8°C**；开启热点、扫网或连接 STA 时自动重新打开射频并尽力下发 `14 dBm` 发射功率提示）；看门狗自动通过 sysfs 软屏蔽无用的蓝牙射频（`hci0`）。
@@ -93,8 +97,8 @@ msm8916-openstick-lab/
 ```
 
 ```text
-Mac (MySticks.app v1.3.10 · 零系统配置 · Clash TUN 友好共存 · 7 项智能告警 · EN/中文双语)
-  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.10 (:17917)
+Mac (MySticks.app v1.3.11 · 零系统配置 · Clash TUN 友好共存 · 7 项智能告警 · EN/中文双语)
+  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.11 (:17917)
   │     ├── Debian 13.8 (Trixie) + Linux 6.12.1 LTS (6 路温度 / PM8916 看门狗 / bam-dmux 保活 / kernel.sysrq=0 / 物理按键)
   │     ├── ModemManager 1.24 / QMI (LTE · 邻区探测 · 白名单短信指令 · SMS归档 · Webhook · Voice · lpac)
   │     ├── NetworkManager 1.52 / nftables (Option 121 分流 · TTL 伪装 · 热点限速/MAC 拉黑 · AP/STA)
@@ -107,11 +111,11 @@ Mac (MySticks.app v1.3.10 · 零系统配置 · Clash TUN 友好共存 · 7 项�
 
 ### 快速开始
 
-1. **全新老旧 Android 棒子从零开始**：按 [从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) 一步步完成 9008 备份刷机与升级（底层 9008 镜像、6.12.1 内核与补丁 DTB 托管于 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)，最新版客户端与优化脚本托管于 [v1.3.10 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.10)）。
+1. **全新老旧 Android 棒子从零开始**：按 [从原厂 Android 到 Debian 13 + 6.12.1 与 MySticks 全接管指南](docs/FLASH_AND_UPGRADE_GUIDE.md) 一步步完成 9008 备份刷机与升级（底层 9008 镜像、6.12.1 内核与补丁 DTB 托管于 [v1.3.2 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.2)，最新版客户端与优化脚本托管于 [v1.3.11 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.11)）。
 2. **安装或构建原生 macOS 客户端（自动编译、测试并嵌入 `linux/arm64` 版 `stickd`）**：
 
 ```sh
-# 方式 A：直接从 GitHub Releases 下载 MySticks-1.3.10-macos-arm64.dmg 拖入 /Applications
+# 方式 A：直接从 GitHub Releases 下载 MySticks-1.3.11-macos-arm64.dmg 拖入 /Applications
 # 方式 B：源码编译并自动原子安装到 /Applications/MySticks.app
 cd MySticks
 sh Scripts/build-app.sh release

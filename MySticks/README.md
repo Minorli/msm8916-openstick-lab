@@ -4,7 +4,7 @@
 
 # MySticks
 
-> **v1.3.10**（[v1.3.10 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.10) · [全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 深度降温降功耗优化：主窗口失焦、最小化或退至菜单栏后自动携带 `?bg=1` 后台轮询（棒端采样由 2.5 秒降至 15 秒、唤醒降 6 倍），仅 USB 模式彻底关闭 Wi-Fi 射频并自动软屏蔽蓝牙射频；延续 Clash/TUN 友好软重插、Wi-Fi 假死/Portal 穿透监测、全栈双语与硬件实验箱。
+> **v1.3.11**（[v1.3.11 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.11) · [全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 新增 Clash/mihomo TUN 分流防黑洞护盾（自动/手动切回分流后实测默认协议栈 HTTPS，命中 `mihomo #3510` 锁死 `en8` 立即自动回滚 4G 保网并弹出清晰指引）+ `stickd` 试用回滚秒级载波重置；延续深度降温降功耗（后台 6 倍降频 + 真关 Wi-Fi/蓝牙射频）、Wi-Fi 假死监测与全栈双语。
 >
 > 历史发布：[v1.3.0/1.3.1](../docs/RELEASE_1.3.md) · [v1.0.2–1.2.0](../docs/RELEASE_1.2.md) · [v1.0.1](../docs/RELEASE_1.0.1.md) · [v1.0.0](../docs/RELEASE_1.0.md) · [出行助手使用说明](../docs/ITERATION_0.8.md)。
 

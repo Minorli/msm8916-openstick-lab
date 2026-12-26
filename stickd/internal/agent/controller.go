@@ -105,12 +105,13 @@ func (c *Controller) ApplyHomeRoutes(ctx context.Context, subnets []string, mode
 	if !c.usbActive(ctx) {
 		return nil
 	}
-	// When leaving Full 4G back to Split on macOS with TUN proxies (e.g. Clash Verge / mihomo),
+	// When switching between Full 4G and Split on macOS with TUN proxies (e.g. Clash Verge / mihomo),
 	// merely bouncing `ip link set usb0 down/up` keeps the USB NIC attached so mihomo's
-	// auto-detect-interface stays stuck on the now-gatewayless USB interface.
-	// A brief 1.5s software UDC detach/rebind cleanly removes and re-enumerates the USB NIC
-	// (with functionfs + adbd properly restarted), forcing macOS & Clash TUN to rebind to Wi-Fi.
-	if prevMode == "full" && mode == "split" {
+	// auto-detect-interface can stay stuck on the previous interface in EITHER direction
+	// (full -> split stuck on en8, or split -> full stuck on dead en0).
+	// A brief 2s software UDC detach/rebind cleanly removes and re-enumerates the USB NIC
+	// (with functionfs + adbd properly restarted), forcing macOS & Clash TUN to rebind cleanly.
+	if (prevMode == "full" && mode == "split") || (prevMode == "split" && mode == "full") {
 		if _, err := os.Stat("/sys/kernel/config/usb_gadget/g1/UDC"); err == nil {
 			return c.SoftReplugUSB(ctx)
 		}

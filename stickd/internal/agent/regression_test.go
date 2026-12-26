@@ -348,24 +348,26 @@ func TestFailedUSBKeepsHotspotUntilRetry(t *testing.T) {
 }
 
 func TestReloadDoesNotSkipAlreadyActiveUSB(t *testing.T) {
-	var up int
+	var up, bounced int
 	c := NewController(reviewRunner(func(_ context.Context, n string, args ...string) (string, error) {
 		cmd := n + " " + strings.Join(args, " ")
-		if strings.HasSuffix(cmd, "dev status") {
+		switch {
+		case strings.HasSuffix(cmd, "dev status"):
 			return "usb0:connected", nil
-		}
-		if strings.HasSuffix(cmd, "con up usb") {
+		case strings.HasSuffix(cmd, "con down usb"), cmd == "ip link set usb0 down", cmd == "ip link set usb0 up":
+			bounced++
+		case strings.HasSuffix(cmd, "con up usb"):
 			up++
-		} else {
+		default:
 			t.Errorf("unexpected %s", cmd)
 		}
 		return "", nil
 	}), nil)
-	if c.ensureUSBUp(context.Background()) != nil || up != 0 {
+	if c.ensureUSBUp(context.Background()) != nil || up != 0 || bounced != 0 {
 		t.Fatal("unnecessary restart")
 	}
-	if c.activateUSB(context.Background(), true) != nil || up != 1 {
-		t.Fatal("DNS reload skipped")
+	if c.activateUSB(context.Background(), true) != nil || up != 1 || bounced != 3 {
+		t.Fatal("DNS/carrier reload skipped")
 	}
 }
 
