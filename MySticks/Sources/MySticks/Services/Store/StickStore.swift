@@ -27,6 +27,20 @@ final class StickStore {
     var smartAlertsEnabled: Bool = UserDefaults.standard.object(forKey: "mysticks.smartAlerts") as? Bool ?? true {
         didSet { UserDefaults.standard.set(smartAlertsEnabled, forKey: "mysticks.smartAlerts") }
     }
+    var clashEnv: ClashEnvironmentStatus = ClashEnvironmentStatus()
+    var clashTUNSyncEnabled: Bool = UserDefaults.standard.bool(forKey: "mysticks.clash.tunSync") {
+        didSet { UserDefaults.standard.set(clashTUNSyncEnabled, forKey: "mysticks.clash.tunSync") }
+    }
+    var clashControllerURL: String = UserDefaults.standard.string(forKey: "mysticks.clash.url") ?? ClashTUNCoordinator.defaultControllerURL {
+        didSet { UserDefaults.standard.set(clashControllerURL, forKey: "mysticks.clash.url") }
+    }
+    var clashControllerSecret: String = "" {
+        didSet {
+            guard clashSecretPersistenceEnabled else { return }
+            ClashTUNCoordinator.saveSecret(clashControllerSecret)
+        }
+    }
+    @ObservationIgnored private var clashSecretPersistenceEnabled: Bool = false
     var appLanguage: AppLanguage = L10n.loadPersistedLanguage() {
         didSet {
             L10n.setLanguage(appLanguage)
@@ -137,6 +151,9 @@ final class StickStore {
         }
         syncMenuBarPresentation()
         guard startServices else { return }
+        self.clashControllerSecret = ClashTUNCoordinator.loadSecret()
+        self.clashSecretPersistenceEnabled = true
+        self.clashEnv = ClashTUNCoordinator.detectEnvironment()
         self.adbAvailable = bridge.findADBPath() != nil
         self.bundledPayload = AgentPayloadLocator.locate()
         self.bundledAgentManifest = bundledPayload?.manifest

@@ -155,6 +155,9 @@ final class RouteCoordinator {
         let wifiIface = store.macWiFiInterface
         let wifiState = store.macWiFiL3State
         let wifiL3Degraded = store.macWiFiAssociated && !store.macWiFiOnline
+        let shouldBounceClashTUN = !full && store.clashTUNSyncEnabled && (store.clashEnv.detected || device.paths.virtualRoute)
+        let clashURL = store.clashControllerURL
+        let clashSecret = store.clashControllerSecret
         let label = full ? L("自动接管", "Auto Failover") : L("恢复分流", "Restore Split Routing")
         store.runHardwareAction(stickID: id, label: label) {
             let before = await store.inspector.measure(usb: device.managementIP, target: target)
@@ -163,9 +166,24 @@ final class RouteCoordinator {
             if full && ((before.hasOtherPhysicalDefault && !defaultIsDegradedWiFi) || before.defaultInterface.hasPrefix("utun") || before.homeHijackedByTUN) {
                 throw ADBError.commandFailed(L("检测到其他公网路由，保留现状", "Another internet route detected; keeping current state"))
             }
-            try await store.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
+            let suspendedTUN = shouldBounceClashTUN
+                ? await ClashTUNCoordinator.suspendTUNBeforeSplitIfEnabled(baseURL: clashURL, secret: clashSecret)
+                : false
+            var tunRestored = false
+            func restoreTUNIfNeeded() async {
+                if suspendedTUN && !tunRestored {
+                    tunRestored = true
+                    await ClashTUNCoordinator.restoreTUNAfterSplit(baseURL: clashURL, secret: clashSecret)
+                }
+            }
             do {
-                // Poll macOS DHCP/routing table up to 24s (when leaving Full -> Split, stick performs a 1.5s
+                try await store.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
+            } catch {
+                await restoreTUNIfNeeded()
+                throw error
+            }
+            do {
+                // Poll macOS DHCP/routing table up to 24s (when leaving Full -> Split, stick performs a 2s
                 // software USB UDC replug so macOS & Clash TUN cleanly release en8 and rebind to Wi-Fi).
                 var matched = false
                 var latest = before
@@ -189,10 +207,12 @@ final class RouteCoordinator {
                     }
                     throw ADBError.commandFailed(L("实际路由未通过检查，正在回退", "Route verification failed; rolling back"))
                 }
+                await restoreTUNIfNeeded()
                 // Anti-blackhole shield: when leaving Full 4G -> Split, verify real HTTPS reachability
                 // through macOS's default stack before confirming (catches both flapping hotel Wi-Fi
                 // and Clash/VPN TUN staying stuck on en8).
                 if !full {
+                    latest = await store.inspector.measure(usb: device.managementIP, target: target)
                     try await Task.sleep(for: .milliseconds(1500))
                     var defaultOnline = await store.inspector.probeDefaultStackInternet()
                     if !defaultOnline {
@@ -249,6 +269,7 @@ final class RouteCoordinator {
             } catch {
                 await store.ensureHTTPChannel(for: id)
                 try? await store.httpClient.trial(NetworkPlan(action: "rollback"), for: id)
+                await restoreTUNIfNeeded()
                 // NEVER silently disable the user's persisted autoFailover preference on a transient sleep/DHCP error!
                 await MainActor.run {
                     self.lastRouteChange = Date()

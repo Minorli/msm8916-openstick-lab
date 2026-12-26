@@ -314,9 +314,27 @@ extension StickStore {
         let managementIP = stick.managementIP
         let wifiIface = macWiFiInterface
         let stickLabel = stick.label
+        let shouldBounceClashTUN = !full && clashTUNSyncEnabled && (clashEnv.detected || stick.paths.virtualRoute)
+        let clashURL = clashControllerURL
+        let clashSecret = clashControllerSecret
         let label = full ? L("切换为 4G 全部流量", "Switch to Full 4G") : L("切回仅内网分流", "Switch to Split (Home Only)")
         runHardwareAction(stickID: id, label: label) {
-            try await self.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
+            let suspendedTUN = shouldBounceClashTUN
+                ? await ClashTUNCoordinator.suspendTUNBeforeSplitIfEnabled(baseURL: clashURL, secret: clashSecret)
+                : false
+            var tunRestored = false
+            func restoreTUNIfNeeded() async {
+                if suspendedTUN && !tunRestored {
+                    tunRestored = true
+                    await ClashTUNCoordinator.restoreTUNAfterSplit(baseURL: clashURL, secret: clashSecret)
+                }
+            }
+            do {
+                try await self.httpClient.trial(NetworkPlan(route: full ? "full" : "split"), for: id)
+            } catch {
+                await restoreTUNIfNeeded()
+                throw error
+            }
             do {
                 var verified = false
                 var latest = await self.inspector.measure(usb: managementIP, target: target)
@@ -331,7 +349,9 @@ extension StickStore {
                 guard verified else {
                     throw ADBError.commandFailed(L("Mac USB 网卡未获取到新路由，已自动回退", "Mac USB NIC did not receive the new DHCP route; rolled back"))
                 }
+                await restoreTUNIfNeeded()
                 if !full {
+                    latest = await self.inspector.measure(usb: managementIP, target: target)
                     try await self.verifySplitInternetUnderTUN(stickID: id, stickLabel: stickLabel, wifiIface: wifiIface, latest: latest)
                 }
                 // Re-establish ADB port forward (full -> split performs a 2s software UDC replug so Clash TUN releases en8).
@@ -347,6 +367,7 @@ extension StickStore {
             } catch {
                 await self.ensureHTTPChannel(for: id)
                 try? await self.httpClient.trial(NetworkPlan(action: "rollback"), for: id)
+                await restoreTUNIfNeeded()
                 throw error
             }
         }
@@ -376,6 +397,9 @@ extension StickStore {
         let managementIP = stick.managementIP
         let wifiIface = macWiFiInterface
         let stickLabel = stick.label
+        let shouldBounceClashTUN = !full && clashTUNSyncEnabled && (clashEnv.detected || stick.paths.virtualRoute)
+        let clashURL = clashControllerURL
+        let clashSecret = clashControllerSecret
         routes.clearTUNRestoreBackoff()
 
         if stick.isLiveHardware, stick.adbSerial != nil, !demoModeEnabled {
@@ -383,7 +407,22 @@ extension StickStore {
                 stickID: id,
                 label: L("应用棒内分流模式（\(mode.rawValue)，\(cleaned.count) 条回家网段）", "Apply Routing (\(mode.title), \(cleaned.count) subnets)")
             ) {
-                try await self.httpClient.applyHomeRoutes(subnets: cleaned, mode: modeKey, dnsServer: dnsServer, suffixes: cleanedSuffixes, for: id)
+                let suspendedTUN = shouldBounceClashTUN
+                    ? await ClashTUNCoordinator.suspendTUNBeforeSplitIfEnabled(baseURL: clashURL, secret: clashSecret)
+                    : false
+                var tunRestored = false
+                func restoreTUNIfNeeded() async {
+                    if suspendedTUN && !tunRestored {
+                        tunRestored = true
+                        await ClashTUNCoordinator.restoreTUNAfterSplit(baseURL: clashURL, secret: clashSecret)
+                    }
+                }
+                do {
+                    try await self.httpClient.applyHomeRoutes(subnets: cleaned, mode: modeKey, dnsServer: dnsServer, suffixes: cleanedSuffixes, for: id)
+                } catch {
+                    await restoreTUNIfNeeded()
+                    throw error
+                }
                 do {
                     var verified = false
                     var latest = await self.inspector.measure(usb: managementIP, target: target)
@@ -400,7 +439,9 @@ extension StickStore {
                     guard verified else {
                         throw ADBError.commandFailed(L("Mac USB 网卡未通过路由验证，已自动回退", "Mac USB route verification failed; rolled back"))
                     }
+                    await restoreTUNIfNeeded()
                     if !full {
+                        latest = await self.inspector.measure(usb: managementIP, target: target)
                         try await self.verifySplitInternetUnderTUN(stickID: id, stickLabel: stickLabel, wifiIface: wifiIface, latest: latest)
                     }
                     await self.ensureHTTPChannel(for: id)
@@ -418,6 +459,7 @@ extension StickStore {
                 } catch {
                     await self.ensureHTTPChannel(for: id)
                     try? await self.httpClient.trial(NetworkPlan(action: "rollback"), for: id)
+                    await restoreTUNIfNeeded()
                     throw error
                 }
             }

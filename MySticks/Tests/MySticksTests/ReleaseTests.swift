@@ -346,6 +346,8 @@ import Testing
         #expect(!hasCJK(tunAlert.title), "tunBlackholeAlert title leaked CJK: \(tunAlert.title)")
         #expect(!hasCJK(tunAlert.body), "tunBlackholeAlert body leaked CJK: \(tunAlert.body)")
         #expect(tunAlert.body.contains("TUN"))
+        #expect(!hasCJK(ClashAPIError.invalidLoopbackURL.localizedDescription))
+        #expect(!hasCJK(ClashAPIError.unauthorized.localizedDescription))
         for proto in USBProtocolMode.allCases {
             #expect(!hasCJK(proto.displayName))
             #expect(!hasCJK(proto.subtitle))
@@ -382,4 +384,12 @@ import Testing
         #expect(!hasCJK(translated))
         #expect(translated == "Cellular connectivity restored")
     }
+}
+
+@Test func clashControllerURLRestrictsToLoopbackOnly() {
+    #expect(ClashTUNCoordinator.normalizedLoopbackBaseURL("127.0.0.1:9097") == "http://127.0.0.1:9097")
+    #expect(ClashTUNCoordinator.normalizedLoopbackBaseURL("http://localhost:9090/") == "http://localhost:9090")
+    #expect(ClashTUNCoordinator.normalizedLoopbackBaseURL("http://192.168.1.1:9097") == nil)
+    #expect(ClashTUNCoordinator.normalizedLoopbackBaseURL("https://example.com:9097") == nil)
+    #expect(ClashTUNCoordinator.normalizedLoopbackBaseURL("   ") == nil)
 }
