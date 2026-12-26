@@ -14,6 +14,28 @@ struct SettingsView: View {
     @State private var testingClash = false
 
     var body: some View {
+        TabView {
+            generalTab
+                .tabItem { Label(L("通用", "General"), systemImage: "gearshape") }
+
+            alertsTab
+                .tabItem { Label(L("告警", "Alerts"), systemImage: "bell.badge") }
+
+            agentTab
+                .tabItem { Label(L("设备服务", "Agent"), systemImage: "cpu") }
+
+            if store.clashEnv.detected || store.clashTUNSyncEnabled {
+                proxyTab
+                    .tabItem { Label(L("代理兼容", "Proxy"), systemImage: "network.badge.shield.half.filled") }
+            }
+        }
+        .frame(width: 480, height: 340)
+        .onAppear {
+            store.clashEnv = ClashTUNCoordinator.detectEnvironment()
+        }
+    }
+
+    private var generalTab: some View {
         Form {
             Section(L("通用", "General")) {
                 Picker(L("界面语言", "Language"), selection: $store.appLanguage) {
@@ -36,6 +58,19 @@ struct SettingsView: View {
                     }
                 Toggle(L("在菜单栏显示网速", "Show live speed in menu bar"), isOn: $store.showSpeedInMenuBar)
             }
+            Section {
+                Toggle(L("演示模式", "Demo Mode"), isOn: Binding(get: { store.demoModeEnabled }, set: { _ in store.toggleDemoMode() }))
+            } footer: {
+                Text(L("使用模拟数据浏览界面，不会修改任何设备。快捷键 ⇧⌘D。",
+                       "Preview the interface with simulated data without touching any device. Shortcut: ⇧⌘D."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var alertsTab: some View {
+        Form {
             Section {
                 Toggle(L("智能告警通知", "Smart Alerts"), isOn: $store.smartAlertsEnabled)
                 HStack {
@@ -96,6 +131,12 @@ struct SettingsView: View {
                        "Sends debounced macOS alerts with sustain windows and cooldowns for sustained high temp (≥78°C), quota milestones (75/90/100%), rapid drain (≥150 MB/3m), forgotten Full 4G on Wi-Fi, roaming, extreme weak signal, or home tunnel outage."))
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var agentTab: some View {
+        Form {
             Section {
                 Toggle(L("接入时自动安装或更新 stickd", "Auto-install or update stickd on plug-in"), isOn: $store.autoSyncAgentOnPlug)
             } header: {
@@ -105,81 +146,73 @@ struct SettingsView: View {
                        "Verifies the embedded bundle before upload and validates disk and live hashes afterward. Manual controls live in Device → Agent Service."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if store.clashEnv.detected || store.clashTUNSyncEnabled {
-                Section {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(store.clashEnv.running ? Color.green : Color.secondary)
-                            .frame(width: 8, height: 8)
-                        Text(store.clashEnv.running
-                             ? L("已检测到 \(store.clashEnv.appName) 正在运行", "\(store.clashEnv.appName) is running")
-                             : L("已检测到本机安装 \(store.clashEnv.appName)", "\(store.clashEnv.appName) detected on this Mac"))
-                            .font(.subheadline)
-                        Spacer()
-                        Button(L("重新检测", "Re-check")) {
-                            store.clashEnv = ClashTUNCoordinator.detectEnvironment()
-                        }
-                        .controlSize(.small)
+        }
+        .formStyle(.grouped)
+    }
+
+    private var proxyTab: some View {
+        Form {
+            Section {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(store.clashEnv.running ? Color.green : Color.secondary)
+                        .frame(width: 8, height: 8)
+                    Text(store.clashEnv.running
+                         ? L("已检测到 \(store.clashEnv.appName) 正在运行", "\(store.clashEnv.appName) is running")
+                         : L("已检测到本机安装 \(store.clashEnv.appName)", "\(store.clashEnv.appName) detected on this Mac"))
+                        .font(.subheadline)
+                    Spacer()
+                    Button(L("重新检测", "Re-check")) {
+                        store.clashEnv = ClashTUNCoordinator.detectEnvironment()
                     }
-                    Toggle(L("切回分流时自动刷新 Clash TUN", "Auto-refresh Clash TUN on Full 4G → Split"), isOn: $store.clashTUNSyncEnabled)
-                    if store.clashTUNSyncEnabled {
-                        TextField(L("外部控制器地址", "Controller URL"), text: $store.clashControllerURL, prompt: Text("http://127.0.0.1:9097"))
-                            .textFieldStyle(.roundedBorder)
-                        SecureField(L("控制器 Secret（仅存本机钥匙串）", "Controller Secret (Keychain only)"), text: $store.clashControllerSecret)
-                            .textFieldStyle(.roundedBorder)
-                        HStack {
-                            Button(testingClash ? L("测试中…", "Testing…") : L("测试连接", "Test Connection")) {
-                                testingClash = true
-                                clashTestFeedback = nil
-                                let url = store.clashControllerURL
-                                let secret = store.clashControllerSecret
-                                Task { @MainActor in
-                                    let res = await ClashTUNCoordinator.fetchTUNConfig(baseURL: url, secret: secret)
-                                    testingClash = false
-                                    switch res {
-                                    case .success(let info):
-                                        clashTestOK = true
-                                        let tunState = info.tunEnabled
-                                            ? L("TUN 已开启（\(info.stack.isEmpty ? "default" : info.stack)）", "TUN enabled (\(info.stack.isEmpty ? "default" : info.stack))")
-                                            : L("TUN 当前未开启", "TUN currently off")
-                                        clashTestFeedback = L("已连通 · \(tunState)", "Connected · \(tunState)")
-                                    case .failure(let err):
-                                        clashTestOK = false
-                                        clashTestFeedback = err.localizedDescription
-                                    }
+                    .controlSize(.small)
+                }
+                Toggle(L("切回分流时自动刷新 Clash TUN", "Auto-refresh Clash TUN on Full 4G → Split"), isOn: $store.clashTUNSyncEnabled)
+                if store.clashTUNSyncEnabled {
+                    TextField(L("外部控制器地址", "Controller URL"), text: $store.clashControllerURL, prompt: Text("http://127.0.0.1:9097"))
+                        .textFieldStyle(.roundedBorder)
+                    SecureField(L("控制器 Secret（仅存本机钥匙串）", "Controller Secret (Keychain only)"), text: $store.clashControllerSecret)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        Button(testingClash ? L("测试中…", "Testing…") : L("测试连接", "Test Connection")) {
+                            testingClash = true
+                            clashTestFeedback = nil
+                            let url = store.clashControllerURL
+                            let secret = store.clashControllerSecret
+                            Task { @MainActor in
+                                let res = await ClashTUNCoordinator.fetchTUNConfig(baseURL: url, secret: secret)
+                                testingClash = false
+                                switch res {
+                                case .success(let info):
+                                    clashTestOK = true
+                                    let tunState = info.tunEnabled
+                                        ? L("TUN 已开启（\(info.stack.isEmpty ? "default" : info.stack)）", "TUN enabled (\(info.stack.isEmpty ? "default" : info.stack))")
+                                        : L("TUN 当前未开启", "TUN currently off")
+                                    clashTestFeedback = L("已连通 · \(tunState)", "Connected · \(tunState)")
+                                case .failure(let err):
+                                    clashTestOK = false
+                                    clashTestFeedback = err.localizedDescription
                                 }
                             }
-                            .controlSize(.small)
-                            .disabled(testingClash)
-                            Spacer()
                         }
-                        if let clashTestFeedback {
-                            Text(clashTestFeedback)
-                                .font(.caption)
-                                .foregroundStyle(clashTestOK ? .green : .orange)
-                        }
+                        .controlSize(.small)
+                        .disabled(testingClash)
+                        Spacer()
                     }
-                } header: {
-                    Text(L("代理兼容（自动感知）", "Proxy Compatibility (Auto-Detected)"))
-                } footer: {
-                    Text(L("仅在检测到本机 Clash / Mihomo 时显现。开启后，从「4G 全部流量」切回「仅内网分流」时会通过本机回环官方 API 短暂关闭并恢复 TUN，绕过 mihomo macOS 网卡监听缺陷（#3510），实现全自动无感切换。",
-                           "Shown only when Clash / Mihomo is detected on this Mac. When enabled, Full 4G → Split briefly toggles TUN via the local loopback External Controller API to avoid mihomo macOS issue #3510."))
-                        .font(.caption).foregroundStyle(.secondary)
+                    if let clashTestFeedback {
+                        Text(clashTestFeedback)
+                            .font(.caption)
+                            .foregroundStyle(clashTestOK ? .green : .orange)
+                    }
                 }
-            }
-            Section {
-                Toggle(L("演示模式", "Demo Mode"), isOn: Binding(get: { store.demoModeEnabled }, set: { _ in store.toggleDemoMode() }))
+            } header: {
+                Text(L("代理兼容（自动感知）", "Proxy Compatibility (Auto-Detected)"))
             } footer: {
-                Text(L("使用模拟数据浏览界面，不会修改任何设备。快捷键 ⇧⌘D。",
-                       "Preview the interface with simulated data without touching any device. Shortcut: ⇧⌘D."))
+                Text(L("仅在检测到本机 Clash / Mihomo 时显现。开启后，从「4G 全部流量」切回「仅内网分流」时会通过本机回环官方 API 短暂关闭并恢复 TUN，绕过 mihomo macOS 网卡监听缺陷（#3510），实现全自动无感切换。",
+                       "Shown only when Clash / Mihomo is detected on this Mac. When enabled, Full 4G → Split briefly toggles TUN via the local loopback External Controller API to avoid mihomo macOS issue #3510."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
-        .onAppear {
-            store.clashEnv = ClashTUNCoordinator.detectEnvironment()
-        }
     }
 }
