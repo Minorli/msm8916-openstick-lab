@@ -13,11 +13,14 @@ Turn a $8 Qualcomm Snapdragon 410 (MSM8916) 4G USB dongle running **Debian 13 (T
 **Core philosophy: *"Stick owns the network; zero macOS system configuration."***  
 Plug into any Mac for driverless CDC NCM tethering, zero-conflict Clash/VPN TUN coexistence, DHCP Option 121 split-routing back to your homelab, and native SMS/OTP notifications. Unplug and move to a power bank and it automatically spins up a 2.4 GHz hotspot with a PIN-protected HTTPS mobile console.
 
-> **2026-12-27 · [v1.3.12 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.12) (Auto-Detected Clash/Mihomo TUN Coordination)**:
-> - **Environment-Aware Clash / Mihomo TUN Automation (Progressive Disclosure)**: `MySticks` now silently detects local Clash Verge / Mihomo installations so non-Clash users see zero extra settings clutter. When Clash / Mihomo is detected, Settings reveals an opt-in **Proxy Compatibility** section (loopback-only `127.0.0.1` External Controller URL + Keychain-stored Secret + live Test Connection button).
-> - **Zero-Touch `Full 4G → Split` Under Clash TUN**: When opted in and TUN is active, `MySticks` automatically suspends TUN via Clash's documented `PATCH /configs` API right before leaving Full 4G, completes the Split route verification, and unconditionally restores TUN afterward so `mihomo` binds cleanly to Wi-Fi — completely bypassing upstream `MetaCubeX/mihomo #3510` with zero `sudo` and zero manual clicks.
+> **2026-12-27 · [v1.3.13 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.13) (Full Clash/Mihomo Travel Toolkit — Portal Assist, Selective Zombie Flush, 3-Leg Latency Attribution & Hijack Audit)**:
+> - **Hotel Captive Portal Auto-Assist**: One-click suspend Clash TUN + open hotel portal login page, automatically poll `en0` (`IFSCOPE`) every 3s for up to 3 minutes, and unconditionally restore TUN the instant login succeeds (or on cancel/timeout).
+> - **Selective Zombie Connection Flush (`DELETE /connections/{id}`)**: Automatically flushes stale public TCP/QUIC connections in Clash right after `Split ⇄ Full 4G` switches so apps reconnect in < 1s — strictly preserving home subnets (`172.16.0.0/24`, `10.8.0.0/24`), stick management IP, and loopback sessions.
+> - **3-Leg "Who Is Slow?" Latency Attribution**: Simultaneously probes direct hotel Wi-Fi (`en0`), the active Clash proxy node (`GET /proxies/{node}/delay`), and the 4G WireGuard home tunnel (`172.16.0.1`) to pinpoint whether the bottleneck is hotel Wi-Fi, proxy node, or cellular.
+> - **Precision Home-Subnet Hijack Audit**: Audits live Clash `/rules` and `/connections` to name the exact offending rule or hijacked home connection, with one-click hijacked-connection flush and copyable `route-exclude-address` / `prepend-rules` YAML snippet.
 >
 > **Previous Milestones**:
+> - **[v1.3.12](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.12)**: Environment-aware Clash / Mihomo TUN automation (progressive disclosure, Keychain secret, loopback-only API) + compact native macOS tabbed Settings window.
 > - **[v1.3.11](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.11)**: Bidirectional `SoftReplugUSB` (`full ⇄ split` + `trial rollback`), `activateUSB` carrier bounce, and default-stack HTTPS anti-blackhole shield.
 > - **[v1.3.10](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.10)**: Deep thermal & power optimization — 6× fewer background wakeups (`?bg=1` on unfocused/hidden windows), true Wi-Fi radio power-down (`nmcli radio wifi off`) in USB-only mode, and Bluetooth `rfkill` soft-block (**-20.4°C PMIC / -11°C Modem** measured).
 > - **[v1.3.9](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.9)**: Permanent fix for macOS Clash Verge / `mihomo` TUN blackhole on `Full 4G → Split` via `stickd`'s 1.5s software USB Gadget UDC detach/rebind (`SoftReplugUSB`) + auto-reconnecting confirm.
@@ -63,8 +66,8 @@ Plug into any Mac for driverless CDC NCM tethering, zero-conflict Clash/VPN TUN 
 ## Architecture
 
 ```text
-Mac (MySticks.app v1.3.12 · Zero macOS config · Clash/VPN TUN-friendly · Bilingual EN/ZH)
-  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.12 (:17917, static Go arm64, ~5 MB RSS)
+Mac (MySticks.app v1.3.13 · Zero macOS config · Clash/VPN TUN-friendly · Bilingual EN/ZH)
+  ├── USB CDC NCM / ADB Forward ──▶ stickd v1.3.13 (:17917, static Go arm64, ~5 MB RSS)
   │     ├── Debian 13.8 (Trixie) + Linux 6.12.1 LTS
   │     │     └── 6-zone thermals · PM8916 HW watchdog · bam-dmux keepalive · kernel.sysrq=0 · button gestures
   │     ├── ModemManager 1.24 / QMI
@@ -105,7 +108,7 @@ EDL 9008 base images, `linux-postmarketos-qcom-msm8916 6.12.1` `.deb`, and the p
 
 ### 2. Install or Build `MySticks.app` (macOS 15+, Apple Silicon)
 
-**Option A — Prebuilt DMG:** Download `MySticks-1.3.12-macos-arm64.dmg` from [GitHub Releases](https://github.com/Minorli/msm8916-openstick-lab/releases/latest) and drag `MySticks.app` into `/Applications`.
+**Option A — Prebuilt DMG:** Download `MySticks-1.3.13-macos-arm64.dmg` from [GitHub Releases](https://github.com/Minorli/msm8916-openstick-lab/releases/latest) and drag `MySticks.app` into `/Applications`.
 
 **Option B — Build from source** (automatically runs Go tests, cross-compiles `stickd` for `linux/arm64`, embeds it into the app bundle, and installs to `/Applications/MySticks.app`):
 ```sh

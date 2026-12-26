@@ -29,7 +29,7 @@ struct SettingsView: View {
                     .tabItem { Label(L("代理兼容", "Proxy"), systemImage: "network.badge.shield.half.filled") }
             }
         }
-        .frame(width: 480, height: 340)
+        .frame(width: 480, height: 390)
         .onAppear {
             store.clashEnv = ClashTUNCoordinator.detectEnvironment()
         }
@@ -169,9 +169,10 @@ struct SettingsView: View {
                 }
                 Toggle(L("切回分流时自动刷新 Clash TUN", "Auto-refresh Clash TUN on Full 4G → Split"), isOn: $store.clashTUNSyncEnabled)
                 if store.clashTUNSyncEnabled {
+                    Toggle(L("切网后自动清理公网僵尸连接（保留回家内网）", "Auto-flush stale public connections on route switch"), isOn: $store.clashAutoFlushConnections)
                     TextField(L("外部控制器地址", "Controller URL"), text: $store.clashControllerURL, prompt: Text("http://127.0.0.1:9097"))
                         .textFieldStyle(.roundedBorder)
-                    SecureField(L("控制器 Secret（仅存本机钥匙串）", "Controller Secret (Keychain only)"), text: $store.clashControllerSecret)
+                    SecureField(L("控制器 Secret（仅存本机 0600 私有文件）", "Controller Secret (local 0600 file only)"), text: $store.clashControllerSecret)
                         .textFieldStyle(.roundedBorder)
                     HStack {
                         Button(testingClash ? L("测试中…", "Testing…") : L("测试连接", "Test Connection")) {

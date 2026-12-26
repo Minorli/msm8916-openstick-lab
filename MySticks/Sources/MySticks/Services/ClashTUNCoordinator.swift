@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import Security
 
 /// Read-only detection snapshot of a local Clash Verge / Mihomo installation.
 struct ClashEnvironmentStatus: Equatable, Sendable {
@@ -44,8 +43,14 @@ enum ClashAPIError: LocalizedError, Equatable {
 /// bounce TUN around `Full 4G -> Split` transitions, working around upstream mihomo macOS #3510.
 enum ClashTUNCoordinator {
     static let defaultControllerURL = "http://127.0.0.1:9097"
-    private static let keychainService = "com.opensticklab.MySticks"
-    private static let keychainAccount = "clash-controller-secret"
+
+    private static var secretFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport
+            .appendingPathComponent("MySticks", isDirectory: true)
+            .appendingPathComponent("clash-controller.secret", isDirectory: false)
+    }
 
     /// Read-only probe for local Clash Verge / Mihomo presence so users without Clash never see clutter.
     static func detectEnvironment() -> ClashEnvironmentStatus {
@@ -103,37 +108,33 @@ enum ClashTUNCoordinator {
         return comps.url?.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
-    // MARK: - Local Keychain Secret Storage
+    // MARK: - Local Owner-Only (0600) Secret Storage
+    // Stored under ~/Library/Application Support/MySticks/ with 0600 permissions instead of macOS Keychain,
+    // because ad-hoc signed DMG updates change CDHash and would otherwise trigger blocking Keychain prompts on every upgrade.
 
     static func loadSecret() -> String {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecSuccess, let data = item as? Data, let str = String(data: data, encoding: .utf8) {
-            return str
-        }
-        return ""
+        guard let raw = try? String(contentsOf: secretFileURL, encoding: .utf8) else { return "" }
+        return raw.trimmingCharacters(in: .newlines)
     }
 
     @discardableResult
     static func saveSecret(_ secret: String) -> Bool {
-        let baseQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount
-        ]
-        SecItemDelete(baseQuery as CFDictionary)
-        guard !secret.isEmpty, let data = secret.data(using: .utf8) else { return true }
-        var add = baseQuery
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        let fm = FileManager.default
+        let url = secretFileURL
+        if secret.isEmpty {
+            try? fm.removeItem(at: url)
+            return true
+        }
+        let dir = url.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let data = Data(secret.utf8)
+            try data.write(to: url, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return true
+        } catch {
+            return false
+        }
     }
 
     // MARK: - Clash / Mihomo External Controller REST API
@@ -225,5 +226,148 @@ enum ClashTUNCoordinator {
             try? await setTUNEnabled(true, baseURL: baseURL, secret: secret)
         }
         try? await Task.sleep(for: .milliseconds(1200))
+    }
+
+    // MARK: - Connections, Rules, and Proxy Delay Endpoints
+
+    private static func authorizedRequest(url: URL, method: String = "GET", secret: String) -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        if !secret.isEmpty {
+            req.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+        }
+        return req
+    }
+
+    static func fetchConnections(baseURL rawURL: String, secret: String) async -> Result<[ClashConnection], ClashAPIError> {
+        guard let base = normalizedLoopbackBaseURL(rawURL),
+              let url = URL(string: "\(base)/connections") else {
+            return .failure(.invalidLoopbackURL)
+        }
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        do {
+            let (data, resp) = try await session.data(for: authorizedRequest(url: url, secret: secret))
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 401 || code == 403 { return .failure(.unauthorized) }
+            guard (200...299).contains(code) else { return .failure(.httpStatus(code)) }
+            return .success(ClashDiagnostics.parseConnectionsJSON(data))
+        } catch {
+            return .failure(.unreachable(error.localizedDescription))
+        }
+    }
+
+    @discardableResult
+    static func closeConnection(id: String, baseURL rawURL: String, secret: String) async -> Bool {
+        guard let base = normalizedLoopbackBaseURL(rawURL),
+              let url = URL(string: "\(base)/connections/\(ClashDiagnostics.encodePathSegment(id))") else {
+            return false
+        }
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        do {
+            let (_, resp) = try await session.data(for: authorizedRequest(url: url, method: "DELETE", secret: secret))
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            return (200...299).contains(code)
+        } catch {
+            return false
+        }
+    }
+
+    /// Selectively closes stale public/external Clash connections after a route switch,
+    /// preserving loopback, link-local, and configured home-subnet connections.
+    @discardableResult
+    static func flushPublicConnections(
+        preserveSubnets: [String],
+        preserveDomains: [String] = [],
+        baseURL rawURL: String,
+        secret: String
+    ) async -> Int {
+        guard case .success(let conns) = await fetchConnections(baseURL: rawURL, secret: secret) else {
+            return 0
+        }
+        let ids = ClashDiagnostics.selectZombieConnectionIDs(conns, preserveSubnets: preserveSubnets, preserveDomains: preserveDomains)
+        guard !ids.isEmpty else { return 0 }
+        return await withTaskGroup(of: Bool.self) { group in
+            for id in ids {
+                group.addTask { await closeConnection(id: id, baseURL: rawURL, secret: secret) }
+            }
+            var closed = 0
+            for await ok in group where ok { closed += 1 }
+            return closed
+        }
+    }
+
+    static func fetchRules(baseURL rawURL: String, secret: String) async -> Result<[ClashRule], ClashAPIError> {
+        guard let base = normalizedLoopbackBaseURL(rawURL),
+              let url = URL(string: "\(base)/rules") else {
+            return .failure(.invalidLoopbackURL)
+        }
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        do {
+            let (data, resp) = try await session.data(for: authorizedRequest(url: url, secret: secret))
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 401 || code == 403 { return .failure(.unauthorized) }
+            guard (200...299).contains(code) else { return .failure(.httpStatus(code)) }
+            return .success(ClashDiagnostics.parseRulesJSON(data))
+        } catch {
+            return .failure(.unreachable(error.localizedDescription))
+        }
+    }
+
+    static func fetchActiveProxySelection(baseURL rawURL: String, secret: String, mode: String) async -> Result<ClashProxySelection?, ClashAPIError> {
+        guard let base = normalizedLoopbackBaseURL(rawURL),
+              let url = URL(string: "\(base)/proxies") else {
+            return .failure(.invalidLoopbackURL)
+        }
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        do {
+            let (data, resp) = try await session.data(for: authorizedRequest(url: url, secret: secret))
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 401 || code == 403 { return .failure(.unauthorized) }
+            guard (200...299).contains(code) else { return .failure(.httpStatus(code)) }
+            let root = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            let proxies = (root["proxies"] as? [String: Any]) ?? [:]
+            return .success(ClashDiagnostics.resolveActiveProxyNode(from: proxies, mode: mode))
+        } catch {
+            return .failure(.unreachable(error.localizedDescription))
+        }
+    }
+
+    static func measureProxyDelayMs(
+        nodeName: String,
+        baseURL rawURL: String,
+        secret: String,
+        testURL: String = "https://www.gstatic.com/generate_204",
+        timeoutMs: Int = 4000
+    ) async -> Double? {
+        guard let base = normalizedLoopbackBaseURL(rawURL) else { return nil }
+        let encodedNode = ClashDiagnostics.encodePathSegment(nodeName)
+        var comps = URLComponents(string: "\(base)/proxies/\(encodedNode)/delay")
+        comps?.queryItems = [
+            URLQueryItem(name: "url", value: testURL),
+            URLQueryItem(name: "timeout", value: String(timeoutMs))
+        ]
+        guard let url = comps?.url else { return nil }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = TimeInterval(timeoutMs) / 1000.0 + 1.5
+        cfg.timeoutIntervalForResource = cfg.timeoutIntervalForRequest + 1.0
+        cfg.connectionProxyDictionary = [:]
+        let session = URLSession(configuration: cfg)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (data, resp) = try await session.data(for: authorizedRequest(url: url, secret: secret))
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(code),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let delay = json["delay"] as? NSNumber else {
+                return nil
+            }
+            return delay.doubleValue
+        } catch {
+            return nil
+        }
     }
 }

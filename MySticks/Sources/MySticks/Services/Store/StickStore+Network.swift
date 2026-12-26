@@ -315,6 +315,9 @@ extension StickStore {
         let wifiIface = macWiFiInterface
         let stickLabel = stick.label
         let shouldBounceClashTUN = !full && clashTUNSyncEnabled && (clashEnv.detected || stick.paths.virtualRoute)
+        let shouldFlushZombies = clashTUNSyncEnabled && clashAutoFlushConnections && (clashEnv.detected || stick.paths.virtualRoute)
+        let preserveSubnets = stick.homeSubnets + (managementIP.isEmpty ? [] : ["\(managementIP)/32"])
+        let preserveDomains = stick.homeDNSSuffixes
         let clashURL = clashControllerURL
         let clashSecret = clashControllerSecret
         let label = full ? L("切换为 4G 全部流量", "Switch to Full 4G") : L("切回仅内网分流", "Switch to Split (Home Only)")
@@ -357,6 +360,14 @@ extension StickStore {
                 // Re-establish ADB port forward (full -> split performs a 2s software UDC replug so Clash TUN releases en8).
                 await self.ensureHTTPChannel(for: id)
                 try await self.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
+                if shouldFlushZombies {
+                    _ = await ClashTUNCoordinator.flushPublicConnections(
+                        preserveSubnets: preserveSubnets,
+                        preserveDomains: preserveDomains,
+                        baseURL: clashURL,
+                        secret: clashSecret
+                    )
+                }
                 await MainActor.run {
                     self.updateStick(id) {
                         $0.homeRoutingMode = mode
@@ -398,6 +409,8 @@ extension StickStore {
         let wifiIface = macWiFiInterface
         let stickLabel = stick.label
         let shouldBounceClashTUN = !full && clashTUNSyncEnabled && (clashEnv.detected || stick.paths.virtualRoute)
+        let shouldFlushZombies = clashTUNSyncEnabled && clashAutoFlushConnections && (clashEnv.detected || stick.paths.virtualRoute)
+        let preserveSubnets = cleaned + (managementIP.isEmpty ? [] : ["\(managementIP)/32"])
         let clashURL = clashControllerURL
         let clashSecret = clashControllerSecret
         routes.clearTUNRestoreBackoff()
@@ -446,6 +459,14 @@ extension StickStore {
                     }
                     await self.ensureHTTPChannel(for: id)
                     try await self.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
+                    if shouldFlushZombies {
+                        _ = await ClashTUNCoordinator.flushPublicConnections(
+                            preserveSubnets: preserveSubnets,
+                            preserveDomains: cleanedSuffixes,
+                            baseURL: clashURL,
+                            secret: clashSecret
+                        )
+                    }
                     await MainActor.run {
                         self.updateStick(id) {
                             $0.homeSubnets = cleaned

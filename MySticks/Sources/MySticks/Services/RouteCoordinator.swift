@@ -156,6 +156,9 @@ final class RouteCoordinator {
         let wifiState = store.macWiFiL3State
         let wifiL3Degraded = store.macWiFiAssociated && !store.macWiFiOnline
         let shouldBounceClashTUN = !full && store.clashTUNSyncEnabled && (store.clashEnv.detected || device.paths.virtualRoute)
+        let shouldFlushZombies = store.clashTUNSyncEnabled && store.clashAutoFlushConnections && (store.clashEnv.detected || device.paths.virtualRoute)
+        let preserveSubnets = device.homeSubnets + (device.managementIP.isEmpty ? [] : ["\(device.managementIP)/32"])
+        let preserveDomains = device.homeDNSSuffixes
         let clashURL = store.clashControllerURL
         let clashSecret = store.clashControllerSecret
         let label = full ? L("自动接管", "Auto Failover") : L("恢复分流", "Restore Split Routing")
@@ -241,6 +244,14 @@ final class RouteCoordinator {
                 }
                 await store.ensureHTTPChannel(for: id)
                 try await store.httpClient.trial(NetworkPlan(action: "confirm"), for: id)
+                if shouldFlushZombies {
+                    _ = await ClashTUNCoordinator.flushPublicConnections(
+                        preserveSubnets: preserveSubnets,
+                        preserveDomains: preserveDomains,
+                        baseURL: clashURL,
+                        secret: clashSecret
+                    )
+                }
                 await MainActor.run {
                     self.autoRouteOwner = full ? id : nil
                     self.autoStartMB = device.monthlyUsedGB * 1024

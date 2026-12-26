@@ -13,6 +13,9 @@ struct TravelView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 paths
+                if store.canControlClashAPI {
+                    clashAssist
+                }
                 plans
                 failover
                 positioning
@@ -181,7 +184,172 @@ struct TravelView: View {
             Text(L("开启后会每 15 秒经 \(store.macWiFiInterface) 定向穿透检测真实外网（可识别酒店 Portal 过期与 Wi-Fi 假死，不消耗 4G 流量）；连续 2 次失败自动切 4G，恢复后自动回切分流。按当前棒子独立保存，漫游时不触发。",
                    "Probes real internet every 15s directly over \(store.macWiFiInterface) (detects dead Wi-Fi & expired hotel portals without using 4G). Auto-fails over after 2 failures and auto-restores Split on recovery. Saved per stick; disabled while roaming."))
                 .font(.caption).foregroundStyle(.secondary)
+            if store.macWiFiL3State == .captivePortal || store.portalAssistState.isWaiting {
+                Divider()
+                HStack(spacing: 10) {
+                    if case .waitingForLogin(let startedAt, let tunSuspended, _) = store.portalAssistState {
+                        ProgressView().controlSize(.small)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tunSuspended
+                                 ? L("已挂起 Clash TUN，请在浏览器完成酒店认证…", "Clash TUN suspended; complete hotel login in browser…")
+                                 : L("正在监测酒店 Wi-Fi 认证状态…", "Watching for hotel portal login completion…"))
+                                .font(.caption.weight(.semibold))
+                            Text(startedAt, style: .relative)
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(L("取消并恢复 TUN", "Cancel & Restore TUN")) {
+                            store.cancelHotelPortalAssist()
+                        }
+                        .controlSize(.small)
+                    } else {
+                        Label(L("检测到酒店网页认证（Captive Portal）", "Hotel Captive Portal detected"), systemImage: "lock.open.trianglebadge.exclamationmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button(store.canControlClashAPI
+                               ? L("挂起 TUN 去认证", "Suspend TUN & Sign In")
+                               : L("打开酒店认证页", "Open Portal Page")) {
+                            store.startHotelPortalAssist()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                }
+            }
             if !store.assistantNote.isEmpty { Text(store.assistantNote).foregroundStyle(.blue) }
+        }
+    }
+
+    private var clashAssist: some View {
+        PanelCard(L("Clash 联动诊断与治理", "Clash Assisted Diagnostics"), "network.badge.shield.half.filled") {
+            HStack(spacing: 8) {
+                Button {
+                    store.runLatencyAttribution(for: stick.id)
+                } label: {
+                    Label(store.isRunningLatencyAttribution ? L("测速归因中…", "Probing…") : L("三段延迟归因", "Latency Attribution"), systemImage: "speedometer")
+                }
+                .controlSize(.small)
+                .disabled(store.isRunningLatencyAttribution || store.demoModeEnabled)
+
+                Button {
+                    store.runHomeHijackAudit(for: stick.id)
+                } label: {
+                    Label(store.isRunningHomeHijackAudit ? L("审计中…", "Auditing…") : L("回家劫持溯源", "Home Hijack Audit"), systemImage: "magnifyingglass.circle")
+                }
+                .controlSize(.small)
+                .disabled(store.isRunningHomeHijackAudit || store.demoModeEnabled)
+
+                Button {
+                    if store.portalAssistState.isWaiting {
+                        store.cancelHotelPortalAssist()
+                    } else {
+                        store.startHotelPortalAssist()
+                    }
+                } label: {
+                    Label(store.portalAssistState.isWaiting ? L("恢复 TUN", "Restore TUN") : L("酒店认证助手", "Portal Assist"), systemImage: "wifi.exclamationmark")
+                }
+                .controlSize(.small)
+                .disabled(store.demoModeEnabled)
+
+                Button {
+                    store.flushClashZombieConnections(for: stick.id)
+                } label: {
+                    Label(L("清理僵尸连接", "Flush Stale Conns"), systemImage: "bolt.slash")
+                }
+                .controlSize(.small)
+                .disabled(store.demoModeEnabled)
+            }
+
+            if let report = store.latencyAttribution {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: report.bottleneck.symbol)
+                            .foregroundStyle(report.bottleneck == .allHealthy ? Color.green : Color.orange)
+                        Text(report.bottleneck.title).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text(report.checkedAt, style: .relative).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 20) {
+                        metricBadge(
+                            title: L("酒店 Wi-Fi 直连", "Direct Wi-Fi"),
+                            value: report.wifiDirectMs.map { "\(Int($0)) ms" } ?? L("超时 / 离线", "Timeout"),
+                            ok: (report.wifiDirectMs ?? 9999) < 350
+                        )
+                        metricBadge(
+                            title: report.proxySelection.map { L("Clash 节点（\($0.node)）", "Clash (\($0.node))") } ?? L("Clash 节点", "Clash Node"),
+                            value: report.proxyDelayMs.map { "\(Int($0)) ms" } ?? L("超时 / 未测", "Timeout"),
+                            ok: (report.proxyDelayMs ?? 9999) < 600
+                        )
+                        metricBadge(
+                            title: L("4G 回家隧道", "4G Home WG"),
+                            value: report.homeTunnelMs.map { "\(Int($0)) ms" } ?? L("未响应", "Unreachable"),
+                            ok: (report.homeTunnelMs ?? 9999) < 350
+                        )
+                    }
+                    Text(report.summary).font(.caption)
+                    Text(report.advice).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            if let hijack = store.homeHijackReport {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Image(systemName: hijack.hasIssue ? "exclamationmark.triangle.fill" : "checkmark.shield.fill")
+                            .foregroundStyle(hijack.hasIssue ? Color.orange : Color.green)
+                        Text(hijack.hasIssue
+                             ? L("发现回家网段被 Clash 规则或隧道命中", "Home Subnet Captured by Clash Rule or TUN")
+                             : L("回家网段 Clash 规则审计通过", "Home Subnets Clean in Clash Rules"))
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        if !hijack.hijackedConnections.isEmpty {
+                            Button(L("清理 \(hijack.hijackedConnections.count) 条被劫持连接", "Flush \(hijack.hijackedConnections.count) Hijacked")) {
+                                store.flushHijackedHomeConnections(for: stick.id)
+                            }
+                            .controlSize(.small)
+                        }
+                        if hijack.hasIssue {
+                            Button(L("复制排除配置", "Copy Exclude YAML")) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(hijack.suggestedConfigSnippet, forType: .string)
+                                store.showToast(L("已复制 Clash 排除规则与 TUN 排除片段", "Copied Clash exclude rules & TUN snippet"))
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                    ForEach(hijack.ruleMatches) { item in
+                        HStack(spacing: 6) {
+                            Image(systemName: item.isOffending ? "xmark.circle.fill" : "checkmark.circle.fill")
+                                .foregroundStyle(item.isOffending ? Color.orange : Color.green)
+                            Text(item.subnet).font(.caption.monospacedDigit().weight(.medium))
+                            Text("→").foregroundStyle(.secondary)
+                            Text(item.rule.displayText).font(.caption.monospaced())
+                                .foregroundStyle(item.isOffending ? Color.orange : Color.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if !hijack.hijackedConnections.isEmpty {
+                        Text(L("当前经 Clash 走代理的回家连接：", "Active home connections routed via Clash:"))
+                            .font(.caption.weight(.medium)).foregroundStyle(.orange)
+                        ForEach(hijack.hijackedConnections.prefix(5)) { conn in
+                            Text("• \(conn.displayTarget)  [\(conn.rule)\(conn.rulePayload.isEmpty ? "" : ",\(conn.rulePayload)")] → \(conn.chains.joined(separator: " → "))")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func metricBadge(title: String, value: String, ok: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Text(value).font(.subheadline.monospacedDigit().weight(.semibold))
+                .foregroundStyle(ok ? Color.primary : Color.orange)
         }
     }
     private var positioning: some View {

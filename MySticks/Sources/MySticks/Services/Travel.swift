@@ -174,6 +174,53 @@ actor PathInspector {
         return false
     }
 
+    /// Measures direct physical HTTPS RTT (ms) through a specific macOS interface (e.g. `en0`),
+    /// bypassing Clash/VPN TUN so bottleneck attribution separates hotel Wi-Fi from proxy nodes.
+    func probeInterfaceLatencyMs(interface iface: String, url: String = "https://223.5.5.5/") -> Double? {
+        guard !iface.isEmpty else { return nil }
+        guard let res = try? ProcessRunner.run("/usr/bin/curl", [
+            "--interface", iface, "-sS", "-o", "/dev/null",
+            "--connect-timeout", "3", "--max-time", "4",
+            "-w", "%{http_code} %{time_total}", url
+        ], timeout: 5.0), res.status == 0 else {
+            return nil
+        }
+        let parts = String(decoding: res.stdout, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: " ")
+        guard parts.count == 2,
+              let code = Int(parts[0]), (200...499).contains(code),
+              let sec = Double(parts[1]) else {
+            return nil
+        }
+        return sec * 1000.0
+    }
+
+    /// Measures average ICMP ping RTT (ms) to a target IP (e.g. home WireGuard gateway `172.16.0.1`).
+    func probePingMs(_ host: String) -> Double? {
+        guard !host.isEmpty, inet_addr(host) != INADDR_NONE else { return nil }
+        guard let res = try? ProcessRunner.run("/sbin/ping", ["-c", "2", "-W", "1500", "-i", "0.3", host], timeout: 5.0),
+              res.status == 0 else {
+            return nil
+        }
+        let out = String(decoding: res.stdout, as: UTF8.self)
+        return Self.parsePingAverageMs(out)
+    }
+
+    static func parsePingAverageMs(_ output: String) -> Double? {
+        // Matches macOS ping summary: `round-trip min/avg/max/stddev = 65.554/71.438/82.487/7.819 ms`
+        for line in output.split(separator: "\n") where line.contains("=") && line.contains("/") {
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let rhs = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            let stats = rhs.split(separator: " ").first ?? ""
+            let vals = stats.split(separator: "/")
+            if vals.count >= 2, let avg = Double(vals[1]) {
+                return avg
+            }
+        }
+        return nil
+    }
+
     static func evaluateCaptiveResponse(_ raw: String) -> WiFiL3ProbeOutcome {
         guard let marker = raw.range(of: "__CODE__=") else { return .unreachable }
         let codeStr = raw[marker.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)

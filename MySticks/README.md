@@ -4,7 +4,7 @@
 
 # MySticks
 
-> **v1.3.12**（[v1.3.12 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.12) · [全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 新增环境自感知「Clash / Mihomo TUN 联动」（未装 Clash 零打扰；检测到后按需显现、Keychain 存 Secret、仅限本机回环 API，`Full 4G → Split` 全自动开关刷新 TUN 彻底绕过 `mihomo #3510`）；延续双向软拔插、防黑洞护盾、深度降温降功耗与全栈双语。
+> **v1.3.13**（[v1.3.13 Release](https://github.com/Minorli/msm8916-openstick-lab/releases/tag/v1.3.13) · [全流程刷机与升级手册](../docs/FLASH_AND_UPGRADE_GUIDE.md)）· 新增 Clash 联动深度四件套（酒店 Portal 一键挂起 TUN 认证助手、切网精准清理公网僵尸连接并保留回家内网、Wi-Fi/Clash/4G 三段延迟归因诊断、回家网段劫持规则精准溯源与排除配置生成），全部遵循环境自感知原则对非 Clash 用户零打扰。
 >
 > 历史发布：[v1.3.0/1.3.1](../docs/RELEASE_1.3.md) · [v1.0.2–1.2.0](../docs/RELEASE_1.2.md) · [v1.0.1](../docs/RELEASE_1.0.1.md) · [v1.0.0](../docs/RELEASE_1.0.md) · [出行助手使用说明](../docs/ITERATION_0.8.md)。
 

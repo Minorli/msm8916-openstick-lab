@@ -31,6 +31,9 @@ final class StickStore {
     var clashTUNSyncEnabled: Bool = UserDefaults.standard.bool(forKey: "mysticks.clash.tunSync") {
         didSet { UserDefaults.standard.set(clashTUNSyncEnabled, forKey: "mysticks.clash.tunSync") }
     }
+    var clashAutoFlushConnections: Bool = UserDefaults.standard.object(forKey: "mysticks.clash.autoFlush") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(clashAutoFlushConnections, forKey: "mysticks.clash.autoFlush") }
+    }
     var clashControllerURL: String = UserDefaults.standard.string(forKey: "mysticks.clash.url") ?? ClashTUNCoordinator.defaultControllerURL {
         didSet { UserDefaults.standard.set(clashControllerURL, forKey: "mysticks.clash.url") }
     }
@@ -41,6 +44,13 @@ final class StickStore {
         }
     }
     @ObservationIgnored private var clashSecretPersistenceEnabled: Bool = false
+    var canControlClashAPI: Bool { clashTUNSyncEnabled && clashEnv.detected }
+    var portalAssistState: PortalAssistState = .idle
+    @ObservationIgnored var portalAssistTask: Task<Void, Never>?
+    var latencyAttribution: LatencyAttributionReport?
+    var isRunningLatencyAttribution: Bool = false
+    var homeHijackReport: HomeHijackReport?
+    var isRunningHomeHijackAudit: Bool = false
     var appLanguage: AppLanguage = L10n.loadPersistedLanguage() {
         didSet {
             L10n.setLanguage(appLanguage)
